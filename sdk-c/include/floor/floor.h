@@ -251,6 +251,7 @@ typedef struct floor_device {
     int64_t up_since;         /* when it came up (ms, floor_clock) */
     int64_t flush_after;      /* don't send the outbox's backlog before this (ms, floor_clock) */
     int64_t last_stamp;       /* the last "ts" given out, so no two readings share one */
+    int unset;                /* the outbox has readings from before the clock was set */
     /* The outbox (floor_outbox_init): ",{reading},{reading}..." plus a spare byte, behind a
      * small header that says what's in it. */
     char *outbox;

@@ -80,7 +80,8 @@ What floord can't save:
   use a persistent session (`clean_session = false`), and a reading kept in the device's own
   queue covers QoS 0;
 - **the last second after a crash.** Rows wait up to a second before they're written, and QoS 1
-  publishes are acknowledged when floord receives them, so a crash (not a normal stop) can lose
-  about the last second's rows;
+  publishes are acknowledged before that (telemetry once it's in Floor's telemetry store, the
+  rest when floord receives it), so a crash (not a normal stop) can lose about the last second's
+  rows;
 - **rows still waiting at a stop while the database is unreachable.** They're logged as not
   written.

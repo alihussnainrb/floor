@@ -678,13 +678,22 @@ static void set_ts(char *t, int64_t v)
         memcpy(t, text, 13);
 }
 
-/* Give a reading taken before the clock was set its time, now that it is. */
-static void settle(floor_device_t *dev, char *rec, size_t len)
+/* Once the clock is set, give the readings from before their time. */
+static void settle(floor_device_t *dev)
 {
-    char *t = unset_ts(rec, len);
-    int64_t now = wall_ms(dev);
-    if (t && now >= CLOCK_SET_MS && dev->opt.uptime_ms)
-        set_ts(t, now - dev->opt.uptime_ms(dev->opt.user) + get_uptime(t));
+    int64_t now = wall_ms(dev), zero;
+    size_t at, n;
+    char *t;
+    if (!dev->unset || now < CLOCK_SET_MS)
+        return;
+    zero = now - dev->opt.uptime_ms(dev->opt.user);
+    for (at = 0; at < dev->outbox_len; at += n) {
+        n = record_at(dev, at);
+        t = unset_ts(dev->outbox + at, n);
+        if (t)
+            set_ts(t, zero + get_uptime(t));
+    }
+    dev->unset = 0;
 }
 
 /* The outbox outlived a reset, but the time since power-on may have started over. Then its
@@ -706,6 +715,7 @@ static void rebase(floor_device_t *dev)
             shift = 1;
         }
     }
+    dev->unset = shift;
     if (!shift || last <= up)
         return;
     for (at = 0; at < dev->outbox_len; at += n) {
@@ -760,6 +770,7 @@ int floor_outbox_init(floor_device_t *dev, void *buf, size_t cap)
     dev->outbox_count = 0;
     dev->fly_id = 0;
     dev->fly_len = dev->fly_count = 0;
+    dev->unset = 0;
     dev->batch_bytes = FLOOR_BATCH_BYTES / 4 > LEAST_BATCH ? FLOOR_BATCH_BYTES / 4 : LEAST_BATCH;
     memset(&dev->outbox_stats, 0, sizeof dev->outbox_stats);
     if (!adopt(dev))
@@ -811,6 +822,7 @@ static void stamp(floor_device_t *dev, char out[24])
         ms = dev->opt.uptime_ms(dev->opt.user);
         if (ms > 999999999999LL)
             ms = 999999999999LL;
+        dev->unset = 1;
     }
     /* Floor keeps one point per field and time: no two readings share one. */
     if (ms <= dev->last_stamp && dev->last_stamp - ms < 1000)
@@ -866,6 +878,7 @@ static int outbox_push(floor_device_t *dev, const char *json, size_t len)
 {
     int n;
     size_t need = len + 32;
+    settle(dev);
     if (need > dev->outbox_cap || need > FLOOR_BATCH_BYTES) {
         dev->outbox_stats.dropped_full++; /* it could never be sent */
         return FLOOR_ERR_TOO_BIG;
@@ -902,6 +915,8 @@ int floor_outbox_flush(floor_device_t *dev, int max_batches)
 {
     const floor_transport_t *t = &dev->opt.transport;
     int sent = 0;
+    if (dev->outbox)
+        settle(dev);
     while (dev->outbox && dev->connected) {
         size_t end = 0, count = 0, rec;
         int64_t oldest, now = floor_clock(dev), wall = wall_ms(dev);
@@ -938,7 +953,6 @@ int floor_outbox_flush(floor_device_t *dev, int max_batches)
         oldest = wall - (int64_t)FLOOR_OUTBOX_MAX_AGE * 1000;
         while (dev->outbox_count) {
             rec = record_at(dev, 0);
-            settle(dev, dev->outbox, rec);
             if (record_ms(dev->outbox + 1, rec - 1, wall) >= oldest)
                 break;
             cut(dev, 0, rec, 1);
@@ -951,7 +965,6 @@ int floor_outbox_flush(floor_device_t *dev, int max_batches)
             rec = record_at(dev, end);
             if (count > 0 && end + rec + 1 > dev->batch_bytes)
                 break;
-            settle(dev, dev->outbox + end, rec);
             end += rec;
             count++;
         }

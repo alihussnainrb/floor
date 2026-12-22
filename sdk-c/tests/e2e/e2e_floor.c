@@ -434,7 +434,8 @@ int main(void)
         printf("e2e: %zu readings wait offline\n", floor_outbox_stats(&dev).queued);
         if ((rc = floor_connect(&dev)) != FLOOR_OK)
             FAIL("connecting again: %s", floor_strerror(rc));
-        while (floor_outbox_stats(&dev).queued > 0 && time(NULL) <= dev.flush_after + 2) {
+        until = time(NULL) + 10;
+        while (floor_outbox_stats(&dev).queued > 0 && time(NULL) < until) {
             size_t len = 0;
             int type = read_packet(&mini, &len, 500);
             if (type > 0)
@@ -444,6 +445,10 @@ int main(void)
         if (floor_outbox_stats(&dev).queued != 0 || floor_outbox_stats(&dev).sent != 3)
             FAIL("the outbox should have sent its 3 readings");
         printf("e2e: the outbox sent its backlog in a batch\n");
+        /* Online it goes through the outbox too, and leaves once it's acknowledged. */
+        if (floor_publish_telemetry(&dev, "{\"temp_c\":23.5}") != FLOOR_OK ||
+            floor_outbox_stats(&dev).queued != 0 || floor_outbox_stats(&dev).sent != 4)
+            FAIL("a reading taken online should be acknowledged at once");
     }
     floor_disconnect(&dev);
     floor_openssl_free(&key);

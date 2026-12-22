@@ -1,0 +1,1 @@
+/usr/bin/cc CMakeFiles/floor_device_example.dir/main.c.o -o floor_device_example  ../../libfloor_device.a ../../libfloor_port_openssl.a ../../libfloor_port_posix.a ../../_deps/paho_mqtt_c-build/src/libpaho-mqtt3cs.a ../../libfloor_device.a /usr/lib/x86_64-linux-gnu/libssl.so /usr/lib/x86_64-linux-gnu/libcrypto.so -lc -ldl -lpthread -lrt -lanl 

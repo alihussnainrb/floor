@@ -1,0 +1,1 @@
+/usr/bin/cc -fsanitize=address,undefined -fno-omit-frame-pointer CMakeFiles/floor_tests.dir/tests/test_floor.c.o -o floor_tests  libfloor_device.a libfloor_port_openssl.a libfloor_device.a /usr/lib/x86_64-linux-gnu/libcrypto.so 

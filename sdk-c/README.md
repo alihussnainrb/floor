@@ -2,8 +2,8 @@
 
 Floor's device protocol in C99 for any firmware: claim, the hourly device token, MQTT topics,
 telemetry with an offline outbox, settings, commands, release offers and Floor Connect rings. It
-allocates nothing and does no I/O itself: you give it an HTTP POST, four MQTT calls, a P-256
-signer and a clock.
+allocates nothing and does no I/O itself: you give it an HTTP POST, four MQTT calls (six to send
+telemetry without waiting for each acknowledgment), a P-256 signer and a clock.
 
 | Port | What it gives |
 |------|---------------|
@@ -24,23 +24,31 @@ or put this folder in your project's `components/`. For the Arduino core, see
 
 ```c
 floor_init(&dev, &opts);
-floor_outbox_init(&dev, outbox, sizeof outbox);   /* keep readings while offline */
-floor_claim(&dev);                                /* once; harmless again */
+floor_outbox_init(&dev, outbox, sizeof outbox);   /* keep readings until Floor has them */
 for (;;) {
-    if (!dev.connected && floor_connect(&dev) != FLOOR_OK) {
-        sleep_ms(floor_retry_delay_ms(&dev));     /* jittered: a fleet doesn't come back at once */
-        continue;
+    if (!dev.connected && ms() >= next_try) {
+        if ((dev.status == FLOOR_UNCLAIMED && floor_claim(&dev) != FLOOR_OK) ||
+            floor_connect(&dev) != FLOOR_OK)
+            next_try = ms() + floor_retry_delay_ms(&dev);   /* jittered, 1 to 60 s */
     }
-    /* hand each MQTT message to floor_handle_message; on a drop call floor_connection_lost */
-    floor_publish_telemetry(&dev, "{\"temp_c\":21.5}");
-    floor_tick(&dev);                             /* renews the token, sends the backlog */
+    if (time_for_a_reading())                     /* online or not */
+        floor_publish_telemetry(&dev, "{\"temp_c\":21.5}");
+    /* Hand each MQTT message to floor_handle_message. When the connection drops call
+     * floor_connection_lost, and set next_try as above. */
+    floor_tick(&dev);                             /* sends what waits, renews the token */
 }
 ```
 
-Readings taken offline get a `ts` and wait in the outbox (oldest dropped when full, readings
-over 6 days old dropped); `floor_tick` sends them as `telemetry/batch` messages after a random
-0-3 s pause. Make your transport's QoS 1 publish return once the broker acknowledged it (the
-ESP-IDF port does) so a batch leaves the outbox only once Floor has it.
+- **Outbox.** Every reading gets a `ts` and waits in the outbox until Floor has it, online too.
+  Several go as one `telemetry/batch`, one message at a time, after a random 0-3 s pause when
+  there's a backlog. Full, the oldest reading goes first; readings over 6 days old are dropped.
+- **Acknowledgments.** floord acknowledges once it has stored the readings. Give the transport
+  `mqtt_send` and `mqtt_acked` (the ESP-IDF port and the Linux example do), or make
+  `mqtt_publish` at QoS 1 return only once the acknowledgment came.
+- **Resets and deep sleep.** Put the outbox in memory that survives them (`RTC_DATA_ATTR`,
+  `RTC_NOINIT_ATTR`, a mapped file on Linux): `floor_outbox_init` keeps what's whole.
+- **Clock.** Give `now_ms` and `uptime_ms` as well as `now`. Readings taken before the clock is
+  set then get their right time once it is.
 
 Build and test on Linux:
 

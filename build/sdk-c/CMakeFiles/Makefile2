@@ -68,10 +68,11 @@ all: CMakeFiles/floor_port_openssl.dir/all
 all: CMakeFiles/floor_port_posix.dir/all
 all: CMakeFiles/floor_tests.dir/all
 all: CMakeFiles/floor_e2e.dir/all
+all: examples/linux/all
 .PHONY : all
 
 # The main recursive "preinstall" target.
-preinstall:
+preinstall: examples/linux/preinstall
 .PHONY : preinstall
 
 # The main recursive "clean" target.
@@ -80,7 +81,23 @@ clean: CMakeFiles/floor_port_openssl.dir/clean
 clean: CMakeFiles/floor_port_posix.dir/clean
 clean: CMakeFiles/floor_tests.dir/clean
 clean: CMakeFiles/floor_e2e.dir/clean
+clean: examples/linux/clean
 .PHONY : clean
+
+#=============================================================================
+# Directory level rules for directory examples/linux
+
+# Recursive "all" directory target.
+examples/linux/all:
+.PHONY : examples/linux/all
+
+# Recursive "preinstall" directory target.
+examples/linux/preinstall:
+.PHONY : examples/linux/preinstall
+
+# Recursive "clean" directory target.
+examples/linux/clean:
+.PHONY : examples/linux/clean
 
 #=============================================================================
 # Target rules for target CMakeFiles/floor_device.dir
@@ -192,8 +209,8 @@ CMakeFiles/floor_tests.dir/clean:
 
 # All Build rule for target.
 CMakeFiles/floor_e2e.dir/all: CMakeFiles/floor_device.dir/all
-CMakeFiles/floor_e2e.dir/all: CMakeFiles/floor_port_posix.dir/all
 CMakeFiles/floor_e2e.dir/all: CMakeFiles/floor_port_openssl.dir/all
+CMakeFiles/floor_e2e.dir/all: CMakeFiles/floor_port_posix.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/floor_e2e.dir/build.make CMakeFiles/floor_e2e.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/floor_e2e.dir/build.make CMakeFiles/floor_e2e.dir/build
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/home/user/floor/build/sdk-c/CMakeFiles --progress-num=5,6 "Built target floor_e2e"

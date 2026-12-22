@@ -205,10 +205,13 @@ CMAKE_TAPI:FILEPATH=CMAKE_TAPI-NOTFOUND
 CMAKE_VERBOSE_MAKEFILE:BOOL=FALSE
 
 //Build the Linux example (fetches paho.mqtt.c; needs OpenSSL)
-FLOOR_BUILD_LINUX_EXAMPLE:BOOL=OFF
+FLOOR_BUILD_LINUX_EXAMPLE:BOOL=ON
 
 //Build the unit tests (needs OpenSSL)
 FLOOR_BUILD_TESTS:BOOL=ON
+
+//Download and build paho.mqtt.c for the example
+FLOOR_FETCH_PAHO:BOOL=OFF
 
 //Build the mbedTLS key port (needs an MbedTLS::mbedcrypto target)
 FLOOR_PORT_MBEDTLS:BOOL=OFF
@@ -230,6 +233,9 @@ PKG_CONFIG_ARGN:STRING=
 
 //pkg-config executable
 PKG_CONFIG_EXECUTABLE:FILEPATH=/usr/bin/pkg-config
+
+//The directory containing a CMake configuration file for eclipse-paho-mqtt-c.
+eclipse-paho-mqtt-c_DIR:PATH=eclipse-paho-mqtt-c_DIR-NOTFOUND
 
 //Value Computed by CMake
 floor_device_BINARY_DIR:STATIC=/home/user/floor/build/sdk-c
@@ -335,7 +341,7 @@ CMAKE_MODULE_LINKER_FLAGS_RELWITHDEBINFO-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: CMAKE_NM
 CMAKE_NM-ADVANCED:INTERNAL=1
 //number of local generators
-CMAKE_NUMBER_OF_MAKEFILES:INTERNAL=1
+CMAKE_NUMBER_OF_MAKEFILES:INTERNAL=2
 //ADVANCED property for variable: CMAKE_OBJCOPY
 CMAKE_OBJCOPY-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: CMAKE_OBJDUMP

@@ -11,7 +11,6 @@
 #include "esp_sntp.h"
 #include "esp_timer.h"
 #include "nvs.h"
-#include "soc/rtc.h"
 
 static const char *TAG = "floor";
 
@@ -26,6 +25,9 @@ static const char *TAG = "floor";
 #else
 #define FORGOTTEN_MS 30000
 #endif
+
+/* Anything before 2024 is a clock that hasn't been set (ms). */
+#define CLOCK_SET 1704067200000LL
 
 /* Without a topic it only wakes floor_esp_poll: an acknowledgment, or the connection went. */
 typedef struct {
@@ -406,13 +408,13 @@ int floor_esp_key_erase(const char *ns)
 int floor_esp_time_sync(const char *server, int timeout_ms)
 {
     int waited = 0;
+    floor_esp_uptime_ms(NULL); /* it looks at the clock as it was before this */
     if (!esp_sntp_enabled()) {
         esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
         esp_sntp_setservername(0, server ? server : "pool.ntp.org");
         esp_sntp_init();
     }
-    /* Anything before 2024 is a clock that hasn't been set. */
-    while (time(NULL) < 1704067200) {
+    while (floor_esp_now_ms(NULL) < CLOCK_SET) {
         if (waited >= timeout_ms)
             return FLOOR_ERR_TRANSPORT;
         vTaskDelay(pdMS_TO_TICKS(250));
@@ -437,15 +439,12 @@ int64_t floor_esp_now_ms(void *user)
 
 int64_t floor_esp_uptime_ms(void *user)
 {
-    /* esp_timer is exact but starts over on every boot. The RTC counts through deep sleep and
-     * drifts: it says when this boot was, esp_timer the time since. */
-    static int64_t boot_us = -1;
-    int64_t since = esp_timer_get_time();
+    /* esp_timer starts over when it wakes from deep sleep. The system clock doesn't, and until
+     * it's set it says how long ago the power came on. */
+    static int64_t before = -1;
+    int64_t now = floor_esp_now_ms(NULL), since = esp_timer_get_time() / 1000;
     (void)user;
-    if (boot_us < 0) {
-        boot_us = (int64_t)esp_rtc_get_time_us() - since;
-        if (boot_us < 0)
-            boot_us = 0;
-    }
-    return (boot_us + since) / 1000;
+    if (before < 0)
+        before = now < CLOCK_SET && now > since ? now - since : 0;
+    return before + since;
 }

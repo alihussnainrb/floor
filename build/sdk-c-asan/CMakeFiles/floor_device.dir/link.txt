@@ -1,0 +1,2 @@
+/usr/bin/ar qc libfloor_device.a CMakeFiles/floor_device.dir/src/floor.c.o CMakeFiles/floor_device.dir/src/floor_json.c.o CMakeFiles/floor_device.dir/src/floor_util.c.o
+/usr/bin/ranlib libfloor_device.a

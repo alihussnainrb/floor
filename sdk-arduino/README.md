@@ -8,9 +8,11 @@ MQTT over TLS, telemetry with an offline outbox, settings, commands and release 
 - **Boards:** ESP32, -S2, -S3, -C3, -C6 with the Arduino core 3.x (ESP-IDF 5). It uses
   esp-mqtt, esp_http_client and the certificate bundle from the core, and keeps the device key
   in NVS.
-- **Offline:** readings taken while the device is offline wait in a 4 KB outbox
-  (`outbox(bytes)` to change it) with the time they were taken, and go to Floor in batches once
-  it's back. Full, the oldest go first.
+- **Offline:** every reading waits in a 4 KB outbox (`outbox(bytes)` to change it), with the
+  time it was taken, until Floor has it, and goes in batches after an outage. Full, the oldest
+  go first. `outbox(memory, bytes)` with `RTC_DATA_ATTR` memory keeps them through deep sleep.
+- **The device key is in NVS.** `begin()` returns false with `lastError()` when NVS can't be
+  read; it never erases it, because Floor doesn't let the same hardware ID in with a new key.
 - **Fleets:** reconnects and token renewals are spread with jitter, so a fleet doesn't come
   back at once after Floor restarts.
 

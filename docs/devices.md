@@ -195,11 +195,20 @@ On a real Linux device, the Rust SDK answers rings with its `connect` feature: g
 `ConnectPolicy` (what runs, as whom, how many at once) and it subscribes to rings, dials back only
 to its own Floor's URL, and refuses rings past its session limit or ticket time. Without a policy
 the device doesn't even listen for rings, so floord can't open a shell on a device that didn't
-agree to it. The C SDK hands rings to `on_connect_ring` for firmware that runs its own agent. Not
+agree to it. The shell gets a clean environment (`PATH`, `HOME`, `USER`, `SHELL`, the locale and
+`TZ`), not the agent's secrets. The C SDK hands rings to `on_connect_ring` for firmware that runs
+its own agent, after checking that they lead to the device's own Floor. Not
 built yet: MCP tools, the serial console for microcontrollers, and relaying between floords
 (today both sides must reach the same floord).
 
 ## Batches and offline readings
+
+**Publish readings at QoS 1 to be sure of them.** floord acknowledges a QoS 1 message on
+`telemetry` or `telemetry/batch` once the reading is in the telemetry store, not when it
+arrives. While its database restarts the acknowledgment waits, for minutes if it has to, so
+don't resend on the same connection before two minutes are up. A reading that was never
+acknowledged goes again on the next connection. QoS 0 is for readings you can do without: they're
+lost with the connection, which can look alive for a minute after it died.
 
 A device that was offline, or samples faster than it sends, publishes its backlog as one message
 on `<project>/<device>/telemetry/batch`: a JSON array of up to 500 readings, each a JSON object
@@ -216,8 +225,17 @@ come one by one.
   that reason.
 - A reading Floor already has (the same device, field and time) isn't stored twice, so a batch
   sent again after a lost acknowledgment does no harm.
-- Up to 1,024 batches wait to be expanded; past that floord drops new ones and counts them, so a
-  fleet sending backlogs at once can't take its memory.
+- A device may send 1,000 readings a second, with bursts of 2,000. A faster backlog isn't
+  dropped: floord reads the connection more slowly, which slows the device down.
+- Send one batch at a time and wait for its acknowledgment, so a fleet sending backlogs at once
+  waits in the devices, not in floord's memory. Past what floord can hold it closes the
+  connection without acknowledging (`floor_mqtt_take_refused_total`), and the batch comes again.
+- **Handle a backlog in batches in the backend too.** Each reading is its own call for a plain
+  `#[mqtt("+/telemetry")]` handler, so 1,000 gateways coming back with 500 readings each are
+  500,000 calls. `#[mqtt("+/telemetry", batch = 500, window = "1s")]`
+  ([framework.md](framework.md)) makes that 1,000 or so.
+- Each reading counts as one device message for billing. Past a Free project's cap, or a spend
+  limit, readings are acknowledged and dropped ([billing.md](billing.md)).
 
 ## Presence and health
 
@@ -291,17 +309,28 @@ small: point the claim and token calls at Floor, use
 All of them claim, keep the hourly token fresh, reconnect, hand over config, commands and
 release offers once each, and:
 
-- **keep readings while offline** in an outbox (the Rust SDK optionally in a spool file that
-  survives a restart; C in a buffer you give it, which can live in RTC memory through deep
-  sleep), stamped with the time they were taken, and send them as `telemetry/batch` messages
-  once connected again, oldest first, a batch leaving the outbox once the broker acknowledged
-  it. Full, the oldest reading goes first, and the drops are counted;
+- **keep readings until Floor has them** in an outbox (the Rust SDK optionally in a spool on
+  disk that survives a power cut; C in a buffer you give it, which can live in RTC memory
+  through deep sleep and resets). Every reading goes through it, online too, stamped with the
+  time it was taken, at QoS 1; several go as one `telemetry/batch`, oldest first, and leave the
+  outbox once acknowledged. Full, the oldest reading goes first, and the drops are counted.
+  Batches shrink on a link that keeps breaking and grow on one that keeps up;
+- **get the time right**: no two readings of a device share a millisecond (Floor keeps one point
+  per field and time), and readings taken before the clock was set get their real time once it
+  is;
 - **spread reconnects**: after floord restarts every device drops at once, so each comes back at
-  a random moment within 5 seconds, then backs off from 1 s to 60 s with jitter; tokens renew 5
+  a random moment within 5 seconds, then backs off from 1 s to 60 s with jitter, also when it
+  connects and drops again within a minute; tokens renew 5
   to 15 minutes before they end, not all at minute 55. For 1,000 gateways that's about 200
   sign-ins a second instead of 1,000 in the same instant, and again spread an hour later;
 - **wait after connecting** a random 0-3 seconds before sending a backlog.
 
-The Rust SDK also speaks MQTT over WebSocket (`wss://<host>/mqtt`), streams release images to
-disk with `OtaOffer::download_to` and `verify_digest`, and answers Floor Connect rings (feature
+**Never erase a device's key by accident.** Floor doesn't let the same hardware ID in with
+another key until somebody revokes the old one. Many ESP32 examples erase the whole flash
+storage (`nvs_flash_erase`) when it can't be opened; the ESP-IDF port and the Arduino library
+report the error instead.
+
+The Rust SDK also speaks MQTT over WebSocket (`wss://<host>/mqtt`), downloads release images to
+disk with `OtaOffer::download_file`, which carries on where it stopped when the link breaks or
+the power goes, checks them with `verify_digest`, and answers Floor Connect rings (feature
 `connect`). The C SDK checks release signatures on mbedTLS with `floor_mbedtls_verify_digest`.

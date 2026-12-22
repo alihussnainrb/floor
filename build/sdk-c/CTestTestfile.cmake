@@ -6,3 +6,4 @@
 # testing this directory and lists subdirectories to be tested as well.
 add_test(floor_tests "/home/user/floor/build/sdk-c/floor_tests")
 set_tests_properties(floor_tests PROPERTIES  _BACKTRACE_TRIPLES "/home/user/floor/sdk-c/CMakeLists.txt;74;add_test;/home/user/floor/sdk-c/CMakeLists.txt;0;")
+subdirs("examples/linux")

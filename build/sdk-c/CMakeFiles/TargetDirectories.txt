@@ -6,3 +6,6 @@
 /home/user/floor/build/sdk-c/CMakeFiles/test.dir
 /home/user/floor/build/sdk-c/CMakeFiles/edit_cache.dir
 /home/user/floor/build/sdk-c/CMakeFiles/rebuild_cache.dir
+/home/user/floor/build/sdk-c/examples/linux/CMakeFiles/test.dir
+/home/user/floor/build/sdk-c/examples/linux/CMakeFiles/edit_cache.dir
+/home/user/floor/build/sdk-c/examples/linux/CMakeFiles/rebuild_cache.dir
