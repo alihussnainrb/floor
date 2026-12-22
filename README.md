@@ -140,12 +140,19 @@ You need Rust (stable), Bun (for the console) and Docker.
    echo s3cret | floor secrets set sl SMTP_PASSWORD
    ```
 
-5. Create your own operator account, so you can stop using the admin token. Either sign in to
-   the console with the admin token and use **Floor itself › People › Invite someone** (tick
-   *Platform operator*), or from the CLI (it prompts for a password):
+5. Create your own accounts, so you can stop using the admin token. One for the projects, in
+   Floor's own team (it prompts for a password; the admin token's **People › Add a person** does
+   the same):
 
    ```bash
-   floor users create --email you@example.com --name "Your Name" --org acme --operator --password
+   floor users create --email you@example.com --name "Your Name" --org floor --team-role owner --password
+   ```
+
+   And a super user for the admin panel, `http://127.0.0.1:8080/admin/login`, which asks for an
+   authenticator app too. This prints a link to choose its password:
+
+   ```bash
+   cargo run -p floord -- --config deploy/floord.dev.toml superuser you@example.com --name "Your Name"
    ```
 
    Then sign in to the console with your email, or point the CLI at your account:

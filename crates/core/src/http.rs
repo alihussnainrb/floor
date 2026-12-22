@@ -67,6 +67,19 @@ async fn create_project(
     let org = match team {
         Some(Extension(TeamScope { org_id: Some(org) })) => {
             customer_hostnames(&body.hostnames)?;
+            if let Some(cap) = crate::meter::project_cap(org) {
+                let have: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM core.projects WHERE org_id = $1 AND parent_id IS NULL",
+                )
+                .bind(org)
+                .fetch_one(&s.db)
+                .await?;
+                if have >= cap {
+                    return Err(Error::forbidden(format!(
+                        "a Free team has up to {cap} projects; move the team to Paid in Billing for more"
+                    )));
+                }
+            }
             Some(org)
         }
         Some(Extension(TeamScope { org_id: None })) => {

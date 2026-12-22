@@ -284,13 +284,12 @@ pub(crate) async fn create_for(
                 ));
             }
             // A customer names only their own team's projects.
-            let team: Option<Uuid> = sqlx::query_scalar(
-                "SELECT org_id FROM identity.users WHERE id = $1 AND customer AND NOT operator",
-            )
-            .bind(user_id)
-            .fetch_optional(db)
-            .await?
-            .flatten();
+            let team: Option<Uuid> =
+                sqlx::query_scalar("SELECT org_id FROM identity.users WHERE id = $1 AND customer")
+                    .bind(user_id)
+                    .fetch_optional(db)
+                    .await?
+                    .flatten();
             let known: Vec<String> = sqlx::query_scalar(
                 "SELECT slug FROM core.projects
                   WHERE slug = ANY($1) AND ($2::uuid IS NULL OR org_id = $2)",
@@ -414,7 +413,7 @@ pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>
         "SELECT t.id, u.id, u.email, u.operator, u.customer, u.org_id,
                 COALESCE(o.status = 'active', false), t.scope, t.areas, t.projects,
                 t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute',
-                t.client_id IS NOT NULL AND u.customer AND NOT u.operator
+                t.client_id IS NOT NULL AND u.customer
                     AND COALESCE(o.ai_tools_look_only, false)
            FROM identity.access_tokens t JOIN identity.users u ON u.id = t.user_id
            LEFT JOIN identity.orgs o ON o.id = u.org_id

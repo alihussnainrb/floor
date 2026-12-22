@@ -61,6 +61,12 @@ pub trait Services: Send + Sync + 'static {
         })
     }
 
+    /// Hands back a claimed job that never reached a backend: it waits in its queue again, and
+    /// the claim doesn't count as one of its attempts.
+    fn release_job<'a>(&'a self, _project: &'a str, _job: JobRef) -> BoxFut<'a, ()> {
+        Box::pin(async {})
+    }
+
     /// Makes the project's backend cron entries (`floor.<name>`) exactly `crons`.
     fn sync_cron<'a>(
         &'a self,
@@ -1155,6 +1161,15 @@ impl Services for FloorServices {
                     attempt: j.attempt.max(1) as u32,
                 })
                 .collect())
+        })
+    }
+
+    fn release_job<'a>(&'a self, project: &'a str, job: JobRef) -> BoxFut<'a, ()> {
+        Box::pin(async move {
+            let Some(jobs) = &self.jobs else { return };
+            if let Err(e) = floor_jobs::queues::release(jobs, project, job.id, job.lease).await {
+                tracing::warn!(project, job = %job.id, queue = %job.queue, error = %e, "handing a job back to its queue failed");
+            }
         })
     }
 

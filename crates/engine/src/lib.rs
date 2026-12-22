@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use floor::link::{ToBackend, Trigger, TriggerSpec};
-use floor_core::SecretBox;
+use floor_core::{SecretBox, meter};
 use serde::Serialize;
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -43,6 +43,10 @@ const DEFAULT_MAX_PARKED: usize = 10_000;
 pub const MIN_TICK: Duration = Duration::from_millis(100);
 /// How often ticks are checked.
 const TICK_CHECK: Duration = Duration::from_millis(20);
+/// How often waiting triggers are looked at again (sooner when a backend acks or gets ready).
+const WAITING_CHECK: Duration = Duration::from_millis(100);
+/// How often a job loop looks again while its team's function calls are stopped.
+const STOPPED_CHECK: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
@@ -169,6 +173,8 @@ struct Conn {
     draining: bool,
     connected_at: OffsetDateTime,
     inflight: HashMap<u64, Pending>,
+    /// When each in-flight trigger went out: its handler time is metered at the ack.
+    sent: HashMap<u64, Instant>,
     delivered: u64,
     acked: u64,
     failed: u64,
@@ -260,6 +266,16 @@ impl EngineState {
                 every.tick().await;
                 let Some(inner) = weak.upgrade() else { break };
                 EngineState { inner }.run_ticks();
+            }
+        });
+        let weak = Arc::downgrade(&me.inner);
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(WAITING_CHECK);
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                every.tick().await;
+                let Some(inner) = weak.upgrade() else { break };
+                EngineState { inner }.run_waiting();
             }
         });
         me
@@ -467,42 +483,37 @@ impl EngineState {
     }
 
     /// Sends `p` to the live backend, or keeps it until there's room or a live one. A job that
-    /// can't go now comes back, for the caller to hand back to its queue.
+    /// can't go now comes back, for the caller to hand back to its queue; its turn under a
+    /// slowed team's limit was waited for before ([`Self::job_turn`]).
     fn offer(&self, project: &str, slot: &mut Slot, p: Pending) -> Option<Pending> {
-        // Ticks don't keep an idle backend up; everything else does, and wakes it.
-        if p.tick.is_none()
-            && let Some(hook) = self.inner.activity.read().expect("activity lock").clone()
-            && let Some(waking) = hook(project)
-        {
-            tokio::spawn(waking);
-        }
-        let max = self.inner.config.max_inflight;
-        if let Some(conn) = slot.live.and_then(|id| slot.conns.get_mut(&id))
-            && conn.inflight.len() < max
-        {
-            let id = self.inner.next_trigger.fetch_add(1, Ordering::Relaxed);
-            if conn
-                .tx
-                .try_send(ToBackend::Trigger {
-                    id,
-                    trigger: p.trigger.clone(),
-                })
-                .is_ok()
-            {
-                conn.delivered += 1;
-                count(
-                    project,
-                    kind(&p.trigger),
-                    if p.attempts > 0 {
-                        "redelivered"
-                    } else {
-                        "delivered"
-                    },
-                );
-                conn.inflight.insert(id, p);
-                return None;
+        // A Free team at its cap of function calls: nothing runs until the month starts over.
+        if meter::stopped(project, meter::FUNCTION_CALLS) {
+            if p.job.is_some() {
+                return Some(p);
             }
+            if let Some(name) = &p.tick
+                && let Some(t) = slot.ticks.get_mut(name)
+            {
+                t.busy = false;
+            }
+            count(project, kind(&p.trigger), "refused");
+            return None;
         }
+        // Ticks don't keep an idle backend up; everything else does, and wakes it.
+        if p.tick.is_none() {
+            self.note_activity(project);
+        }
+        let queued = p.tick.is_none() && p.job.is_none();
+        let p = if queued && !slot.parked.is_empty() {
+            // Others are waiting already: it goes behind them, so they stay in order.
+            p
+        } else if self.has_room(slot)
+            && (p.job.is_some() || meter::admit(project, meter::FUNCTION_CALLS))
+        {
+            self.send(project, slot, p)?
+        } else {
+            p
+        };
         if p.job.is_some() {
             return Some(p);
         }
@@ -520,24 +531,110 @@ impl EngineState {
             count(project, "any", "dropped");
         }
         slot.parked.push_back(p);
+        self.pump(project, slot);
         None
     }
 
-    /// Moves waiting triggers to the live backend while it has room.
+    /// Tells floord's deploys that `project`'s backend has something to do, and starts it when
+    /// it was stopped for being idle.
+    fn note_activity(&self, project: &str) {
+        if let Some(hook) = self.inner.activity.read().expect("activity lock").clone()
+            && let Some(waking) = hook(project)
+        {
+            tokio::spawn(waking);
+        }
+    }
+
+    /// Whether the live backend can take one more trigger now.
+    fn has_room(&self, slot: &Slot) -> bool {
+        slot.live
+            .and_then(|id| slot.conns.get(&id))
+            .is_some_and(|c| {
+                c.inflight.len() < self.inner.config.max_inflight
+                    && !c.tx.is_closed()
+                    && c.tx.capacity() > 0
+            })
+    }
+
+    /// Hands `p` to the live backend; it comes back when that didn't work.
+    fn send(&self, project: &str, slot: &mut Slot, p: Pending) -> Option<Pending> {
+        let Some(conn) = slot.live.and_then(|id| slot.conns.get_mut(&id)) else {
+            return Some(p);
+        };
+        let id = self.inner.next_trigger.fetch_add(1, Ordering::Relaxed);
+        if conn
+            .tx
+            .try_send(ToBackend::Trigger {
+                id,
+                trigger: p.trigger.clone(),
+            })
+            .is_err()
+        {
+            return Some(p);
+        }
+        conn.delivered += 1;
+        count(
+            project,
+            kind(&p.trigger),
+            if p.attempts > 0 {
+                "redelivered"
+            } else {
+                "delivered"
+            },
+        );
+        conn.inflight.insert(id, p);
+        conn.sent.insert(id, Instant::now());
+        None
+    }
+
+    /// Moves waiting triggers to the live backend while it has room. A slowed team's go one at
+    /// a time from [`Self::run_waiting`] instead, so its jobs and ticks get their share.
     fn pump(&self, project: &str, slot: &mut Slot) {
-        let max = self.inner.config.max_inflight;
-        // At most one pass over what's waiting: a trigger that can't go goes back to the end.
-        for _ in 0..slot.parked.len() {
-            let Some(conn) = slot.live.and_then(|id| slot.conns.get(&id)) else {
-                break;
-            };
-            if conn.inflight.len() >= max || conn.tx.is_closed() || conn.tx.capacity() == 0 {
-                break;
-            }
+        if !meter::slowed(project) {
+            self.send_waiting(project, slot, usize::MAX);
+        }
+    }
+
+    /// Sends up to `most` waiting triggers, oldest first.
+    fn send_waiting(&self, project: &str, slot: &mut Slot, most: usize) {
+        let stopped = meter::stopped(project, meter::FUNCTION_CALLS);
+        let mut sent = 0;
+        while sent < most && self.has_room(slot) {
             let Some(p) = slot.parked.pop_front() else {
                 break;
             };
-            let _ = self.offer(project, slot, p);
+            if stopped {
+                count(project, kind(&p.trigger), "refused");
+                continue;
+            }
+            if !meter::admit(project, meter::FUNCTION_CALLS) {
+                slot.parked.push_front(p);
+                break;
+            }
+            if let Some(p) = self.send(project, slot, p) {
+                slot.parked.push_front(p);
+                break;
+            }
+            sent += 1;
+        }
+        if sent > 0 {
+            self.note_activity(project);
+        }
+    }
+
+    /// Every [`WAITING_CHECK`]: what's parked for a slowed team goes at its pace, and what
+    /// waited while a team was slowed or stopped goes once it isn't.
+    fn run_waiting(&self) {
+        let mut projects = self.inner.projects.lock().expect("engine lock");
+        for (project, slot) in projects.iter_mut() {
+            if !slot.parked.is_empty() {
+                let most = if meter::slowed(project) {
+                    1
+                } else {
+                    usize::MAX
+                };
+                self.send_waiting(project, slot, most);
+            }
         }
     }
 
@@ -565,6 +662,7 @@ impl EngineState {
                 draining: false,
                 connected_at: OffsetDateTime::now_utc(),
                 inflight: HashMap::new(),
+                sent: HashMap::new(),
                 delivered: 0,
                 acked: 0,
                 failed: 0,
@@ -693,6 +791,11 @@ impl EngineState {
         let Some(p) = c.inflight.remove(&id) else {
             return;
         };
+        // Wall time: from the trigger going out to its ack, at least 1 ms a call (not billed).
+        if let Some(at) = c.sent.remove(&id) {
+            let ms = at.elapsed().as_millis().clamp(1, i64::MAX as u128) as i64;
+            meter::add(project, meter::FUNCTION_WALL_MS, ms);
+        }
         match &error {
             None => {
                 c.acked += 1;
@@ -722,9 +825,35 @@ impl EngineState {
         tokio::spawn(async move { services.finish_job(&project, job, error).await });
     }
 
+    /// Hands a job that never reached a backend back to its queue, its attempt unused.
+    fn release_job(&self, project: &str, job: JobRef) {
+        let services = self.inner.services.clone();
+        let project = project.to_owned();
+        tokio::spawn(async move { services.release_job(&project, job).await });
+    }
+
+    /// Waits until one more function call may run for `project`: at once, unless its team is
+    /// slowed. `false` when its calls are stopped.
+    async fn job_turn(&self, project: &str) -> bool {
+        loop {
+            if meter::stopped(project, meter::FUNCTION_CALLS) {
+                return false;
+            }
+            if meter::admit(project, meter::FUNCTION_CALLS) {
+                return true;
+            }
+            tokio::time::sleep(WAITING_CHECK).await;
+        }
+    }
+
     /// Claims the project's jobs on `queue` while its live backend wants them and has room.
     async fn job_loop(self, project: String, queue: String) {
         loop {
+            // Nothing is claimed that can't run: a claim uses up one of the job's attempts.
+            if meter::stopped(&project, meter::FUNCTION_CALLS) {
+                tokio::time::sleep(STOPPED_CHECK).await;
+                continue;
+            }
             let free = {
                 let projects = self.inner.projects.lock().expect("engine lock");
                 let Some(slot) = projects.get(&project) else {
@@ -749,6 +878,12 @@ impl EngineState {
                     _ => 0,
                 }
             };
+            // A slowed team's jobs go one at a time, each after its turn.
+            let free = if meter::slowed(&project) {
+                free.min(1)
+            } else {
+                free
+            };
             if free == 0 {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
@@ -767,6 +902,10 @@ impl EngineState {
                 }
             };
             for j in claimed {
+                if !self.job_turn(&project).await {
+                    self.release_job(&project, j.job);
+                    continue;
+                }
                 let p = Pending {
                     trigger: Trigger::Job {
                         id: j.job.id.to_string(),
@@ -788,7 +927,7 @@ impl EngineState {
                 if let Some(p) = back
                     && let Some(job) = p.job
                 {
-                    self.finish_job(&project, job, Some("no backend could take it".into()));
+                    self.release_job(&project, job);
                 }
             }
         }
@@ -942,7 +1081,7 @@ fn kind(t: &Trigger) -> &'static str {
 fn count(project: &str, kind: &'static str, outcome: &'static str) {
     // A trigger the backend ran, whatever came of it, is a function call the project pays for.
     if outcome == "ok" || outcome == "error" {
-        floor_core::meter::add(project, floor_core::meter::FUNCTION_CALLS, 1);
+        meter::add(project, meter::FUNCTION_CALLS, 1);
     }
     metrics::counter!("floor_engine_triggers_total", "project" => project.to_owned(), "kind" => kind, "outcome" => outcome)
         .increment(1);

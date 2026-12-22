@@ -21,6 +21,7 @@ pub mod password;
 pub mod roles;
 pub mod sessions;
 pub mod signin;
+pub mod superusers;
 pub mod team;
 pub mod tokens;
 pub mod users;
@@ -41,6 +42,11 @@ pub fn spawn_pruner(db: PgPool) {
                 ("identity.oidc_codes", "expires_at < now() - interval '1 day'"),
                 ("identity.sessions", "expires_at < now() - interval '1 day'"),
                 ("identity.sign_in_states", "expires_at < now() - interval '1 day'"),
+                ("identity.superuser_sessions", "expires_at < now() - interval '1 day'"),
+                (
+                    "identity.superuser_links",
+                    "expires_at < now() - interval '1 day' AND used_at IS NULL",
+                ),
                 ("identity.links", "kind = 'sign_in' AND expires_at < now() - interval '1 day'"),
                 (
                     "identity.refresh_tokens",

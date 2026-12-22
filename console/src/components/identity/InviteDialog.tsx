@@ -4,7 +4,6 @@ import type * as React from 'react'
 import { LinkResult } from '@/components/identity/LinkResult'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -33,7 +32,7 @@ export function InviteDialog({
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [org, setOrg] = useState('')
-  const [operator, setOperator] = useState(false)
+  const [role, setRole] = useState<'' | 'owner' | 'developer'>('developer')
   const [access, setAccess] = useState<Record<string, string>>({})
   const [touched, setTouched] = useState(false)
   const [result, setResult] = useState<{ link: Link; email: string } | null>(null)
@@ -47,7 +46,7 @@ export function InviteDialog({
     setName('')
     setEmail('')
     setOrg('')
-    setOperator(false)
+    setRole('developer')
     setAccess({})
     setTouched(false)
     setResult(null)
@@ -60,9 +59,9 @@ export function InviteDialog({
     if (errors.name || errors.email) return
     const roles: ProjectRole[] = Object.entries(access)
       .filter(([, role]) => role)
-      .map(([project, role]) => ({ project, role }))
+      .map(([project, r]) => ({ project, role: r }))
     const res = await invite
-      .mutateAsync({ name: name.trim(), email: email.trim(), org: org || null, operator, roles })
+      .mutateAsync({ name: name.trim(), email: email.trim(), org: org || null, team_role: org && role ? role : undefined, roles })
       .catch(() => null)
     if (res) setResult({ link: res.link, email: res.user.email })
   }
@@ -103,30 +102,49 @@ export function InviteDialog({
                   autoFocus
                 />
               </Field>
-              <Field label="Organization" htmlFor="inv-org">
+              <Field label="Email" htmlFor="inv-email" error={touched ? errors.email : null}>
+                <Input
+                  id="inv-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@company.pk"
+                />
+              </Field>
+            </div>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
+              <Field label="Team" htmlFor="inv-org">
                 <Select
                   id="inv-org"
                   value={org}
                   onValueChange={setOrg}
                   options={[
-                    { value: '', label: 'None' },
+                    { value: '', label: 'No team' },
                     ...(orgs.data ?? []).map((o) => ({ value: o.slug, label: o.name })),
                   ]}
                 />
               </Field>
+              <Field
+                label="Console"
+                htmlFor="inv-role"
+                hint={org ? 'What they may do with the team’s projects.' : 'Pick a team to let them use the console.'}
+              >
+                <Select
+                  id="inv-role"
+                  value={org ? role : ''}
+                  onValueChange={(v) => setRole(v as typeof role)}
+                  disabled={!org}
+                  options={[
+                    { value: 'owner', label: 'Owner' },
+                    { value: 'developer', label: 'Developer' },
+                    { value: '', label: 'No console' },
+                  ]}
+                />
+              </Field>
             </div>
-            <Field label="Email" htmlFor="inv-email" error={touched ? errors.email : null}>
-              <Input
-                id="inv-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@company.pk"
-              />
-            </Field>
 
             <fieldset className="m-0 rounded-lg border border-border px-3.5 pt-1 pb-3">
-              <legend className="px-1.5 font-medium text-heading">Project access</legend>
+              <legend className="px-1.5 font-medium text-heading">Signing in to products</legend>
               {projects.length === 0 ? (
                 <p className="m-0 pt-2 text-[14px] text-muted-foreground">No projects yet.</p>
               ) : (
@@ -155,22 +173,6 @@ export function InviteDialog({
                 </div>
               )}
             </fieldset>
-
-            <div className="flex items-start gap-2.5">
-              <Checkbox
-                id="inv-operator"
-                checked={operator}
-                onCheckedChange={(c) => setOperator(c === true)}
-                className="mt-0.5"
-              />
-              <label htmlFor="inv-operator" className="cursor-pointer">
-                <span className="font-medium text-heading">Platform operator</span>
-                <br />
-                <span className="text-[14px] text-muted-foreground">
-                  Operator: can sign in to this console and manage every project.
-                </span>
-              </label>
-            </div>
 
             {invite.error ? (
               <p className="m-0 text-[14px] text-destructive" role="alert">

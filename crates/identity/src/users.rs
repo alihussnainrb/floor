@@ -109,34 +109,32 @@ pub(crate) struct Credentials {
     pub id: Uuid,
     pub password_hash: Option<String>,
     pub status: UserStatus,
-    pub operator: bool,
     /// A customer (early access): may use the console for their own team.
     pub customer: bool,
 }
 
 impl Credentials {
-    /// A super admin, or a customer: the people the console is for.
+    /// A customer: the people the console is for (super users sign in to the admin panel).
     pub fn console(&self) -> bool {
-        self.operator || self.customer
+        self.customer
     }
 }
 
 pub(crate) async fn credentials(db: &PgPool, email: &str) -> Result<Option<Credentials>> {
-    let row: Option<(Uuid, Option<String>, String, bool, bool)> = sqlx::query_as(
-        "SELECT id, password_hash, status, operator, customer FROM identity.users WHERE email = $1",
+    let row: Option<(Uuid, Option<String>, String, bool)> = sqlx::query_as(
+        "SELECT id, password_hash, status, customer FROM identity.users WHERE email = $1",
     )
     .bind(email)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(
-        |(id, password_hash, status, operator, customer)| Credentials {
+    Ok(
+        row.map(|(id, password_hash, status, customer)| Credentials {
             id,
             password_hash,
             status: parse_status(&status),
-            operator,
             customer,
-        },
-    ))
+        }),
+    )
 }
 
 /// Insert a user row inside a transaction; shared by `create` and invites.
@@ -154,16 +152,25 @@ pub(crate) async fn insert(
         Some(slug) => Some(orgs::id_for_slug(db, slug).await?),
         None => None,
     };
+    let team_role = input.team_role.as_deref();
+    if let Some(role) = team_role {
+        team_role_ok(role)?;
+        if org_id.is_none() {
+            return Err(Error::invalid(NO_TEAM));
+        }
+    }
     let id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO identity.users (id, email, name, org_id, operator, status, password_hash)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO identity.users
+                (id, email, name, org_id, customer, team_role, status, password_hash)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(id)
     .bind(&email)
     .bind(input.name.trim())
     .bind(org_id)
-    .bind(input.operator)
+    .bind(team_role.is_some())
+    .bind(team_role)
     .bind(match status {
         UserStatus::Invited => "invited",
         UserStatus::Active => "active",
@@ -181,7 +188,28 @@ pub(crate) async fn insert(
     Ok(id)
 }
 
+/// Super users are accounts of their own (`identity.superusers`): the old flag grants nothing.
+const NOT_OPERATORS: &str =
+    "super users are accounts of their own now: add one in the admin panel under Super users";
+
+pub(crate) fn no_operators(asked: bool) -> Result<()> {
+    if asked {
+        return Err(Error::invalid(NOT_OPERATORS));
+    }
+    Ok(())
+}
+
+const NO_TEAM: &str = "pick their team first: the console shows a team's projects";
+
+fn team_role_ok(role: &str) -> Result<()> {
+    match role {
+        "owner" | "developer" => Ok(()),
+        _ => Err(Error::invalid("team_role is owner or developer")),
+    }
+}
+
 pub async fn create(db: &PgPool, input: CreateUser, actor: &str) -> Result<User> {
+    no_operators(input.operator)?;
     let password_hash = match &input.password {
         Some(p) => {
             validate::password(p)?;
@@ -194,14 +222,14 @@ pub async fn create(db: &PgPool, input: CreateUser, actor: &str) -> Result<User>
     replace_roles(&mut tx, db, id, &input.roles, actor).await?;
     events::record(&mut tx, id, "created", &describe_access(&input), actor).await?;
     tx.commit().await?;
-    tracing::info!(user = %id, operator = input.operator, "user created");
+    tracing::info!(user = %id, "user created");
     get(db, id).await
 }
 
 pub(crate) fn describe_access(input: &CreateUser) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if input.operator {
-        parts.push("platform operator".into());
+    if let (Some(org), Some(role)) = (&input.org, &input.team_role) {
+        parts.push(format!("{role} of team {org}"));
     }
     parts.extend(
         input
@@ -217,6 +245,10 @@ pub(crate) fn describe_access(input: &CreateUser) -> String {
 }
 
 pub async fn update(db: &PgPool, id: Uuid, input: UpdateUser, actor: &str) -> Result<User> {
+    no_operators(input.operator == Some(true))?;
+    if let Some(Some(role)) = &input.team_role {
+        team_role_ok(role)?;
+    }
     if let Some(name) = &input.name {
         validate::person_name(name)?;
     }
@@ -237,14 +269,20 @@ pub async fn update(db: &PgPool, id: Uuid, input: UpdateUser, actor: &str) -> Re
     };
 
     let mut tx = db.begin().await?;
-    let before: Option<(String, bool)> =
-        sqlx::query_as("SELECT status, operator FROM identity.users WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some((old_status, old_operator)) = before else {
+    type Before = (String, bool, Option<Uuid>, bool, Option<String>);
+    let before: Option<Before> = sqlx::query_as(
+        "SELECT status, operator, org_id, customer, team_role FROM identity.users
+          WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((old_status, old_operator, old_org, old_customer, old_role)) = before else {
         return Err(Error::not_found("user not found"));
     };
+    if matches!(input.team_role, Some(Some(_))) && org_id.unwrap_or(old_org).is_none() {
+        return Err(Error::invalid(NO_TEAM));
+    }
     if old_status == "invited" && status == Some("active") {
         return Err(Error::invalid(
             "an invited user becomes active by using their invite link",
@@ -257,6 +295,8 @@ pub async fn update(db: &PgPool, id: Uuid, input: UpdateUser, actor: &str) -> Re
             org_id = CASE WHEN $3 THEN $4 ELSE org_id END,
             operator = COALESCE($5, operator),
             status = COALESCE($6, status),
+            customer = CASE WHEN $7 THEN $8::text IS NOT NULL ELSE customer END,
+            team_role = CASE WHEN $7 THEN $8 ELSE team_role END,
             updated_at = now()
          WHERE id = $1",
     )
@@ -266,9 +306,21 @@ pub async fn update(db: &PgPool, id: Uuid, input: UpdateUser, actor: &str) -> Re
     .bind(org_id.flatten())
     .bind(input.operator)
     .bind(status)
+    .bind(input.team_role.is_some())
+    .bind(input.team_role.clone().flatten())
     .execute(&mut *tx)
     .await?;
 
+    if let Some(role) = &input.team_role
+        && (*role != old_role || role.is_some() != old_customer)
+    {
+        let detail = role.as_deref().unwrap_or("none");
+        events::record(&mut tx, id, "team_role_changed", detail, actor).await?;
+        if role.is_none() {
+            // The console is theirs no more: their sessions there end.
+            sessions::revoke_all(&mut tx, id).await?;
+        }
+    }
     if let Some(s) = status
         && s != old_status
     {

@@ -53,11 +53,12 @@ sudo FLOOR_HOST=usefloor.dev deploy/server/install.sh
 A self-hosted server usually gets it from a release instead, through the CLI: `floor server
 install` (`crates/floor/src/bin/floor/server.rs`; `curl -fsSL https://usefloor.dev/install.sh
 | sh -s -- --server` installs the CLI and runs it). It asks for the hostname, the first super
-admin and the optional parts (SMTP, passkeys, GitHub sign-in, an AI provider), or reads them
+user and the optional parts (SMTP, passkeys, GitHub sign-in, an AI provider), or reads them
 from `--config floor-server.toml`. It downloads floord's newest GitHub release
 (`.github/workflows/floord-release.yml`: floord, the console and `deploy/server/` in one
-tarball), checks its SHA-256 and runs this script from it, which makes that super admin
-(`FLOOR_ADMIN_EMAIL`, `FLOOR_ADMIN_PASSWORD`, `FLOOR_ADMIN_NAME`) once floord is up. Then it
+tarball), checks its SHA-256 and runs this script from it, which makes that super user
+(`FLOOR_ADMIN_EMAIL`, `FLOOR_ADMIN_PASSWORD`, `FLOOR_ADMIN_NAME`) once floord is up, and an
+account with the same email and password that owns Floor's own team, for the projects. Then it
 writes the optional parts into `floord.env` / `floord.toml`, restarts floord and adds Floor's
 email sender. `floor server upgrade` runs it with `FLOOR_UPGRADE=1`
 (`site/docs/ship/self-host.md`).
@@ -128,7 +129,8 @@ After CI passes on `main`, `.github/workflows/deploy.yml`:
 `floor-deploy` (in `/usr/local/sbin`) does the rest:
 - installs the new floord and console, restarts floord, and waits for `/readyz`;
 - **rolls back:** if floord doesn't come up within 60 s, the previous floord, its units and the
-  console go back and the deploy fails;
+  console go back and the deploy fails. Migrations that ran stay: the previous floord starts on
+  them (`floor_core::migrate`), so each one must leave the release before it working;
 - runs the whole install again when `deploy/server/` changed since the last release, or when
   the workflow is run by hand with mode `full`;
 - keeps the last 5 releases in `/var/lib/floor-releases`, and `current` says which commit runs.
@@ -145,14 +147,29 @@ A restart takes about a second; devices reconnect on their own, and migrations r
 the snapshot, and move the static IP to it. Then run `install.sh` again, which sizes Postgres
 for the new memory.
 
+## Signing in to the admin panel
+
+The people who run this Floor sign in at `/admin/login` as super users: a password and a code
+from an authenticator app, or a passkey ([accounts.md](accounts.md#super-users-the-admin-panels-own-accounts)).
+On the server, as root:
+
+```bash
+sudo floor-superuser you@example.com --name "Your Name"      # adds you: prints a link, once, 24 hours
+sudo floor-superuser you@example.com                         # a link to choose a new password
+sudo floor-superuser you@example.com --forget-authenticator  # and to set up a new authenticator app
+```
+
+It runs `floord superuser` with floord's user, config and secrets, so whoever is root here can
+always get in. A super user who was disabled is turned back on.
+
 ## Signing in to the console
 
-Operators sign in with their email and password, and with a passkey, a link by email or GitHub
-once each is set up. The admin token still works for the first sign-in.
+People in a team, Floor's own included, sign in with their email and password, and with a
+passkey, a link by email or GitHub once each is set up.
 
 - **Passkeys** are off until `[sign_in] passkeys = true`. They're made for
   `server.public_url`'s hostname, so moving Floor to a new hostname means everyone adds theirs
-  again. Each operator adds passkeys under **Settings → Sign-in**, from a session (not an access
+  again. Each person adds passkeys under **Settings → Sign-in**, from a session (not an access
   token or the admin token).
 - **A link by email** works once, for 15 minutes. It needs `[notify] smtp_url` and an email
   sender for all projects (a project's **Messages › Email domains**, or `floor email`). Floor
@@ -160,7 +177,7 @@ once each is set up. The admin token still works for the first sign-in.
 - **GitHub** needs a GitHub OAuth app with the callback URL
   `https://<your Floor>/v1/auth/github/callback`. Set the app in `[sign_in.github]`
   (`client_id`, and `client_secret` in `FLOORD_SIGN_IN__GITHUB__CLIENT_SECRET`). The first
-  time, a GitHub account is linked to the operator whose email matches one of its verified
+  time, a GitHub account is linked to the person whose email matches one of its verified
   emails. After that the link holds, even if the emails change.
 
 When the console runs somewhere else too, add that origin to `[sign_in] console_origins`.
@@ -171,10 +188,10 @@ or `FLOOR_ADMIN_HOST=admin.usefloor.dev` when install.sh writes the config) move
 and the account pages, and `/admin` on the main console sends you over. It is the same floord
 serving the same console, so the host needs its own DNS record and gateway route (install.sh
 makes the route) - and its origin joins the sign-in origins automatically. The sign-in itself is
-per host: the browser keeps each origin's token separately, so a super admin signs in on each
-(unless both hosts share one - they don't today). Passkeys stay on `server.public_url`'s
-hostname, as above; the admin host signs in with an emailed link or code (a password when this
-Floor can't send email).
+per host, and the accounts are different ones: super users there, teams' people on the console.
+A super user's passkey works on the admin host when that is `server.public_url`'s hostname or
+under it (`admin.usefloor.dev` under `usefloor.dev`), or when `[sign_in] passkey_rp_id` names
+their common parent. Elsewhere, use the password and an authenticator app.
 
 ## Logs
 

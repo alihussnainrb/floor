@@ -105,22 +105,38 @@ async fn form(app: &Router, uri: &str, fields: &[(&str, &str)]) -> Res {
     send(app, req).await
 }
 
-/// An operator (and a product user who isn't one), and the operator's console session.
-async fn seed(app: &Router) -> String {
-    for (email, operator) in [
-        ("ayesha@example.com", true),
-        ("bilal@cta.example.pk", false),
+/// A customer who owns a team (and a product user who isn't one), and the customer's console
+/// session. Customers come from early access; here the flag is set directly.
+async fn seed(app: &Router, db: &PgPool) -> String {
+    let r = call(
+        app,
+        Method::POST,
+        "/v1/orgs",
+        Some(ADMIN),
+        json!({ "slug": "yarrel", "name": "Yarrel" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    for (email, org) in [
+        ("ayesha@example.com", Some("yarrel")),
+        ("bilal@cta.example.pk", None),
     ] {
         let r = call(
             app,
             Method::POST,
             "/v1/users",
             Some(ADMIN),
-            json!({ "email": email, "name": "Someone", "operator": operator, "password": PASSWORD }),
+            json!({ "email": email, "name": "Someone", "org": org, "password": PASSWORD }),
         )
         .await;
         assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
     }
+    sqlx::query(
+        "UPDATE identity.users SET customer = true, team_role = 'owner' WHERE email = 'ayesha@example.com'",
+    )
+    .execute(db)
+    .await
+    .unwrap();
     let r = call(
         app,
         Method::POST,
@@ -135,8 +151,8 @@ async fn seed(app: &Router) -> String {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn access_tokens_read_write_and_revoke(db: PgPool) {
-    let app = app(db);
-    let session = seed(&app).await;
+    let app = app(db.clone());
+    let session = seed(&app, &db).await;
 
     let make = |scope: &'static str| {
         let (app, session) = (app.clone(), session.clone());
@@ -161,7 +177,7 @@ async fn access_tokens_read_write_and_revoke(db: PgPool) {
     assert!(read.starts_with("flp_"));
 
     // Read tokens read; only write tokens change things.
-    let r = call(&app, Method::GET, "/v1/users", Some(&read), Value::Null).await;
+    let r = call(&app, Method::GET, "/v1/projects", Some(&read), Value::Null).await;
     assert_eq!(r.status, StatusCode::OK);
     let project = json!({ "slug": "cta", "name": "CTA" });
     let r = call(
@@ -222,14 +238,14 @@ async fn access_tokens_read_write_and_revoke(db: PgPool) {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
-    let r = call(&app, Method::GET, "/v1/users", Some(&write), Value::Null).await;
+    let r = call(&app, Method::GET, "/v1/projects", Some(&write), Value::Null).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn access_tokens_reach_only_their_areas_and_projects(db: PgPool) {
-    let app = app(db);
-    let session = seed(&app).await;
+    let app = app(db.clone());
+    let session = seed(&app, &db).await;
     for slug in ["cta", "sl"] {
         let r = call(
             &app,
@@ -356,9 +372,9 @@ async fn access_tokens_reach_only_their_areas_and_projects(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
-    let app = app(db);
-    seed(&app).await;
+async fn ai_tools_register_and_sign_in_customers_only(db: PgPool) {
+    let app = app(db.clone());
+    seed(&app, &db).await;
 
     // Discovery: the MCP resource points at Floor as its authorization server.
     let r = call(
@@ -454,7 +470,7 @@ async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
     assert_eq!(r.json["client_name"], "Claude Code");
     assert_eq!(r.json["scope"], "floor:read");
 
-    // A product user can't sign an AI tool in; an operator can.
+    // A product user can't sign an AI tool in; a customer can.
     let login = |email: &'static str| {
         let (app, request) = (app.clone(), request.clone());
         async move {
@@ -482,7 +498,7 @@ async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
         .unwrap()
         .to_owned();
 
-    // The code becomes a read-only access token for the operator.
+    // The code becomes a read-only access token for the customer.
     let exchange = [
         ("grant_type", "authorization_code"),
         ("code", code.as_str()),
@@ -533,8 +549,8 @@ async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn ai_tools_allow_page_scopes_the_token(db: PgPool) {
-    let app = app(db);
-    let session = seed(&app).await;
+    let app = app(db.clone());
+    let session = seed(&app, &db).await;
     for slug in ["cta", "sl"] {
         let r = call(
             &app,

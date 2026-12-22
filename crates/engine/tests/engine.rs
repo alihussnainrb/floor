@@ -21,6 +21,8 @@ struct Fake {
     /// Jobs waiting in the fake queue, and how each finished: (id, error).
     jobs: Mutex<VecDeque<ClaimedJob>>,
     finished: Mutex<Vec<(Uuid, Option<String>)>>,
+    /// Jobs handed back without having run.
+    released: Mutex<Vec<Uuid>>,
     realtime: Mutex<HashMap<String, tokio::sync::broadcast::Sender<Arc<floor_realtime::hub::Msg>>>>,
     channels: Mutex<Vec<(String, Vec<floor_engine::ChannelSpec>)>>,
     /// Projects deleted since their tokens were made.
@@ -121,6 +123,10 @@ impl Services for Fake {
         error: Option<String>,
     ) -> BoxFut<'a, ()> {
         Box::pin(async move { self.finished.lock().unwrap().push((job.id, error)) })
+    }
+
+    fn release_job<'a>(&'a self, _project: &'a str, job: JobRef) -> BoxFut<'a, ()> {
+        Box::pin(async move { self.released.lock().unwrap().push(job.id) })
     }
 }
 
@@ -650,6 +656,113 @@ async fn jobs_run_up_to_their_concurrency_and_finish_on_their_queue() {
     );
     // Jobs are never parked for the next backend: their queue has them.
     assert_eq!(w.engine.status("sac").waiting, 0);
+}
+
+/// Takes and acks what arrives until nothing has for `quiet`: each trigger, and when it came.
+async fn drain(
+    c: &Client,
+    rx: &mut mpsc::Receiver<Incoming>,
+    quiet: Duration,
+) -> Vec<(Trigger, std::time::Instant)> {
+    let mut got = Vec::new();
+    while let Ok(Some(Incoming::Trigger { id, trigger })) =
+        tokio::time::timeout(quiet, rx.recv()).await
+    {
+        got.push((trigger, std::time::Instant::now()));
+        c.ack(id, Ok(())).await.unwrap();
+    }
+    got
+}
+
+/// What billing holds back (`floor_core::meter`): a slowed team's triggers and jobs all run, a
+/// few a second; a stopped one's jobs stay in their queue. One test, because the gates are the
+/// whole process's.
+#[tokio::test]
+async fn slowed_teams_run_a_few_a_second_and_stopped_ones_wait() {
+    use floor_core::meter::{FUNCTION_CALLS, Gate, SLOWED_PER_SECOND, set_gates};
+    let slowed = Gate {
+        slowed: true,
+        ..Gate::default()
+    };
+    let stopped = Gate {
+        stopped: [FUNCTION_CALLS.to_owned()].into(),
+        ..Gate::default()
+    };
+    set_gates(HashMap::from([
+        ("slow-mqtt".to_owned(), slowed.clone()),
+        ("slow-jobs".to_owned(), slowed),
+        ("stopped".to_owned(), stopped),
+    ]));
+    let hears = vec![TriggerSpec::Mqtt {
+        filter: "+/events".into(),
+    }];
+    let works = vec![TriggerSpec::Job {
+        queue: "receipts".into(),
+        concurrency: 64,
+    }];
+    let quiet = Duration::from_millis(1500);
+    let n = SLOWED_PER_SECOND as usize * 2 + 5;
+
+    // Slowed, 25 messages at once: every one arrives, in order, over more than two seconds.
+    let w = world(256);
+    let (c, mut rx) = w
+        .backend(w.token("slow-mqtt", None), hears, "m")
+        .await
+        .unwrap();
+    c.ready().await.unwrap();
+    settle().await;
+    for i in 0..n {
+        w.engine
+            .on_mqtt("slow-mqtt/dev-1/events", format!("m{i}").as_bytes(), false);
+    }
+    let messages = async {
+        let got = drain(&c, &mut rx, quiet).await;
+        let want: Vec<Trigger> = (0..n)
+            .map(|i| mqtt("slow-mqtt/dev-1/events", &format!("m{i}")))
+            .collect();
+        assert_eq!(got.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>(), want);
+        assert!(got[n - 1].1 - got[0].1 > Duration::from_millis(1500));
+        assert_eq!(w.engine.status("slow-mqtt").waiting, 0);
+    };
+
+    // Slowed, 25 jobs: every one runs, none is bounced.
+    let j = world(256);
+    j.fake.jobs.lock().unwrap().extend((0..n as u32).map(job));
+    let (jc, mut jrx) = j
+        .backend(j.token("slow-jobs", None), works.clone(), "j")
+        .await
+        .unwrap();
+    jc.ready().await.unwrap();
+    let jobs = async {
+        let got = drain(&jc, &mut jrx, quiet).await;
+        assert_eq!(got.len(), n);
+        assert!(got[n - 1].1 - got[0].1 > Duration::from_millis(1500));
+        settle().await;
+        let finished = j.fake.finished.lock().unwrap().clone();
+        assert_eq!(finished.len(), n);
+        assert!(finished.iter().all(|(_, e)| e.is_none()), "{finished:?}");
+        assert!(j.fake.released.lock().unwrap().is_empty());
+    };
+
+    // Stopped: jobs stay in their queue, no attempt used.
+    let s = world(256);
+    s.fake.jobs.lock().unwrap().extend((0..5).map(job));
+    let (sc, mut srx) = s
+        .backend(s.token("stopped", None), works, "s")
+        .await
+        .unwrap();
+    sc.ready().await.unwrap();
+    let held = async {
+        tokio::time::sleep(quiet).await;
+        nothing(&mut srx).await;
+        assert_eq!(s.fake.jobs.lock().unwrap().len(), 5);
+        assert!(s.fake.finished.lock().unwrap().is_empty());
+    };
+    tokio::join!(messages, jobs, held);
+
+    // Open again: they run.
+    set_gates(HashMap::new());
+    assert_eq!(drain(&sc, &mut srx, quiet).await.len(), 5);
 }
 
 #[tokio::test]

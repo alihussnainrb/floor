@@ -16,11 +16,12 @@
 #                only floord, the console and floord's unit: what a deploy changes. floord is
 #                restarted and checked; if it doesn't come up, the previous one goes back.
 #   FLOOR_ADMIN_EMAIL, FLOOR_ADMIN_PASSWORD, FLOOR_ADMIN_NAME
-#                make this super admin once floord is up (a password of 10 characters or more;
-#                the name defaults to the email's part before @). Already there: left as it is.
+#                make this super user once floord is up, and their account in Floor's own team (a
+#                password of 10 characters or more; the name defaults to the email's part before
+#                @). Already there: left as it is.
 set -euo pipefail
 
-# The super admin to make, kept from the programs this script runs (su keeps the environment).
+# The super user to make, kept from the programs this script runs (su keeps the environment).
 admin_email="${FLOOR_ADMIN_EMAIL:-}"
 admin_name="${FLOOR_ADMIN_NAME:-}"
 admin_password="${FLOOR_ADMIN_PASSWORD:-}"
@@ -75,6 +76,7 @@ install_floord() {
     rm -rf /usr/share/floor/docs /usr/share/floor/docs.prev /usr/share/floor/docs.new
     install -m 0644 "$here/systemd/floord.service" /etc/systemd/system/floord.service
     install -m 0755 "$here/floor-deploy" /usr/local/sbin/floor-deploy
+    install -m 0755 "$here/floor-superuser" /usr/local/sbin/floor-superuser
     # Apps: each deployment a sandboxed floor-app@ instance, which floord (as floor) may start
     # and stop, and no other unit.
     install -m 0644 "$here/systemd/floor-app@.service" /etc/systemd/system/floor-app@.service
@@ -135,27 +137,32 @@ json_str() {
     printf '"%s"' "$s"
 }
 
-# The first super admin (FLOOR_ADMIN_EMAIL…), through floord's API with the admin token.
+# The first person (FLOOR_ADMIN_EMAIL…): a super user for the admin panel, made by floord itself,
+# and an account in Floor's own team for the projects, through the API with the admin token. Two
+# accounts with one email and password: the admin panel's also asks for a second factor.
 make_admin() {
     [ -n "$admin_email" ] || return 0
-    say "The super admin"
+    say "The super user"
     if [ -z "$admin_password" ]; then
-        echo "FLOOR_ADMIN_EMAIL without FLOOR_ADMIN_PASSWORD: no super admin made"
+        echo "FLOOR_ADMIN_EMAIL without FLOOR_ADMIN_PASSWORD: none made (sudo floor-superuser $admin_email --name NAME prints a link)"
         return 0
     fi
-    local token body code answer host
+    local token body code answer host name
+    name="${admin_name:-${admin_email%%@*}}"
+    # The password on standard input: on a command line it would show in ps.
+    printf '%s' "$admin_password" | /usr/local/sbin/floor-superuser "$admin_email" --name "$name" --password-stdin ||
+        echo "couldn't make the super user: run sudo floor-superuser $admin_email --name NAME for a link"
     token="$(sed -n 's/^FLOORD_SECURITY__ADMIN_TOKEN=//p' /etc/floor/floord.env)"
-    body="{\"email\": $(json_str "$admin_email"), \"name\": $(json_str "${admin_name:-${admin_email%%@*}}"), \"operator\": true, \"password\": $(json_str "$admin_password")}"
+    body="{\"email\": $(json_str "$admin_email"), \"name\": $(json_str "$name"), \"org\": \"floor\", \"team_role\": \"owner\", \"password\": $(json_str "$admin_password")}"
     answer="$(mktemp)"
-    # The body on standard input: a password on curl's command line would show in ps.
     code="$(printf '%s' "$body" | curl -s -o "$answer" -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/users \
         -H "authorization: Bearer $token" -H 'content-type: application/json' --data-binary @- || true)"
     host="$(sed -n -E 's#^public_url = "(https?://[^"]+)".*#\1#p' /etc/floor/floord.toml | head -n 1)"
     case "$code" in
-        201) echo "super admin $admin_email made: sign in with it at ${host:-this Floor}" ;;
-        409) echo "$admin_email has an account already: left as it is" ;;
-        *) echo "couldn't make the super admin $admin_email (HTTP $code): $(cat "$answer")"
-           echo "sign in with the admin token instead (grep ADMIN_TOKEN /etc/floor/floord.env) and add people under Accounts" ;;
+        201) echo "$admin_email is in Floor's team: sign in at ${host:-this Floor} for the projects" ;;
+        409) echo "$admin_email has an account for the projects already: left as it is" ;;
+        *) echo "couldn't make $admin_email's account for the projects (HTTP $code): $(cat "$answer")"
+           echo "add it in the admin panel under People" ;;
     esac
     rm -f "$answer"
 }
