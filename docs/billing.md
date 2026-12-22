@@ -161,7 +161,8 @@ floord doesn't start with a sandbox key in production, or the other way round.
   others, and shows in the job's note.
 - **A team leaving Paid** is charged at once instead, because Paddle forgives what waits for a
   renewal when a subscription ends. Paddle takes no payment under $0.70, so less than that isn't
-  charged, and a declined card isn't asked again.
+  charged, and a declined card isn't asked again. Once it's charged, the team can't take leaving
+  back: usage already waiting for the renewal would come back too, and be paid twice.
 - **Card**: "Change card" asks Paddle for an update-payment-method transaction and opens it in
   Paddle.js.
 - **Move to Free**: schedules the subscription to cancel at the period's end; "Stay on Paid"

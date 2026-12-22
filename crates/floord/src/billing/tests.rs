@@ -511,6 +511,7 @@ async fn a_team_leaving_paid_is_charged_at_once(db: PgPool) {
     t.paid(end).await;
     // Charged with the renewal, then the team chooses to leave: Paddle forgives that charge.
     charge_teams(&t.s, now()).await.unwrap();
+    super::http::can_stay(&t.s, t.org).await.unwrap();
     let mut leaving = t.sub("sub_1", "active", end);
     leaving["scheduled_change"] = json!({ "action": "cancel", "effective_at": stamp(end) });
     t.event("evt_l", "subscription.updated", now(), leaving)
@@ -528,6 +529,9 @@ async fn a_team_leaving_paid_is_charged_at_once(db: PgPool) {
     );
     assert_eq!(calls[1].2["effective_from"], "immediately");
     assert_eq!(calls.len(), 2);
+    // Staying now would bring the first charge back, and they'd pay twice.
+    let e = super::http::can_stay(&t.s, t.org).await.unwrap_err();
+    assert!(matches!(e, floor_core::Error::Conflict(_)), "{e}");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -545,6 +549,8 @@ async fn a_declined_last_charge_is_not_tried_every_ten_minutes(db: PgPool) {
     assert!(charge_teams(&t.s, now()).await.is_err());
     assert!(charge_teams(&t.s, now()).await.unwrap().is_empty());
     assert_eq!(Stand::count(&t.stand.calls(), "POST", "/charge"), 1);
+    // Nothing was taken, so they may still stay.
+    super::http::can_stay(&t.s, t.org).await.unwrap();
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

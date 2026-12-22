@@ -51,8 +51,12 @@ PR #18 needs Ali's review and merge. Nothing in it is deployed.
 
 Billing was on hold (Ali, 2026-12-19) and started again on 2026-12-22. What's left is in YAR-173 to
 YAR-175, under YAR-169:
-- an end-to-end run in the Paddle sandbox: it needs a sandbox API key, then `floord paddle-setup`
-  (`docs/billing.md`). Check there that a team set to cancel can still be charged at once;
+- done in the Paddle sandbox on 2026-12-22: setup, checkout (paid and declined), webhooks (Paddle's
+  events, delivered by hand), card change (opened), receipts, moving to Free and back, usage charges
+  with the renewal and at once. Not done: a renewal, a failed renewal, and webhooks from Paddle to a
+  deployed floord;
+- the sandbox account is shared with Yarrel Work: its default payment link and the seller's name in
+  checkout are Yarrel's. Decide whether Floor gets an account of its own before going live;
 - billing CPU time once functions run in workerd (`function_cpu_ms` is not billed yet; wall time
   is kept as `function_wall_ms`);
 - from the review of PR #18 (YAR-175): the database hold (finding 2: an app can turn it off, and it

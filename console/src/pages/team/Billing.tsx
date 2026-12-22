@@ -347,9 +347,12 @@ function GoPaid({ b }: { b: TeamBilling }) {
       ...(email ? { customer: { email } } : {}),
       settings: {
         displayMode: 'inline',
-        frameTarget: 'paddle-frame',
+        // Not `paddle-frame`: that's Paddle's own class, and it removes what has it as it opens.
+        frameTarget: 'floor-checkout',
         frameInitialHeight: 450,
-        frameStyle: 'width: 100%; min-width: 312px; background-color: transparent; border: none;',
+        // color-scheme: Paddle's page is a light one with light text for the dark theme. In a dark
+        // page the browser would paint it white, and its text couldn't be read.
+        frameStyle: 'width: 100%; min-width: 312px; background-color: transparent; border: none; color-scheme: light;',
         theme,
         showAddDiscounts: false,
       },
@@ -433,7 +436,7 @@ function GoPaid({ b }: { b: TeamBilling }) {
             ) : checkout.error ? (
               <p className="m-0 px-4 py-6 text-muted-foreground">Checkout didn't open: {errorMessage(checkout.error)}</p>
             ) : b.checkout ? (
-              <div className="paddle-frame min-h-[450px] p-2" />
+              <div className="floor-checkout min-h-[450px] p-2" />
             ) : (
               <p className="m-0 px-4 py-6 text-muted-foreground">This Floor isn't set up to take payments yet. Ask Floor's team, or try again later.</p>
             )}

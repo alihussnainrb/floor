@@ -492,6 +492,7 @@ async fn keep_paid(
     let c = caller(&s, &p).await?;
     changes_billing(&p, &c)?;
     let (paddle, sub) = subscription(&s, &c).await?;
+    can_stay(&s, c.org_id).await?;
     paddle.keep(&sub).await?;
     sqlx::query(
         "UPDATE billing.accounts SET cancel_at = NULL, updated_at = now() WHERE org_id = $1",
@@ -500,6 +501,25 @@ async fn keep_paid(
     .execute(&s.db)
     .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// A leaving team's usage is charged at once, near the period's end. If the same usage was put on
+/// the renewal before they chose to leave, Paddle brings that back when the cancel is taken back,
+/// and they'd pay twice. Paddle can't show or remove what waits while a cancel is scheduled.
+pub(super) async fn can_stay(s: &BillingState, org: Uuid) -> Result<()> {
+    let charged: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.charges WHERE org_id = $1 AND period_end > now()
+                           AND immediately AND amount_cents > 0 AND NOT gave_up)",
+    )
+    .bind(org)
+    .fetch_one(&s.db)
+    .await?;
+    if charged {
+        return Err(Error::conflict(
+            "this period's usage was just charged because the team is leaving, so it can't stay now; go Paid again when the period ends",
+        ));
+    }
+    Ok(())
 }
 
 // --- super admins -----------------------------------------------------------------------

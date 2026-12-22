@@ -366,10 +366,20 @@ impl Paddle {
 
     /// A short-lived link to a transaction's PDF invoice (Paddle's receipt).
     pub async fn invoice_url(&self, transaction: &str) -> Result<String> {
-        let v = self
+        let v = match self
             .api
             .get(&format!("/transactions/{transaction}/invoice"))
-            .await?;
+            .await
+        {
+            Ok(v) => v,
+            // Paddle makes the invoice a little after the payment.
+            Err(Failure::Refused { status: 404, .. }) => {
+                return Err(Error::conflict(
+                    "Paddle is still making this receipt: try again in a minute",
+                ));
+            }
+            Err(e) => return Err(e.into()),
+        };
         v["data"]["url"]
             .as_str()
             .map(str::to_owned)
