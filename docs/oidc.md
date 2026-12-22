@@ -59,7 +59,9 @@ with no role there are refused on the sign-in page.
    (opaque, 30 days), `expires_in`, `scope`.
 4. Refresh before expiry with `grant_type=refresh_token&refresh_token=…&client_id=…`. Each
    refresh returns a **new** refresh token; store it and drop the old one. Presenting a used
-   refresh token revokes the whole chain (the user has to sign in again).
+   refresh token revokes the whole chain (the user has to sign in again). For 30 seconds after
+   a refresh, the old token still gets the same new one instead: that's two requests refreshing
+   at the same moment, or one that lost the answer and asked again.
 5. Sign out: clear your own session, revoke the refresh token at `{issuer}/oauth/revoke`
    (`token=…&client_id=…`), then send the browser to
    `{issuer}/oauth/logout?client_id=sl-dashboard&post_logout_redirect_uri=https://street-lights.example.com/`

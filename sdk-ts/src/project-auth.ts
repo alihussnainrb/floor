@@ -417,9 +417,10 @@ export class FloorAuth {
     try {
       return this.signedIn(await this.call<AuthSession>('POST', '/token', { grant_type: 'refresh_token', refresh_token: s.refresh_token }))
     } catch (e) {
-      // A refused refresh means signed out, unless another tab has the session by now; a
-      // network failure leaves it for later.
-      if (e instanceof FloorError && (e.status === 401 || e.status === 403)) {
+      // A refused refresh means signed out, unless another tab has the session by now. A
+      // network failure leaves it for later, and so does an app still open with a publishable
+      // key that was rolled since: loaded again, it has the new one.
+      if (e instanceof FloorError && (e.status === 401 || e.status === 403) && e.code !== 'wrong_key') {
         const theirs = newer()
         if (theirs) return this.take(theirs)
         this.save(null)

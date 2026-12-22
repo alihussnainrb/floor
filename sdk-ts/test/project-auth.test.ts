@@ -98,6 +98,15 @@ describe('Floor Auth', () => {
     expect(JSON.parse(storage.getItem('floor-auth:sac')!).refresh_token).toBe('far_2')
   })
 
+  test('a publishable key that was rolled signs nobody out', async () => {
+    const f = fake(() => json({ error: { code: 'wrong_key', message: "this isn't the project's publishable key" } }, 401))
+    const storage = memory()
+    storage.setItem('floor-auth:sac', JSON.stringify(session(1, 30)))
+    const auth = createAuth({ url: 'https://floor.test', project: 'sac', key: 'old', storage, fetch: f.fetch })
+    await expect(auth.accessToken()).rejects.toMatchObject({ status: 401, code: 'wrong_key' })
+    expect(JSON.parse(storage.getItem('floor-auth:sac')!).refresh_token).toBe('far_1')
+  })
+
   test('a refused refresh signs out; codes, links and sign-out', async () => {
     const f = fake((path, body) => {
       if (path === '/token') return json({ error: { code: 'unauthorized', message: 'unauthorized' } }, 401)

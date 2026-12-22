@@ -31,6 +31,8 @@ The auth API refuses a method that's off (403, "… isn't turned on for this pro
 
 A project's apps call `/auth/v1/{project}/…` with its publishable key in an `apikey` header
 (or `?apikey=`). Any origin may call it: it uses no cookies, and the key only names the project.
+A missing or wrong key answers 401 with the code `wrong_key`, so an app still open with a key
+that was rolled since keeps its session (a 401 `unauthorized` means signed out).
 
 | Call | Does |
 |---|---|

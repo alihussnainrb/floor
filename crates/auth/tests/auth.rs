@@ -146,7 +146,7 @@ async fn setup(db: PgPool) -> T {
 async fn methods_are_off_until_turned_on(db: PgPool) {
     let t = setup(db).await;
     // No key: refused. With it, every method is off.
-    let (status, _) = t
+    let (status, e) = t
         .call(
             Method::GET,
             "/auth/v1/sac/settings",
@@ -156,6 +156,7 @@ async fn methods_are_off_until_turned_on(db: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(e["error"]["code"], "wrong_key");
     let (status, s) = t
         .call(
             Method::GET,

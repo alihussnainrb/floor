@@ -16,6 +16,10 @@ pub enum Error {
     Invalid(String),
     #[error("unauthorized")]
     Unauthorized,
+    /// The app's publishable key is missing or not the project's: `401`, told apart from a
+    /// person who isn't signed in.
+    #[error("{0}")]
+    WrongKey(String),
     #[error("{0}")]
     Forbidden(String),
     #[error("{0}")]
@@ -50,6 +54,7 @@ impl Error {
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             Self::Invalid(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
+            Self::WrongKey(_) => (StatusCode::UNAUTHORIZED, "wrong_key"),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
             Self::TooManyRequests(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             Self::Upstream(_) => (StatusCode::BAD_GATEWAY, "upstream"),
