@@ -1821,7 +1821,7 @@ export interface FeatureRequestList {
   requests: FeatureRequestRow[]
 }
 
-/** One throttled key, from `/v1/limits`. */
+/** One throttled key, from `/v1/admin/limits`. */
 export interface RateLimit {
   /** `ip:…`, an email, `ask:…`, `feature:…`, `link:…` or `cli-code:…`. */
   key: string
@@ -2081,15 +2081,15 @@ export const api = {
   setRoleDefs: (slug: string, roles: RoleDef[]) =>
     request<RoleDef[]>('PUT', `/v1/projects/${enc(slug)}/roles`, { roles }),
 
-  listOrgs: () => request<Org[]>('GET', '/v1/orgs'),
-  createOrg: (slug: string, name: string) => request<Org>('POST', '/v1/orgs', { slug, name }),
+  listOrgs: () => request<Org[]>('GET', '/v1/admin/orgs'),
+  createOrg: (slug: string, name: string) => request<Org>('POST', '/v1/admin/orgs', { slug, name }),
   updateOrg: (slug: string, body: { name?: string; status?: 'active' | 'suspended' }) =>
-    request<Org>('PATCH', `/v1/orgs/${enc(slug)}`, body),
-  getOrg: (slug: string) => request<Org>('GET', `/v1/orgs/${enc(slug)}`),
-  teamAppLimits: (slug: string) => request<TeamAppLimits>('GET', `/v1/orgs/${enc(slug)}/app-limits`),
+    request<Org>('PATCH', `/v1/admin/orgs/${enc(slug)}`, body),
+  getOrg: (slug: string) => request<Org>('GET', `/v1/admin/orgs/${enc(slug)}`),
+  teamAppLimits: (slug: string) => request<TeamAppLimits>('GET', `/v1/admin/orgs/${enc(slug)}/app-limits`),
   /** A field left out keeps the team's own value; `null` goes back to floord's default. */
   putTeamAppLimits: (slug: string, body: { apps?: number | null; memory_mb?: number | null; cpu?: number | null }) =>
-    request<TeamAppLimits>('PUT', `/v1/orgs/${enc(slug)}/app-limits`, body),
+    request<TeamAppLimits>('PUT', `/v1/admin/orgs/${enc(slug)}/app-limits`, body),
 
   /** Where the console and the admin panel live (the same console on two hosts). */
   consoleConfig: () => request<ConsoleConfig>('GET', '/v1/console', undefined, { anonymous: true }),
@@ -2115,21 +2115,21 @@ export const api = {
     return typeof r?.mode === 'string'
   },
   accessRequests: (status?: RequestStatus | 'all') =>
-    request<AccessRequests>('GET', `/v1/early-access/requests${status ? `?status=${enc(status)}` : ''}`),
+    request<AccessRequests>('GET', `/v1/admin/early-access/requests${status ? `?status=${enc(status)}` : ''}`),
   approveRequest: (id: string, note: string) =>
-    request<Approved>('POST', `/v1/early-access/requests/${enc(id)}/approve`, { note }),
+    request<Approved>('POST', `/v1/admin/early-access/requests/${enc(id)}/approve`, { note }),
   /** A new onboarding link for someone approved who hasn't used theirs. */
-  resendOnboardLink: (id: string) => request<Approved>('POST', `/v1/early-access/requests/${enc(id)}/resend`, {}),
-  declineRequest: (id: string) => request<AccessRequest>('POST', `/v1/early-access/requests/${enc(id)}/decline`, {}),
-  setSignupMode: (mode: AccountsMode) => request<{ mode: AccountsMode }>('PUT', '/v1/early-access/mode', { mode }),
+  resendOnboardLink: (id: string) => request<Approved>('POST', `/v1/admin/early-access/requests/${enc(id)}/resend`, {}),
+  declineRequest: (id: string) => request<AccessRequest>('POST', `/v1/admin/early-access/requests/${enc(id)}/decline`, {}),
+  setSignupMode: (mode: AccountsMode) => request<{ mode: AccountsMode }>('PUT', '/v1/admin/early-access/mode', { mode }),
   /** What people asked Floor to do, from the landing page (admin panel). */
   featureRequests: (status?: FeatureStatus | 'all') =>
-    request<FeatureRequestList>('GET', `/v1/feature-requests${status ? `?status=${enc(status)}` : ''}`),
+    request<FeatureRequestList>('GET', `/v1/admin/feature-requests${status ? `?status=${enc(status)}` : ''}`),
   setFeatureRequest: (id: string, body: { status: FeatureStatus; note: string }) =>
-    request<FeatureRequestRow>('PATCH', `/v1/feature-requests/${enc(id)}`, body),
+    request<FeatureRequestRow>('PATCH', `/v1/admin/feature-requests/${enc(id)}`, body),
   /** The throttles counted now, and resetting one (or all). */
-  rateLimits: () => request<RateLimits>('GET', '/v1/limits'),
-  resetLimits: (key?: string) => request<{ cleared: number }>('POST', '/v1/limits/reset', key ? { key } : {}),
+  rateLimits: () => request<RateLimits>('GET', '/v1/admin/limits'),
+  resetLimits: (key?: string) => request<{ cleared: number }>('POST', '/v1/admin/limits/reset', key ? { key } : {}),
   // The token goes in the body, never the URL.
   onboardInfo: (linkToken: string) =>
     request<OnboardInfo>('POST', '/v1/auth/onboard/info', { token: linkToken }, { anonymous: true }),
@@ -2160,21 +2160,21 @@ export const api = {
     request<TeamMember>('PATCH', `/v1/team/members/${enc(id)}`, { role }),
   removeFromTeam: (id: string) => request<void>('DELETE', `/v1/team/members/${enc(id)}`),
   resendTeamInvite: (id: string) => request<TeamInvited>('POST', `/v1/team/members/${enc(id)}/resend`),
-  deleteOrg: (slug: string) => request<void>('DELETE', `/v1/orgs/${enc(slug)}`),
+  deleteOrg: (slug: string) => request<void>('DELETE', `/v1/admin/orgs/${enc(slug)}`),
 
-  listUsers: () => request<User[]>('GET', '/v1/users'),
-  getUser: (id: string) => request<User>('GET', `/v1/users/${enc(id)}`),
+  listUsers: () => request<User[]>('GET', '/v1/admin/users'),
+  getUser: (id: string) => request<User>('GET', `/v1/admin/users/${enc(id)}`),
   updateUser: (id: string, body: UpdateUser) =>
-    request<User>('PATCH', `/v1/users/${enc(id)}`, body),
-  deleteUser: (id: string) => request<void>('DELETE', `/v1/users/${enc(id)}`),
+    request<User>('PATCH', `/v1/admin/users/${enc(id)}`, body),
+  deleteUser: (id: string) => request<void>('DELETE', `/v1/admin/users/${enc(id)}`),
   setUserRoles: (id: string, roles: ProjectRole[]) =>
-    request<User>('PUT', `/v1/users/${enc(id)}/roles`, { roles }),
-  issueLink: (id: string) => request<Link>('POST', `/v1/users/${enc(id)}/link`),
-  listSessions: (id: string) => request<SessionInfo[]>('GET', `/v1/users/${enc(id)}/sessions`),
-  revokeSessions: (id: string) => request<void>('DELETE', `/v1/users/${enc(id)}/sessions`),
-  listEvents: (id: string) => request<UserEvent[]>('GET', `/v1/users/${enc(id)}/events`),
+    request<User>('PUT', `/v1/admin/users/${enc(id)}/roles`, { roles }),
+  issueLink: (id: string) => request<Link>('POST', `/v1/admin/users/${enc(id)}/link`),
+  listSessions: (id: string) => request<SessionInfo[]>('GET', `/v1/admin/users/${enc(id)}/sessions`),
+  revokeSessions: (id: string) => request<void>('DELETE', `/v1/admin/users/${enc(id)}/sessions`),
+  listEvents: (id: string) => request<UserEvent[]>('GET', `/v1/admin/users/${enc(id)}/events`),
   invite: (body: CreateInvite) =>
-    request<{ user: User; link: Link }>('POST', '/v1/invites', body),
+    request<{ user: User; link: Link }>('POST', '/v1/admin/invites', body),
 
   listClients: (slug: string) => request<OidcClient[]>('GET', `/v1/projects/${enc(slug)}/clients`),
   createClient: (slug: string, body: CreateClient) =>
@@ -2207,7 +2207,7 @@ export const api = {
   listDevices: (params: { project?: string; status?: DeviceStatus } = {}) => {
     const q = new URLSearchParams()
     if (params.status) q.set('status', params.status)
-    const base = params.project ? `/v1/projects/${enc(params.project)}/devices` : '/v1/devices'
+    const base = params.project ? `/v1/projects/${enc(params.project)}/devices` : '/v1/admin/devices'
     return request<Device[]>('GET', `${base}${q.size ? `?${q}` : ''}`)
   },
   // A device's own calls go through its project, which its team may use.
@@ -2349,7 +2349,7 @@ export const api = {
       'GET',
       `/v1/projects/${enc(slug)}/rules/${enc(name)}/versions/${version}`,
     ),
-  databaseServer: () => request<DatabaseServer>('GET', '/v1/databases'),
+  databaseServer: () => request<DatabaseServer>('GET', '/v1/admin/databases'),
   /** A customer's view: only that project's database, without Floor's server-wide figures. */
   projectDatabaseServer: (slug: string) => request<DatabaseServer>('GET', `/v1/projects/${slug}/databases`),
   /** The project's database, or null when it has none. */
@@ -2365,7 +2365,7 @@ export const api = {
     request<Connection>('GET', `/v1/projects/${enc(slug)}/database/connection`),
   rotateDatabasePassword: (slug: string) =>
     request<Connection>('POST', `/v1/projects/${enc(slug)}/database/rotate-password`),
-  cacheServer: () => request<CacheServer>('GET', '/v1/caches'),
+  cacheServer: () => request<CacheServer>('GET', '/v1/admin/caches'),
   projectCacheServer: (slug: string) => request<CacheServer>('GET', `/v1/projects/${slug}/caches`),
   createCache: (slug: string) => request<Cache>('POST', `/v1/projects/${enc(slug)}/cache`),
   deleteCache: (slug: string) =>
@@ -2375,7 +2375,7 @@ export const api = {
   rotateCachePassword: (slug: string) =>
     request<Connection>('POST', `/v1/projects/${enc(slug)}/cache/rotate-password`),
 
-  kvNamespaces: () => request<KvNamespace[]>('GET', '/v1/kv'),
+  kvNamespaces: () => request<KvNamespace[]>('GET', '/v1/admin/kv'),
   kvPrefixes: (slug: string) => request<KvPrefix[]>('GET', `/v1/projects/${enc(slug)}/kv-prefixes`),
   projectKvNamespaces: (slug: string) => request<KvNamespace[]>('GET', `/v1/projects/${slug}/kv-usage`),
   listKv: (slug: string, params: { prefix?: string; after?: string; limit?: number } = {}) =>
@@ -2387,9 +2387,9 @@ export const api = {
   deleteKv: (slug: string, key: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/kv/${encKey(key)}`),
 
-  blobStore: () => request<BlobStore>('GET', '/v1/blobs'),
+  blobStore: () => request<BlobStore>('GET', '/v1/admin/blobs'),
   projectBlobStore: (slug: string) => request<BlobStore>('GET', `/v1/projects/${slug}/blob-store`),
-  scanBlobs: () => request<BlobStore>('POST', '/v1/blobs/scan'),
+  scanBlobs: () => request<BlobStore>('POST', '/v1/admin/blobs/scan'),
   listBlobs: (slug: string, params: { prefix?: string; after?: string; limit?: number } = {}) =>
     request<BlobPage>('GET', `/v1/projects/${enc(slug)}/blobs${qs(params)}`),
   blobUploadUrl: (slug: string, body: { key: string; size: number; content_type?: string }) =>
@@ -2402,7 +2402,7 @@ export const api = {
     request<BlobRule[]>('PUT', `/v1/projects/${enc(slug)}/blob-rules`, rules),
 
   webhooks: (project?: string) =>
-    request<WebhookEndpoint[]>('GET', project ? `/v1/projects/${enc(project)}/webhooks` : '/v1/webhooks'),
+    request<WebhookEndpoint[]>('GET', project ? `/v1/projects/${enc(project)}/webhooks` : '/v1/admin/webhooks'),
   createWebhook: (slug: string, body: CreateWebhook) =>
     request<WebhookSecret>('POST', `/v1/projects/${enc(slug)}/webhooks`, body),
   updateWebhook: (slug: string, id: string, body: UpdateWebhook) =>
@@ -2416,7 +2416,7 @@ export const api = {
   deliveries: ({ project, ...params }: { status?: DeliveryStatus; endpoint?: string; before?: string; project?: string; limit?: number } = {}) =>
     request<WebhookDelivery[]>(
       'GET',
-      project ? `/v1/projects/${enc(project)}/webhook-deliveries${qs(params)}` : `/v1/webhooks/deliveries${qs(params)}`,
+      project ? `/v1/projects/${enc(project)}/webhook-deliveries${qs(params)}` : `/v1/admin/webhooks/deliveries${qs(params)}`,
     ),
   delivery: (slug: string, id: string) =>
     request<WebhookDeliveryDetail>('GET', `/v1/projects/${enc(slug)}/webhook-deliveries/${enc(id)}`),
@@ -2429,7 +2429,7 @@ export const api = {
   redeliverFailed: (slug?: string) =>
     request<{ requeued: number }>(
       'POST',
-      slug ? `/v1/projects/${enc(slug)}/webhook-deliveries/redeliver-failed` : '/v1/webhooks/deliveries/redeliver-failed',
+      slug ? `/v1/projects/${enc(slug)}/webhook-deliveries/redeliver-failed` : '/v1/admin/webhooks/deliveries/redeliver-failed',
     ),
   messages: ({ project, ...params }: MessageFilter & { project?: string; before?: string; limit?: number } = {}) =>
     request<Message[]>('GET', `${messagesBase(project)}${qs(params)}`),
@@ -2438,7 +2438,7 @@ export const api = {
   retryMessage: (id: string, project?: string) =>
     request<Message>('POST', `${messagesBase(project)}/${enc(id)}/retry`),
   templates: (project?: string) =>
-    request<MessageTemplate[]>('GET', project ? `/v1/projects/${enc(project)}/templates` : '/v1/templates'),
+    request<MessageTemplate[]>('GET', project ? `/v1/projects/${enc(project)}/templates` : '/v1/admin/templates'),
   putTemplate: (slug: string, name: string, body: PutTemplate) =>
     request<MessageTemplate>('PUT', `/v1/projects/${enc(slug)}/templates/${enc(name)}`, body),
   deleteTemplate: (slug: string, name: string) =>
@@ -2473,15 +2473,15 @@ export const api = {
   /** A file an inbound WhatsApp message carried, fetched with the console's token (never a public link). */
   messagingMedia: (slug: string, id: string) =>
     request<KvValue>('GET', `/v1/projects/${enc(slug)}/messaging/media/${enc(id)}`, undefined, { raw: true }),
-  ingestRules: () => request<IngestRule[]>('GET', '/v1/ingest'),
+  ingestRules: () => request<IngestRule[]>('GET', '/v1/admin/ingest'),
   projectIngestRules: (slug: string) => request<IngestRule[]>('GET', `/v1/projects/${slug}/ingest`),
   putIngestRule: (slug: string, name: string, body: PutIngestRule) =>
     request<IngestRule>('PUT', `/v1/projects/${enc(slug)}/ingest/${enc(name)}`, body),
   deleteIngestRule: (slug: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/ingest/${enc(name)}`),
-  backups: () => request<BackupStatus>('GET', '/v1/backups'),
-  startBackup: (kind?: 'full' | 'diff') => request<BackupRun>('POST', '/v1/backups', { kind }),
-  queues: () => request<QueueStats[]>('GET', '/v1/queues'),
+  backups: () => request<BackupStatus>('GET', '/v1/admin/backups'),
+  startBackup: (kind?: 'full' | 'diff') => request<BackupRun>('POST', '/v1/admin/backups', { kind }),
+  queues: () => request<QueueStats[]>('GET', '/v1/admin/queues'),
   projectQueues: (slug: string) => request<QueueStats[]>('GET', `/v1/projects/${slug}/queues`),
   listJobs: (slug: string, queue: string, params: { state?: JobState; limit?: number } = {}) =>
     request<Job[]>('GET', `/v1/projects/${enc(slug)}/queues/${enc(queue)}/jobs${qs(params)}`),
@@ -2489,7 +2489,7 @@ export const api = {
     request<Job>('POST', `/v1/projects/${enc(slug)}/jobs/${enc(id)}/retry`),
   deleteJob: (slug: string, id: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/jobs/${enc(id)}`),
-  cron: () => request<CronOverview>('GET', '/v1/cron'),
+  cron: () => request<CronOverview>('GET', '/v1/admin/cron'),
   projectCron: (slug: string) =>
     request<CronEntry[]>('GET', `/v1/projects/${slug}/cron`).then((entries): CronOverview => ({ entries, platform: [] })),
   putCron: (slug: string, name: string, body: PutCron) =>
@@ -2499,22 +2499,22 @@ export const api = {
   deleteCron: (slug: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/cron/${enc(name)}`),
 
-  gatewayRoutes: () => request<GatewayRoute[]>('GET', '/v1/gateway/routes'),
-  gatewayOverview: () => request<GatewayOverview>('GET', '/v1/gateway'),
-  gatewayCertificates: () => request<Certificate[]>('GET', '/v1/gateway/certificates'),
-  createRoute: (body: CreateRoute) => request<GatewayRoute>('POST', '/v1/gateway/routes', body),
-  updateRoute: (id: string, body: UpdateRoute) => request<GatewayRoute>('PATCH', `/v1/gateway/routes/${enc(id)}`, body),
-  deleteRoute: (id: string) => request<void>('DELETE', `/v1/gateway/routes/${enc(id)}`),
+  gatewayRoutes: () => request<GatewayRoute[]>('GET', '/v1/admin/domains/routes'),
+  gatewayOverview: () => request<GatewayOverview>('GET', '/v1/admin/domains'),
+  gatewayCertificates: () => request<Certificate[]>('GET', '/v1/admin/domains/certificates'),
+  createRoute: (body: CreateRoute) => request<GatewayRoute>('POST', '/v1/admin/domains/routes', body),
+  updateRoute: (id: string, body: UpdateRoute) => request<GatewayRoute>('PATCH', `/v1/admin/domains/routes/${enc(id)}`, body),
+  deleteRoute: (id: string) => request<void>('DELETE', `/v1/admin/domains/routes/${enc(id)}`),
   renewCertificate: (hostname: string) =>
-    request<Certificate>('POST', `/v1/gateway/certificates/${enc(hostname)}/renew`),
-  gatewayDomains: () => request<GatewayDomains>('GET', '/v1/gateway/domains'),
-  checkDomain: (hostname: string) => request<DomainCheck>('POST', `/v1/gateway/domains/${enc(hostname)}/check`),
+    request<Certificate>('POST', `/v1/admin/domains/certificates/${enc(hostname)}/renew`),
+  gatewayDomains: () => request<GatewayDomains>('GET', '/v1/admin/domains/addresses'),
+  checkDomain: (hostname: string) => request<DomainCheck>('POST', `/v1/admin/domains/addresses/${enc(hostname)}/check`),
 
-  mediaOverview: () => request<MediaOverview>('GET', '/v1/media'),
+  mediaOverview: () => request<MediaOverview>('GET', '/v1/admin/media'),
   cameras: (project?: string) =>
-    request<Camera[]>('GET', project ? `/v1/projects/${enc(project)}/media/cameras` : '/v1/media/cameras'),
+    request<Camera[]>('GET', project ? `/v1/projects/${enc(project)}/media/cameras` : '/v1/admin/media/cameras'),
   viewerLeases: (project?: string) =>
-    request<ViewerLease[]>('GET', project ? `/v1/projects/${enc(project)}/media/leases` : '/v1/media/leases'),
+    request<ViewerLease[]>('GET', project ? `/v1/projects/${enc(project)}/media/leases` : '/v1/admin/media/leases'),
   createCamera: (slug: string, body: CreateCamera) =>
     request<Camera>('POST', `/v1/projects/${enc(slug)}/media/cameras`, body),
   updateCamera: (slug: string, name: string, body: UpdateCamera) =>
@@ -2527,7 +2527,7 @@ export const api = {
     request<void>('DELETE', `/v1/projects/${enc(slug)}/media/leases/${enc(id)}`),
 
   releases: (project?: string) =>
-    request<Release[]>('GET', project ? `/v1/projects/${enc(project)}/releases` : '/v1/releases'),
+    request<Release[]>('GET', project ? `/v1/projects/${enc(project)}/releases` : '/v1/admin/releases'),
   release: (slug: string, id: string) =>
     request<ReleaseDetail>('GET', `/v1/projects/${enc(slug)}/releases/${enc(id)}`),
   deleteRelease: (slug: string, id: string) =>
@@ -2546,30 +2546,30 @@ export const api = {
   revokeSigningKey: (slug: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/signing-keys/${enc(name)}`),
 
-  audit: (params: AuditParams = {}) => request<AuditEvent[]>('GET', `/v1/audit${qs({ ...params })}`),
-  auditActors: () => request<string[]>('GET', '/v1/audit/actors'),
+  audit: (params: AuditParams = {}) => request<AuditEvent[]>('GET', `/v1/admin/audit${qs({ ...params })}`),
+  auditActors: () => request<string[]>('GET', '/v1/admin/audit/actors'),
   logs: ({ project, ...params }: LogParams) =>
     request<LogLine[]>('GET', `${logsBase(project)}${qs({ ...params })}`),
   logHits: ({ project, ...params }: LogParams) =>
     request<LogHits>('GET', `${logsBase(project)}/hits${qs({ ...params })}`),
   metricsRange: (query: string, minutes: number) =>
-    request<PromData>('GET', `/v1/metrics/query_range${qs({ query, minutes })}`),
-  metricsInstant: (query: string) => request<PromData>('GET', `/v1/metrics/query${qs({ query })}`),
+    request<PromData>('GET', `/v1/admin/metrics/query_range${qs({ query, minutes })}`),
+  metricsInstant: (query: string) => request<PromData>('GET', `/v1/admin/metrics/query${qs({ query })}`),
   /** Floor's alerts, or the ones about one project (with Floor's rules, read-only). */
   alerts: (project?: string) =>
-    request<AlertsOverview>('GET', project ? `/v1/projects/${enc(project)}/alerts` : '/v1/alerts'),
+    request<AlertsOverview>('GET', project ? `/v1/projects/${enc(project)}/alerts` : '/v1/admin/alerts'),
   putAlertRule: (name: string, body: PutAlertRule) =>
-    request<AlertRule>('PUT', `/v1/alerts/rules/${enc(name)}`, body),
-  deleteAlertRule: (name: string) => request<void>('DELETE', `/v1/alerts/rules/${enc(name)}`),
+    request<AlertRule>('PUT', `/v1/admin/alerts/rules/${enc(name)}`, body),
+  deleteAlertRule: (name: string) => request<void>('DELETE', `/v1/admin/alerts/rules/${enc(name)}`),
   /** From a project's page, through the project (its team may answer its own alerts). */
   acknowledgeAlert: (id: string, project?: string) =>
-    request<Alert>('POST', `${project ? `/v1/projects/${enc(project)}` : '/v1'}/alerts/${enc(id)}/acknowledge`),
+    request<Alert>('POST', `${project ? `/v1/projects/${enc(project)}` : '/v1/admin'}/alerts/${enc(id)}/acknowledge`),
   silenceAlert: (id: string, minutes: number, project?: string) =>
-    request<Alert>('POST', `${project ? `/v1/projects/${enc(project)}` : '/v1'}/alerts/${enc(id)}/silence`, { minutes }),
+    request<Alert>('POST', `${project ? `/v1/projects/${enc(project)}` : '/v1/admin'}/alerts/${enc(id)}/silence`, { minutes }),
   deployments: ({ project, ...params }: { limit?: number; target?: string; project?: string } = {}) =>
     request<Deployment[]>(
       'GET',
-      project ? `/v1/projects/${enc(project)}/deployments${qs(params)}` : `/v1/deployments${qs(params)}`,
+      project ? `/v1/projects/${enc(project)}/deployments${qs(params)}` : `/v1/admin/deployments${qs(params)}`,
     ),
   deployment: (slug: string, id: string) =>
     request<DeploymentDetail>('GET', `/v1/projects/${enc(slug)}/deployments/${enc(id)}`),
@@ -2581,7 +2581,7 @@ export const api = {
   removePreviews: (slug: string, pr: number) =>
     request<{ removed: number }>('DELETE', `/v1/projects/${enc(slug)}/previews/${pr}`),
   repos: (project?: string) =>
-    request<LinkedRepo[]>('GET', project ? `/v1/projects/${enc(project)}/repos` : '/v1/repos'),
+    request<LinkedRepo[]>('GET', project ? `/v1/projects/${enc(project)}/repos` : '/v1/admin/repos'),
   githubRepositories: () => request<GithubRepositories>('GET', '/v1/github/repositories'),
   githubBranches: (repo: string) => {
     const [owner, name] = repo.split('/')
@@ -2605,7 +2605,7 @@ export const api = {
     ),
   deleteDeployVariable: (slug: string, environment: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/deploy-variables/${enc(environment)}/${enc(name)}`),
-  settings: () => request<PlatformSettings>('GET', '/v1/settings'),
+  settings: () => request<PlatformSettings>('GET', '/v1/admin/settings'),
   accessTokens: (mine: boolean) =>
     request<AccessToken[]>('GET', `/v1/access-tokens${mine ? '?mine=true' : ''}`),
   createAccessToken: (body: {
@@ -2617,16 +2617,16 @@ export const api = {
   }) =>
     request<NewAccessToken>('POST', '/v1/access-tokens', body),
   revokeAccessToken: (id: string) => request<AccessToken>('DELETE', `/v1/access-tokens/${enc(id)}`),
-  packages: () => request<Package[]>('GET', '/v1/packages'),
+  packages: () => request<Package[]>('GET', '/v1/admin/packages'),
   package: (registry: PackageRegistry, name: string) =>
-    request<PackageDetail>('GET', `/v1/packages/${registry}/${enc(name)}`),
+    request<PackageDetail>('GET', `/v1/admin/packages/${registry}/${enc(name)}`),
   /** Removes the package, every version and file: lockfiles that name it stop building. */
   deletePackage: (registry: PackageRegistry, name: string) =>
-    request<void>('DELETE', `/v1/packages/${registry}/${enc(name)}`),
+    request<void>('DELETE', `/v1/admin/packages/${registry}/${enc(name)}`),
   setYanked: (registry: PackageRegistry, name: string, version: string, yanked: boolean) =>
-    request<void>('POST', `/v1/packages/${registry}/${enc(name)}/versions/${enc(version)}/yank`, { yanked }),
+    request<void>('POST', `/v1/admin/packages/${registry}/${enc(name)}/versions/${enc(version)}/yank`, { yanked }),
   setAdminToken: (enabled: boolean) =>
-    request<PlatformSettings>('PUT', '/v1/settings/admin-token', { enabled }),
+    request<PlatformSettings>('PUT', '/v1/admin/settings/admin-token', { enabled }),
 }
 
 // Gateway, media and releases -------------------------------------------------------
@@ -3582,9 +3582,9 @@ const orNone = <T,>(p: Promise<T>): Promise<T | null> =>
     throw e
   })
 
-const logsBase = (project?: string) => (project ? `/v1/projects/${enc(project)}/logs` : '/v1/logs')
+const logsBase = (project?: string) => (project ? `/v1/projects/${enc(project)}/logs` : '/v1/admin/logs')
 
-const messagesBase = (project?: string) => (project ? `/v1/projects/${enc(project)}/messages` : '/v1/messages')
+const messagesBase = (project?: string) => (project ? `/v1/projects/${enc(project)}/messages` : '/v1/admin/messages')
 
 const deviceUrl = (slug: string, id: string) => `/v1/projects/${enc(slug)}/devices/${enc(id)}`
 

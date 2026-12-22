@@ -64,7 +64,9 @@ async fn audit_and_alerts(db: PgPool) {
         SecretBox::from_base64(KEY).unwrap(),
         "http://floor.test",
     );
-    let v1 = floor_ops::http::operator_router(ops.clone())
+    let v1 = Router::new()
+        .nest("/admin", floor_ops::http::admin_router(ops.clone()))
+        .merge(floor_ops::http::operator_router(ops.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity,
             require_operator,
@@ -76,7 +78,7 @@ async fn audit_and_alerts(db: PgPool) {
     let app = Router::new().nest("/v1", v1);
 
     // The seven rules that ship with Floor.
-    let (status, o) = call(&app, Method::GET, "/v1/alerts", None).await;
+    let (status, o) = call(&app, Method::GET, "/v1/admin/alerts", None).await;
     assert_eq!(status, StatusCode::OK, "{o}");
     let rules = o["rules"].as_array().unwrap();
     assert_eq!(rules.len(), 7);
@@ -90,7 +92,7 @@ async fn audit_and_alerts(db: PgPool) {
     let (status, e) = call(
         &app,
         Method::PUT,
-        "/v1/alerts/rules/Broken",
+        "/v1/admin/alerts/rules/Broken",
         Some(json!({"expr": "bad(", "severity": "warning"})),
     )
     .await;
@@ -109,7 +111,7 @@ async fn audit_and_alerts(db: PgPool) {
     let (status, r) = call(
         &app,
         Method::PUT,
-        "/v1/alerts/rules/Gateway%20down",
+        "/v1/admin/alerts/rules/Gateway%20down",
         Some(json!({
             "expr": "floor_gateway_down == 1", "severity": "critical",
             "summary": "{{device}} in {{project}} is down"
@@ -121,14 +123,14 @@ async fn audit_and_alerts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::PUT,
-        "/v1/alerts/rules/Slow",
+        "/v1/admin/alerts/rules/Slow",
         Some(json!({"expr": "floor_slow > 1", "severity": "warning", "for_minutes": 5})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
 
     floor_ops::alerts::evaluate(&ops).await.unwrap();
-    let (_, o) = call(&app, Method::GET, "/v1/alerts", None).await;
+    let (_, o) = call(&app, Method::GET, "/v1/admin/alerts", None).await;
     let active = o["active"].as_array().unwrap();
     assert_eq!(active.len(), 2, "{o}");
     let down = active.iter().find(|a| a["rule"] == "Gateway down").unwrap();
@@ -154,7 +156,7 @@ async fn audit_and_alerts(db: PgPool) {
     let (status, a) = call(
         &app,
         Method::POST,
-        &format!("/v1/alerts/{id}/acknowledge"),
+        &format!("/v1/admin/alerts/{id}/acknowledge"),
         None,
     )
     .await;
@@ -163,7 +165,7 @@ async fn audit_and_alerts(db: PgPool) {
     let (status, a) = call(
         &app,
         Method::POST,
-        &format!("/v1/alerts/{id}/silence"),
+        &format!("/v1/admin/alerts/{id}/silence"),
         Some(json!({"minutes": 60})),
     )
     .await;
@@ -182,7 +184,7 @@ async fn audit_and_alerts(db: PgPool) {
     let (status, r) = call(
         &app,
         Method::GET,
-        "/v1/metrics/query?query=sum(rate(floor_requests_total%5B5m%5D))%20%3E%200",
+        "/v1/admin/metrics/query?query=sum(rate(floor_requests_total%5B5m%5D))%20%3E%200",
         None,
     )
     .await;
@@ -192,7 +194,7 @@ async fn audit_and_alerts(db: PgPool) {
     let (status, r) = call(
         &app,
         Method::GET,
-        "/v1/metrics/query_range?query=count(floor_gateway_down)&minutes=60",
+        "/v1/admin/metrics/query_range?query=count(floor_gateway_down)&minutes=60",
         None,
     )
     .await;
@@ -200,7 +202,13 @@ async fn audit_and_alerts(db: PgPool) {
     assert_eq!(r["resultType"], "matrix");
     let values = r["result"][0]["values"].as_array().unwrap();
     assert_eq!(values.last().unwrap()[1], "2", "{r}");
-    let (status, _) = call(&app, Method::GET, "/v1/metrics/query?query=rate(x)", None).await;
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/metrics/query?query=rate(x)",
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // The gateway comes back: resolved; evaluating again changes nothing.
@@ -213,7 +221,7 @@ async fn audit_and_alerts(db: PgPool) {
     .await;
     // Missing for one pass isn't resolved (no flapping); missing for 2 minutes is.
     floor_ops::alerts::evaluate(&ops).await.unwrap();
-    let (_, o) = call(&app, Method::GET, "/v1/alerts", None).await;
+    let (_, o) = call(&app, Method::GET, "/v1/admin/alerts", None).await;
     assert_eq!(o["active"].as_array().unwrap().len(), 2);
     sqlx::query("UPDATE ops.alerts SET last_seen_at = now() - interval '3 minutes'")
         .execute(&db)
@@ -221,7 +229,7 @@ async fn audit_and_alerts(db: PgPool) {
         .unwrap();
     floor_ops::alerts::evaluate(&ops).await.unwrap();
     floor_ops::alerts::evaluate(&ops).await.unwrap();
-    let (_, o) = call(&app, Method::GET, "/v1/alerts", None).await;
+    let (_, o) = call(&app, Method::GET, "/v1/admin/alerts", None).await;
     assert_eq!(o["active"].as_array().unwrap().len(), 1);
     let recent = o["recent"].as_array().unwrap();
     assert_eq!(recent.len(), 1);
@@ -231,18 +239,18 @@ async fn audit_and_alerts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::DELETE,
-        "/v1/alerts/rules/Disk%20filling",
+        "/v1/admin/alerts/rules/Disk%20filling",
         None,
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    let (status, _) = call(&app, Method::DELETE, "/v1/alerts/rules/Slow", None).await;
+    let (status, _) = call(&app, Method::DELETE, "/v1/admin/alerts/rules/Slow", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     // The audit log has the changes (not the reads), newest first. Writes land in the background.
     let mut events = Value::Null;
     for _ in 0..50 {
-        let (_, e) = call(&app, Method::GET, "/v1/audit", None).await;
+        let (_, e) = call(&app, Method::GET, "/v1/admin/audit", None).await;
         if e.as_array().is_some_and(|a| a.len() >= 7) {
             events = e;
             break;
@@ -275,11 +283,11 @@ async fn audit_and_alerts(db: PgPool) {
     assert!(conflict["error"].as_str().unwrap().contains("turn it off"));
 
     // Filters.
-    let (_, e) = call(&app, Method::GET, "/v1/audit?result=refused", None).await;
+    let (_, e) = call(&app, Method::GET, "/v1/admin/audit?result=refused", None).await;
     assert_eq!(e.as_array().unwrap().len(), 2);
-    let (_, e) = call(&app, Method::GET, "/v1/audit?q=silence", None).await;
+    let (_, e) = call(&app, Method::GET, "/v1/admin/audit?q=silence", None).await;
     assert_eq!(e.as_array().unwrap().len(), 1);
-    let (_, actors) = call(&app, Method::GET, "/v1/audit/actors", None).await;
+    let (_, actors) = call(&app, Method::GET, "/v1/admin/audit/actors", None).await;
     assert_eq!(actors, json!(["admin token"]));
 }
 
@@ -287,7 +295,9 @@ async fn audit_and_alerts(db: PgPool) {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn a_noisy_neighbour_hides_nothing(db: PgPool) {
     let ops = OpsState::new(db.clone(), OpsConfig::default()).unwrap();
-    let app = Router::new().nest("/v1", floor_ops::http::operator_router(ops));
+    let app = Router::new()
+        .nest("/v1", floor_ops::http::operator_router(ops.clone()))
+        .nest("/v1/admin", floor_ops::http::admin_router(ops));
     for slug in ["quiet", "noisy"] {
         sqlx::query("INSERT INTO core.projects (id, slug, name) VALUES ($1, $2, $2)")
             .bind(uuid::Uuid::now_v7())
@@ -328,7 +338,7 @@ async fn a_noisy_neighbour_hides_nothing(db: PgPool) {
     assert_eq!(quiet[0]["labels"]["project"], "quiet");
     let (noisy, total) = recent("/v1/projects/noisy/alerts").await;
     assert_eq!((noisy.len(), total), (50, 200));
-    let (all, total) = recent("/v1/alerts").await;
+    let (all, total) = recent("/v1/admin/alerts").await;
     assert_eq!((all.len(), total), (50, 201));
 }
 
@@ -481,9 +491,13 @@ async fn customers_see_only_their_projects_alerts(db: PgPool) {
         SecretBox::from_base64(KEY).unwrap(),
         "http://floor.test",
     );
-    let v1 = floor_ops::http::operator_router(ops.clone()).layer(
-        axum::middleware::from_fn_with_state(identity, require_operator),
-    );
+    let v1 = Router::new()
+        .nest("/admin", floor_ops::http::admin_router(ops.clone()))
+        .merge(floor_ops::http::operator_router(ops.clone()))
+        .layer(axum::middleware::from_fn_with_state(
+            identity,
+            require_operator,
+        ));
     let app = Router::new().nest("/v1", v1);
     for (slug, name) in [("sl", "Street Lights"), ("wt", "Water Tanks")] {
         floor_core::projects::create(
@@ -507,7 +521,7 @@ async fn customers_see_only_their_projects_alerts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::PUT,
-        "/v1/alerts/rules/Gateway%20down",
+        "/v1/admin/alerts/rules/Gateway%20down",
         Some(json!({ "expr": "floor_gateway_down == 1", "severity": "critical" })),
     )
     .await;
@@ -540,7 +554,7 @@ async fn customers_see_only_their_projects_alerts(db: PgPool) {
     assert!(!named("Backup missed") && !named("Disk filling"), "{o}");
     assert_eq!(o["recipients"], json!([]));
     let wt_alert = active[0]["id"].as_str().unwrap().to_owned();
-    let (_, all) = call(&app, Method::GET, "/v1/alerts", None).await;
+    let (_, all) = call(&app, Method::GET, "/v1/admin/alerts", None).await;
     assert_eq!(all["active"].as_array().unwrap().len(), 2);
 
     // Another team's project: not found. Floor's own views and the on-call controls: super admins only.
@@ -553,12 +567,15 @@ async fn customers_see_only_their_projects_alerts(db: PgPool) {
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
     for (method, path) in [
-        (Method::GET, "/v1/alerts".to_owned()),
-        (Method::GET, "/v1/logs".to_owned()),
-        (Method::GET, "/v1/logs/hits".to_owned()),
-        (Method::GET, "/v1/metrics/query?query=up".to_owned()),
-        (Method::GET, "/v1/audit".to_owned()),
-        (Method::POST, format!("/v1/alerts/{wt_alert}/acknowledge")),
+        (Method::GET, "/v1/admin/alerts".to_owned()),
+        (Method::GET, "/v1/admin/logs".to_owned()),
+        (Method::GET, "/v1/admin/logs/hits".to_owned()),
+        (Method::GET, "/v1/admin/metrics/query?query=up".to_owned()),
+        (Method::GET, "/v1/admin/audit".to_owned()),
+        (
+            Method::POST,
+            format!("/v1/admin/alerts/{wt_alert}/acknowledge"),
+        ),
     ] {
         let (status, _) = call_as(&app, method.clone(), &path, &kim).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");

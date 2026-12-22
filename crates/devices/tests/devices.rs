@@ -23,6 +23,10 @@ fn app(db: PgPool) -> Router {
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
     let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN), secrets.clone(), ISSUER);
     floor_core::http::router(CoreState { db, secrets })
+        .nest(
+            "/admin",
+            floor_devices::http::admin_router(identity.clone()),
+        )
         .merge(floor_devices::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -141,7 +145,7 @@ async fn claim_approve_token_revoke(db: PgPool) {
     let (_, queue) = call(
         &app,
         Method::GET,
-        "/devices?status=pending",
+        "/admin/devices?status=pending",
         true,
         json!(null),
     )
@@ -154,7 +158,7 @@ async fn claim_approve_token_revoke(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        &format!("/devices/{id}/approve"),
+        &format!("/admin/devices/{id}/approve"),
         true,
         json!(null),
     )
@@ -182,7 +186,7 @@ async fn claim_approve_token_revoke(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/devices/{id}"),
+        &format!("/admin/devices/{id}"),
         true,
         json!(null),
     )
@@ -292,7 +296,7 @@ async fn claim_approve_token_revoke(db: PgPool) {
     call(
         &app,
         Method::POST,
-        &format!("/devices/{id}/revoke"),
+        &format!("/admin/devices/{id}/revoke"),
         true,
         json!(null),
     )
@@ -507,7 +511,10 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    for path in ["/devices".to_owned(), format!("/devices/{mine}")] {
+    for path in [
+        "/admin/devices".to_owned(),
+        format!("/admin/devices/{mine}"),
+    ] {
         let (status, _) = call_as(&app, Method::GET, &path, &maya, json!(null)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
     }
@@ -633,7 +640,7 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
     let (_, body) = call(
         &app,
         Method::GET,
-        &format!("/devices/{theirs}"),
+        &format!("/admin/devices/{theirs}"),
         true,
         json!(null),
     )

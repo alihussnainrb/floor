@@ -122,7 +122,7 @@ fn print_lease(l: &ViewerLease) {
 pub async fn media(client: &Client, cmd: MediaCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         MediaCmd::Status => {
-            let o: MediaOverview = client.get("/v1/media").await?;
+            let o: MediaOverview = client.get("/v1/admin/media").await?;
             if json {
                 return print_json(&o);
             }
@@ -150,7 +150,7 @@ pub async fn media(client: &Client, cmd: MediaCmd, json: bool) -> anyhow::Result
         }
         MediaCmd::Cameras { project } => {
             let list: Vec<Camera> = client
-                .rows(project.slug(), "/v1/media/cameras", "media/cameras")
+                .rows(project.slug(), "/v1/admin/media/cameras", "media/cameras")
                 .await?;
             if json {
                 return print_json(&list);
@@ -308,7 +308,7 @@ pub async fn media(client: &Client, cmd: MediaCmd, json: bool) -> anyhow::Result
         }
         MediaCmd::Leases { project } => {
             let list: Vec<ViewerLease> = client
-                .rows(project.slug(), "/v1/media/leases", "media/leases")
+                .rows(project.slug(), "/v1/admin/media/leases", "media/leases")
                 .await?;
             if json {
                 return print_json(&list);

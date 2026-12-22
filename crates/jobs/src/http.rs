@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::{JobsState, cron, queues};
 
 /// Operator routes; floord wraps them in `require_operator`.
-pub fn operator_router(state: JobsState) -> Router {
+pub fn admin_router(state: JobsState) -> Router {
     Router::new()
         .route("/queues", get(all_queues))
         .route("/cron", get(cron_overview))

@@ -283,7 +283,9 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
     deploys.start().await.unwrap();
     let app = Router::new().nest(
         "/v1",
-        floor_deploys::http::operator_router(deploys.clone())
+        Router::new()
+            .nest("/admin", floor_deploys::http::admin_router(deploys.clone()))
+            .merge(floor_deploys::http::operator_router(deploys.clone()))
             .layer(axum::middleware::from_fn_with_state(
                 identity.clone(),
                 require_operator,
@@ -649,7 +651,9 @@ fn operator_routes(db: &PgPool, github: Option<GithubApp>) -> Router {
     }
     Router::new().nest(
         "/v1",
-        floor_deploys::http::operator_router(deploys.clone())
+        Router::new()
+            .nest("/admin", floor_deploys::http::admin_router(deploys.clone()))
+            .merge(floor_deploys::http::operator_router(deploys.clone()))
             .layer(axum::middleware::from_fn_with_state(
                 identity.clone(),
                 require_operator,
@@ -974,8 +978,8 @@ async fn customers_link_only_their_teams_repositories(db: PgPool) {
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
     for path in [
-        "/v1/repos",
-        "/v1/deployments",
+        "/v1/admin/repos",
+        "/v1/admin/deployments",
         "/v1/github/repositories",
         "/v1/github/repositories/acme/plain/floor-toml?branch=staging",
     ] {

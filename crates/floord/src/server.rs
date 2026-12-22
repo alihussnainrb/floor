@@ -8,7 +8,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Extension, Json, Router, middleware};
 use floor::api::{Health, HealthCheck, HealthStatus};
-use floor_core::{CoreState, Error};
+use floor_core::CoreState;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -23,7 +23,7 @@ use tower_http::trace::TraceLayer;
 use floor_ai::AiState;
 use floor_data::DataState;
 use floor_gateway::GatewayState;
-use floor_identity::{IdentityState, require_operator, require_project_caller};
+use floor_identity::{IdentityState, require_operator, require_project_caller, require_superuser};
 use floor_jobs::JobsState;
 use floor_media::MediaState;
 use floor_notify::NotifyState;
@@ -81,9 +81,9 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     let identity = parts.identity;
     let identity_root = identity.clone();
     let ai = parts.ai.config.clone();
-    // Everything under /v1 needs a platform operator (or the admin token), except routes a
-    // project's own service clients may call, and sign-in, one-time links and device calls,
-    // which are merged in after the auth layer.
+    // Everything under /v1 needs someone signed in to the console (or the admin token), except
+    // routes a project's own service clients may call, and sign-in, one-time links and device
+    // calls, which are merged in after the auth layer.
     let project_api = floor_data::http::project_router(parts.data.clone())
         .merge(floor_jobs::http::project_router(parts.jobs.clone()))
         .merge(floor_realtime::control::router(parts.realtime.clone()))
@@ -99,6 +99,38 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             identity.clone(),
             require_project_caller,
         ));
+    let admin_host = parts
+        .settings
+        .admin_url
+        .as_deref()
+        .map(crate::hosts::AdminHost::new);
+    let unknown = {
+        let admin = admin_host.clone();
+        move |req: axum::extract::Request| crate::hosts::unknown(admin.clone(), req)
+    };
+    // Floor's own API, across teams and projects: super users only.
+    let admin = floor_identity::http::admin_router(identity.clone())
+        .merge(floor_devices::http::admin_router(identity.clone()))
+        .merge(floor_data::http::admin_router(parts.data.clone()))
+        .merge(floor_jobs::http::admin_router(parts.jobs))
+        .merge(floor_webhooks::http::admin_router(parts.webhooks))
+        .merge(floor_notify::http::admin_router(parts.notify.clone()))
+        .merge(floor_gateway::http::admin_router(parts.gateway))
+        .merge(floor_media::http::admin_router(parts.media))
+        .merge(floor_releases::http::admin_router(parts.releases))
+        .merge(floor_ai::http::admin_router(parts.ai))
+        .merge(floor_ops::http::admin_router(parts.ops.clone()))
+        .merge(floor_deploys::http::admin_router(parts.deploys.clone()))
+        .merge(floor_packages::http::admin_router(parts.packages.clone()))
+        .merge(floor_realtime::http::admin_router(parts.realtime.clone()))
+        .merge(crate::settings::router(parts.settings.clone()))
+        .merge(crate::admin::router(parts.settings.clone()))
+        .merge(crate::billing::http::admin_router(parts.billing.clone()))
+        .layer(middleware::from_fn_with_state(
+            identity.clone(),
+            require_superuser,
+        ));
+    // Projects' and teams' routes: their people, and super users.
     let projects = floor_core::http::router(parts.core);
     let projects = match parts.projects_domain {
         Some(domain) => projects.layer(Extension(domain)),
@@ -115,31 +147,17 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             },
         ))
         .merge(floor_data::http::operator_router(parts.data))
-        .merge(floor_jobs::http::operator_router(parts.jobs))
-        .merge(floor_webhooks::http::operator_router(parts.webhooks))
         .merge(floor_notify::http::operator_router(parts.notify.clone()))
-        .merge(floor_gateway::http::operator_router(parts.gateway))
         .merge(floor_engine::http::operator_router(parts.engine.clone()))
-        .merge(floor_media::http::operator_router(parts.media))
-        .merge(floor_releases::http::operator_router(parts.releases))
-        .merge(floor_ai::http::operator_router(parts.ai))
         .merge(floor_ops::http::operator_router(parts.ops))
         .merge(floor_deploys::http::operator_router(parts.deploys.clone()))
-        .merge(floor_packages::http::operator_router(
-            parts.packages.clone(),
-        ))
-        .merge(crate::settings::router(parts.settings.clone()))
-        .merge(crate::admin::router(parts.settings.clone()))
-        .merge(crate::billing::http::admin_router(parts.billing.clone()))
         .merge(crate::billing::http::team_router(parts.billing.clone()))
-        .merge(floor_realtime::http::operator_router(
-            parts.realtime.clone(),
-        ))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
             require_operator,
         ))
         .merge(project_api)
+        .nest("/admin", admin)
         // CI deploys with a deploy token from its GitHub OIDC token, besides operators and
         // service tokens.
         .merge(
@@ -169,8 +187,10 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             db.clone(),
             floor_ops::audit::record,
         ))
+        // `POST` here is the landing page's form; reading the requests moved with the rest.
+        .route("/feature-requests", get(unknown.clone()))
         // Unknown API paths answer JSON, never the console's index.html.
-        .fallback(|| async { Error::not_found("no such API endpoint") });
+        .fallback(unknown);
 
     // The MCP server calls the same API in-process, with the caller's token.
     let issuer_host = identity_root
@@ -273,6 +293,14 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         parts.deploys,
         floor_deploys::sites::serve,
     ));
+    // Before that, the admin panel's address and the app's are told apart.
+    let router = match admin_host {
+        Some(admin) => router.layer(middleware::from_fn_with_state(
+            admin,
+            crate::hosts::keep_apart,
+        )),
+        None => router,
+    };
 
     let cors_origins = parts.cors_origins.clone();
     let router = router.layer(

@@ -16,8 +16,8 @@ use crate::audit::{self, AuditQuery};
 use crate::logs::{self, LogQuery};
 use crate::metrics::{self, InstantQuery, RangeQuery};
 use crate::{OpsState, alerts, rules};
-
-pub fn operator_router(state: OpsState) -> Router {
+/// This Floor's own logs, metrics, alerts and audit log: super users only (`/v1/admin`).
+pub fn admin_router(state: OpsState) -> Router {
     Router::new()
         .route("/audit", get(audit_list))
         .route("/audit/actors", get(audit_actors))
@@ -29,6 +29,11 @@ pub fn operator_router(state: OpsState) -> Router {
         .route("/alerts/rules/{name}", put(rule_put).delete(rule_delete))
         .route("/alerts/{id}/acknowledge", post(alert_ack))
         .route("/alerts/{id}/silence", post(alert_silence))
+        .with_state(state)
+}
+
+pub fn operator_router(state: OpsState) -> Router {
+    Router::new()
         // One project's logs and alerts, for its team: the project filter always applies.
         .route("/projects/{slug}/logs", get(project_logs))
         .route("/projects/{slug}/logs/hits", get(project_log_hits))

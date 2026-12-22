@@ -26,6 +26,10 @@ fn app(db: PgPool) -> Router {
     .hosted(true);
     let core = CoreState { db, secrets };
     floor_core::http::router(core)
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -98,7 +102,7 @@ async fn founder(app: &Router, email: &str, team: &str) -> String {
     let (_, body) = call(
         app,
         Method::GET,
-        "/early-access/requests",
+        "/admin/early-access/requests",
         Some(ADMIN),
         None,
     )
@@ -115,7 +119,7 @@ async fn founder(app: &Router, email: &str, team: &str) -> String {
     let (status, body) = call(
         app,
         Method::POST,
-        &format!("/early-access/requests/{id}/approve"),
+        &format!("/admin/early-access/requests/{id}/approve"),
         Some(ADMIN),
         None,
     )
@@ -509,7 +513,11 @@ async fn customers_sign_the_cli_in_and_make_tokens(db: PgPool) {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = call(&app, Method::GET, "/projects/sac", Some(&cli), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    for path in ["/users", "/orgs", "/early-access/requests"] {
+    for path in [
+        "/admin/users",
+        "/admin/orgs",
+        "/admin/early-access/requests",
+    ] {
         let (status, _) = call(&app, Method::GET, path, Some(&cli), None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
     }
@@ -609,7 +617,7 @@ async fn customers_sign_the_cli_in_and_make_tokens(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::PATCH,
-        "/orgs/kestrel-water",
+        "/admin/orgs/kestrel-water",
         Some(ADMIN),
         Some(json!({"status": "suspended"})),
     )

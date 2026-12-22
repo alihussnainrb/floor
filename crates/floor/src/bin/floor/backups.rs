@@ -45,7 +45,7 @@ fn mb(b: i64) -> String {
 pub async fn backups(client: &Client, cmd: BackupsCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         BackupsCmd::Status => {
-            let s: BackupStatus = client.get("/v1/backups").await?;
+            let s: BackupStatus = client.get("/v1/admin/backups").await?;
             if json {
                 return print_json(&s);
             }
@@ -134,7 +134,7 @@ pub async fn backups(client: &Client, cmd: BackupsCmd, json: bool) -> anyhow::Re
             let run: BackupRun = client
                 .call(
                     Method::POST,
-                    "/v1/backups",
+                    "/v1/admin/backups",
                     &StartBackup {
                         kind: full.then(|| "full".to_owned()),
                     },
@@ -158,7 +158,7 @@ pub async fn backups(client: &Client, cmd: BackupsCmd, json: bool) -> anyhow::Re
             let d: RestoreDrill = client
                 .call(
                     Method::POST,
-                    "/v1/backups/drills",
+                    "/v1/admin/backups/drills",
                     &ReportDrill {
                         ok,
                         duration_secs: duration,

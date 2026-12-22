@@ -277,7 +277,7 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
                 of.push_str(&format!("&status={s}"));
             }
             let mut list: Vec<Message> = client
-                .rows(project.slug(), &format!("/v1/{of}"), &of)
+                .rows(project.slug(), &format!("/v1/admin/{of}"), &of)
                 .await?;
             // Several projects' messages come one project after another.
             list.sort_by_key(|m| std::cmp::Reverse(m.created_at));
@@ -337,7 +337,7 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
                         .get(&format!("/v1/projects/{p}/messages/stats"))
                         .await?,
                 ),
-                None => client.wide("/v1/messages/stats").await?,
+                None => client.wide("/v1/admin/messages/stats").await?,
             };
             let Some(s) = all else {
                 bail!("say which project: floor messages stats --project <project>");
@@ -358,7 +358,7 @@ pub async fn templates(client: &Client, cmd: TemplatesCmd, json: bool) -> anyhow
     match cmd {
         TemplatesCmd::List { project } => {
             let list: Vec<Template> = client
-                .rows(project.slug(), "/v1/templates", "templates")
+                .rows(project.slug(), "/v1/admin/templates", "templates")
                 .await?;
             if json {
                 return print_json(&list);

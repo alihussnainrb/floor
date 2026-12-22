@@ -136,7 +136,9 @@ fn payload(s: &str) -> anyhow::Result<serde_json::Value> {
 pub async fn jobs(client: &Client, cmd: JobsCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         JobsCmd::Queues { project } => {
-            let list: Vec<QueueStats> = client.rows(project.slug(), "/v1/queues", "queues").await?;
+            let list: Vec<QueueStats> = client
+                .rows(project.slug(), "/v1/admin/queues", "queues")
+                .await?;
             if json {
                 return print_json(&list);
             }
@@ -341,7 +343,7 @@ pub async fn cron(client: &Client, cmd: CronCmd, json: bool) -> anyhow::Result<(
         CronCmd::List { project } => {
             let all: Option<CronOverview> = match project.slug() {
                 Some(_) => None,
-                None => client.wide("/v1/cron").await?,
+                None => client.wide("/v1/admin/cron").await?,
             };
             let (entries, platform) = match all {
                 Some(o) => {

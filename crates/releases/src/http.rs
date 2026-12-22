@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::{ReleasesState, keys, releases, rollout};
 
-pub fn operator_router(state: ReleasesState) -> Router {
+pub fn admin_router(state: ReleasesState) -> Router {
     Router::new().route("/releases", get(all)).with_state(state)
 }
 

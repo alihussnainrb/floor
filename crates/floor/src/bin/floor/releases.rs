@@ -172,7 +172,7 @@ pub async fn releases(client: &Client, cmd: ReleasesCmd, json: bool) -> anyhow::
     match cmd {
         ReleasesCmd::List { project } => {
             let list: Vec<Release> = client
-                .rows(project.slug(), "/v1/releases", "releases")
+                .rows(project.slug(), "/v1/admin/releases", "releases")
                 .await?;
             if json {
                 return print_json(&list);

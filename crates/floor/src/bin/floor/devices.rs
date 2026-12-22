@@ -256,7 +256,7 @@ pub async fn devices(
                 None => "devices".into(),
             };
             let list: Vec<Device> = client
-                .rows(project.slug(), &format!("/v1/{of}"), &of)
+                .rows(project.slug(), &format!("/v1/admin/{of}"), &of)
                 .await?;
             if json {
                 return print_json(&list);

@@ -114,7 +114,7 @@ acts out the device side (`--ota-fail` reports every install as rolled back).
 | `POST …/releases/{id}/verify` | Read the upload back and check it |
 | `GET …/releases`, `GET …/releases/{id}` | With rollout, devices and timeline |
 | `POST …/releases/{id}/rollout` | Start; then `/pause`, `/resume`, `/advance`, `/abort` |
-| `GET /v1/releases` | Every project's releases (operators) |
+| `GET /v1/admin/releases` | Every project's releases (operators) |
 
 ## Not built yet
 

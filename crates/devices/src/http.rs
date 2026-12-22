@@ -18,8 +18,8 @@ use uuid::Uuid;
 
 use crate::{codes, presence, protocol, provisioning, registry};
 
-/// Operator routes; floord wraps them in `require_operator`.
-pub fn operator_router(state: IdentityState) -> Router {
+/// Every project's devices: super users only (`/v1/admin`).
+pub fn admin_router(state: IdentityState) -> Router {
     Router::new()
         .route("/devices", get(list_devices))
         .route(
@@ -29,6 +29,14 @@ pub fn operator_router(state: IdentityState) -> Router {
         .route("/devices/{id}/approve", post(approve))
         .route("/devices/{id}/connection", get(connection))
         .route("/devices/{id}/revoke", post(revoke))
+        .route("/devices/{id}/admit", post(admit))
+        .route("/devices/{id}/reject", post(reject))
+        .with_state(state)
+}
+
+/// Operator routes; floord wraps them in `require_operator`.
+pub fn operator_router(state: IdentityState) -> Router {
+    Router::new()
         // The same, for one project: what its team's console and CLI use. `{hw}` is the device's
         // hardware id (as in realtime's routes) or its Floor id; each handler answers 404 for a
         // device of another project.
@@ -56,8 +64,6 @@ pub fn operator_router(state: IdentityState) -> Router {
             get(list_codes).post(create_codes),
         )
         .route("/projects/{slug}/claim-codes/{id}", delete(delete_code))
-        .route("/devices/{id}/admit", post(admit))
-        .route("/devices/{id}/reject", post(reject))
         .route("/projects/{slug}/quarantine", get(quarantine))
         .route("/projects/{slug}/enrollments", get(enrollments))
         .route(

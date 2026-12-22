@@ -67,7 +67,12 @@ fn app(db: PgPool) -> Router {
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
     let v1 = floor_core::http::router(CoreState { db, secrets })
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
+        .nest("/admin", floor_data::http::admin_router(data.clone()))
         .merge(floor_data::http::operator_router(data))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -648,7 +653,7 @@ async fn kv_lifecycle(db: PgPool) {
 
     let (status, _, _) = raw(&app, Method::DELETE, &format!("{base}/list/a"), "", vec![]).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, ns) = call(&app, Method::GET, "/v1/kv", Some(ADMIN), json!(null)).await;
+    let (_, ns) = call(&app, Method::GET, "/v1/admin/kv", Some(ADMIN), json!(null)).await;
     let mine = ns
         .as_array()
         .unwrap()
@@ -923,7 +928,7 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
     let (status, store) = call(
         &app,
         Method::POST,
-        "/v1/blobs/scan",
+        "/v1/admin/blobs/scan",
         Some(ADMIN),
         json!(null),
     )
@@ -981,13 +986,20 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
 async fn backups_off_and_drill_reports(db: PgPool) {
     let app = app(db.clone());
     // This test app has no data.backups settings.
-    let (status, s) = call(&app, Method::GET, "/v1/backups", Some(ADMIN), json!(null)).await;
+    let (status, s) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/backups",
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{s}");
     assert_eq!(s["configured"], false);
     let (status, _) = call(
         &app,
         Method::POST,
-        "/v1/backups",
+        "/v1/admin/backups",
         Some(ADMIN),
         json!({ "kind": "full" }),
     )
@@ -998,7 +1010,7 @@ async fn backups_off_and_drill_reports(db: PgPool) {
     let (status, d) = call(
         &app,
         Method::POST,
-        "/v1/backups/drills",
+        "/v1/admin/backups/drills",
         Some(ADMIN),
         json!({ "ok": true, "duration_secs": 14, "backup_label": "20261112-075310F",
                 "notes": "restored projects [sac,sl]" }),
@@ -1007,12 +1019,19 @@ async fn backups_off_and_drill_reports(db: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{d}");
     assert_eq!(d["target"], "latest");
     assert_eq!(d["recorded_by"], "admin token");
-    let (_, s) = call(&app, Method::GET, "/v1/backups", Some(ADMIN), json!(null)).await;
+    let (_, s) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/backups",
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
     assert_eq!(s["drills"][0]["duration_secs"], 14);
     let (status, _) = call(
         &app,
         Method::POST,
-        "/v1/backups/drills",
+        "/v1/admin/backups/drills",
         Some(ADMIN),
         json!({ "ok": true, "duration_secs": -1 }),
     )
@@ -1366,9 +1385,9 @@ async fn customers_see_only_their_projects_data(db: PgPool) {
     for path in [
         format!("/v1/projects/{theirs}/databases"),
         format!("/v1/projects/{theirs}/kv-usage"),
-        "/v1/databases".to_string(),
-        "/v1/kv".to_string(),
-        "/v1/blobs".to_string(),
+        "/v1/admin/databases".to_string(),
+        "/v1/admin/kv".to_string(),
+        "/v1/admin/blobs".to_string(),
     ] {
         let (status, o) = call(&app, Method::GET, &path, Some(&kim), Value::Null).await;
         assert!(

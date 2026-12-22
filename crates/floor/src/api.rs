@@ -4131,7 +4131,7 @@ pub struct SetFeatureRequest {
 
 // --- rate limits ----------------------------------------------------------------------------
 
-/// One throttled key, as the admin panel lists it (`/v1/limits`).
+/// One throttled key, as the admin panel lists it (`/v1/admin/limits`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RateLimit {
     /// `ip:…`, an email, `ask:…`, `feature:…`, `link:…` or `cli-code:…`.
@@ -4544,7 +4544,7 @@ pub enum PackageRegistry {
     Binaries,
 }
 
-/// A program Floor serves (`GET /v1/packages`).
+/// A program Floor serves (`GET /v1/admin/packages`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Package {
     pub registry: PackageRegistry,
@@ -4582,7 +4582,7 @@ pub struct PackageFile {
     pub sha256: String,
 }
 
-/// A package with every version, newest first (`GET /v1/packages/{registry}/{name}`).
+/// A package with every version, newest first (`GET /v1/admin/packages/{registry}/{name}`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackageDetail {
     pub package: Package,
@@ -4591,7 +4591,7 @@ pub struct PackageDetail {
     pub install: String,
 }
 
-/// `POST /v1/packages/{registry}/{name}/versions/{version}/yank`: yanked versions stay
+/// `POST /v1/admin/packages/{registry}/{name}/versions/{version}/yank`: yanked versions stay
 /// downloadable by name, but the installers no longer pick them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetYanked {

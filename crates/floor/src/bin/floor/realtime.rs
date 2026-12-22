@@ -135,7 +135,7 @@ fn print_access(s: &Value) {
 pub async fn realtime(client: &Client, cmd: RealtimeCmd, json_out: bool) -> anyhow::Result<()> {
     match cmd {
         RealtimeCmd::Status => {
-            let s: Value = client.get("/v1/realtime").await?;
+            let s: Value = client.get("/v1/admin/realtime").await?;
             if json_out {
                 return print_json(&s);
             }

@@ -25,6 +25,10 @@ fn app(db: PgPool) -> Router {
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
     let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN), secrets.clone(), ISSUER);
     let v1 = floor_core::http::router(CoreState { db, secrets })
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -172,7 +176,7 @@ async fn web_client_code_flow_with_pkce_refresh_and_sso(db: PgPool) {
             &app,
             json_req(
                 Method::POST,
-                "/v1/users",
+                "/v1/admin/users",
                 Some(ADMIN),
                 json!({ "email": email, "name": "Test User", "password": "a long test password", "roles": roles }),
             ),

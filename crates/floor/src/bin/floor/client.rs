@@ -47,9 +47,10 @@ pub fn cli_error(e: floor::client::Error) -> anyhow::Error {
     }
 }
 
-/// Refused for who's asking (not for a bad token).
-fn forbidden(e: &floor::client::Error) -> bool {
-    e.status() == Some(reqwest::StatusCode::FORBIDDEN)
+/// Floor's own API isn't for who's asking (it's super users'), or isn't at this address: a Floor
+/// whose admin panel has an address of its own answers 404 for it anywhere else.
+fn not_theirs(e: &floor::client::Error) -> bool {
+    e.status() == Some(reqwest::StatusCode::FORBIDDEN) || e.is_not_found()
 }
 
 impl Client {
@@ -146,7 +147,7 @@ impl Client {
             return self.get(&format!("/v1/projects/{p}/{of}")).await;
         }
         match self.inner.get(wide).await {
-            Err(e) if forbidden(&e) => {}
+            Err(e) if not_theirs(&e) => {}
             answer => return answer.map_err(cli_error),
         }
         let each: Vec<Vec<T>> = self.each_project(of).await?;
@@ -167,7 +168,7 @@ impl Client {
     pub async fn wide<T: DeserializeOwned>(&self, wide: &str) -> anyhow::Result<Option<T>> {
         match self.inner.get(wide).await {
             Ok(v) => Ok(Some(v)),
-            Err(e) if forbidden(&e) => Ok(None),
+            Err(e) if not_theirs(&e) => Ok(None),
             Err(e) => Err(cli_error(e)),
         }
     }
@@ -175,7 +176,7 @@ impl Client {
     /// Where one thing named only by its id lives (`messages/<id>`): Floor-wide for super
     /// admins, else under the project that has it. `(its path, the thing)`.
     pub async fn find<T: DeserializeOwned>(&self, what: &str) -> anyhow::Result<(String, T)> {
-        let path = format!("/v1/{what}");
+        let path = format!("/v1/admin/{what}");
         if let Some(v) = self.wide(&path).await? {
             return Ok((path, v));
         }

@@ -119,7 +119,7 @@ HTTP, for an operator or the project's own backend (service token):
 | `GET /v1/projects/{slug}/webhook-deliveries/{id}` | one delivery with its body and last response |
 | `POST /v1/projects/{slug}/webhook-deliveries/{id}/redeliver` | queue again |
 | `POST /v1/projects/{slug}/webhook-deliveries/redeliver-failed` | queue every failed delivery again |
-| `GET /v1/webhooks`, `GET /v1/webhooks/deliveries`, `POST /v1/webhooks/deliveries/redeliver-failed` | operators, across projects |
+| `GET /v1/admin/webhooks`, `GET /v1/admin/webhooks/deliveries`, `POST /v1/admin/webhooks/deliveries/redeliver-failed` | operators, across projects |
 
 ## Inside floord
 

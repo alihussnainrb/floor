@@ -83,10 +83,10 @@ console's CLI releases page) makes `latest` skip it; it still downloads by versi
 | `GET /packages/binaries/{name}/{version}/{file}` | anyone | A file; `SHA256SUMS` lists them all |
 | `PUT /packages/binaries/{name}/{version}` | operators, trusted publishers | Publish: a tar of the version's files |
 | `GET /install.sh`, `GET /install.ps1` | anyone | The floor CLI's installers |
-| `GET /v1/packages` | operators | Every program, for the console |
-| `GET /v1/packages/binaries/{name}` | operators | A program's versions and install lines |
-| `POST /v1/packages/binaries/{name}/versions/{version}/yank` | operators | `{"yanked": true}` |
-| `DELETE /v1/packages/binaries/{name}` | operators | Remove a program, every version and file |
+| `GET /v1/admin/packages` | operators | Every program, for the console |
+| `GET /v1/admin/packages/binaries/{name}` | operators | A program's versions and install lines |
+| `POST /v1/admin/packages/binaries/{name}/versions/{version}/yank` | operators | `{"yanked": true}` |
+| `DELETE /v1/admin/packages/binaries/{name}` | operators | Remove a program, every version and file |
 
 Publishing with an access token takes one that may publish packages: Publish CLI releases in the
 console, or `floor tokens create "cli release" --area packages:write`.

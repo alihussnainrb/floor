@@ -136,7 +136,7 @@ pub async fn db(client: &Client, cmd: DbCmd, json: bool) -> anyhow::Result<()> {
     let base = |p: &str| format!("/v1/projects/{p}/database");
     match cmd {
         DbCmd::List => {
-            let s = match client.wide("/v1/databases").await? {
+            let s = match client.wide("/v1/admin/databases").await? {
                 Some(s) => s,
                 // A team sees its own projects' databases, not the server's load.
                 None => {
@@ -299,7 +299,7 @@ pub async fn cache(client: &Client, cmd: CacheCmd, json: bool) -> anyhow::Result
     let base = |p: &str| format!("/v1/projects/{p}/cache");
     match cmd {
         CacheCmd::List => {
-            let s = match client.wide("/v1/caches").await? {
+            let s = match client.wide("/v1/admin/caches").await? {
                 Some(s) => s,
                 None => {
                     let mut each = client

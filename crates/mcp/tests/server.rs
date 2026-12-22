@@ -8,7 +8,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use axum::routing::get;
 use axum::{Json, Router};
 use floor_core::{CoreState, MIGRATOR, SecretBox};
-use floor_identity::{AdminToken, IdentityState, require_operator};
+use floor_identity::{AdminToken, IdentityState, require_operator, require_superuser};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -53,16 +53,11 @@ fn others() -> Router {
     let of = |what: &'static str| {
         get(move |Path(slug): Path<String>| async move { Json(json!([{ what: slug }])) })
     };
-    let all = |what: &'static str| get(move || async move { Json(json!([{ what: "all" }])) });
     Router::new()
         .route("/projects/{slug}/alerts", of("alerts"))
         .route("/projects/{slug}/queues", of("queues"))
         .route("/projects/{slug}/releases", of("releases"))
         .route("/projects/{slug}/deployments", of("deployments"))
-        .route("/alerts", all("alerts"))
-        .route("/queues", all("queues"))
-        .route("/releases", all("releases"))
-        .route("/deployments", all("deployments"))
         .route(
             "/projects/{slug}/logs",
             get(|Path(slug): Path<String>| async move {
@@ -92,6 +87,16 @@ fn others() -> Router {
         )
 }
 
+/// The same for Floor's own API, which is its super users'.
+fn floors() -> Router {
+    let all = |what: &'static str| get(move || async move { Json(json!([{ what: "all" }])) });
+    Router::new()
+        .route("/alerts", all("alerts"))
+        .route("/queues", all("queues"))
+        .route("/releases", all("releases"))
+        .route("/deployments", all("deployments"))
+}
+
 fn app(db: PgPool) -> Router {
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
     let identity = IdentityState::new(
@@ -100,6 +105,12 @@ fn app(db: PgPool) -> Router {
         secrets.clone(),
         "http://floor.test",
     );
+    let admin = floor_identity::http::admin_router(identity.clone())
+        .merge(floors())
+        .layer(axum::middleware::from_fn_with_state(
+            identity.clone(),
+            require_superuser,
+        ));
     let v1 = floor_core::http::router(CoreState { db, secrets })
         .merge(floor_identity::http::operator_router(identity.clone()))
         .merge(others())
@@ -107,6 +118,7 @@ fn app(db: PgPool) -> Router {
             identity.clone(),
             require_operator,
         ))
+        .nest("/admin", admin)
         .merge(floor_identity::http::public_router(identity.clone()));
     let api = Router::new().nest("/v1", v1);
     floor_mcp::router(identity, api.clone(), vec!["floor.test".into()]).merge(api)
@@ -229,7 +241,7 @@ async fn seed(app: &Router, db: &PgPool) -> String {
         api(
             app,
             Method::POST,
-            "/v1/orgs",
+            "/v1/admin/orgs",
             ADMIN,
             json!({ "slug": slug, "name": slug }),
         )
@@ -261,7 +273,7 @@ async fn seed(app: &Router, db: &PgPool) -> String {
     api(
         app,
         Method::POST,
-        "/v1/users",
+        "/v1/admin/users",
         ADMIN,
         json!({ "email": "ayesha@example.com", "name": "Ayesha", "org": "yarrel", "password": PASSWORD }),
     )
@@ -329,7 +341,7 @@ async fn a_customer_reads_all_their_projects_or_one(db: PgPool) {
     );
 
     // What they may not read says where theirs is.
-    let args = json!({ "method": "GET", "path": "/v1/alerts" });
+    let args = json!({ "method": "GET", "path": "/v1/admin/alerts" });
     let (text, failed) = c.call("call_api", args).await;
     assert!(failed && text.contains("/v1/projects/{slug}/"), "{text}");
 }

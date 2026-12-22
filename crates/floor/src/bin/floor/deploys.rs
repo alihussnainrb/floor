@@ -858,7 +858,7 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
                 of.push_str(&format!("&target={t}"));
             }
             let mut list: Vec<Deployment> = client
-                .rows(project.as_deref(), &format!("/v1/{of}"), &of)
+                .rows(project.as_deref(), &format!("/v1/admin/{of}"), &of)
                 .await?;
             list.sort_by_key(|d| std::cmp::Reverse(d.created_at));
             if json {
@@ -960,7 +960,7 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
         }
         DeploymentsCmd::Repos { project } => {
             let list: Vec<LinkedRepo> = client
-                .rows(project.as_deref(), "/v1/repos", "repos")
+                .rows(project.as_deref(), "/v1/admin/repos", "repos")
                 .await?;
             if json {
                 return print_json(&list);

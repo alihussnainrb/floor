@@ -226,15 +226,15 @@ fn deployments_query(limit: Option<u32>) -> String {
     qs(&[("limit", Some(limit.unwrap_or(25).to_string()))])
 }
 
-/// `/v1/{what}`, or one project's.
+/// `/v1/admin/{what}`, or one project's.
 fn under(project: Option<&str>, what: &str) -> String {
     match project {
         Some(slug) => format!("/v1/projects/{}/{what}", enc(slug)),
-        None => format!("/v1/{what}"),
+        None => format!("/v1/admin/{what}"),
     }
 }
 
-/// `/v1/logs` with the query, or one project's logs.
+/// `/v1/admin/logs` with the query, or one project's logs.
 pub(crate) fn logs_path(p: LogsParam) -> String {
     let project = p.project.clone();
     under(project.as_deref(), &format!("logs{}", logs_query(p)))
@@ -687,10 +687,10 @@ impl FloorMcp {
     ) -> Result<CallToolResult, ErrorData> {
         let path = match p.minutes {
             Some(m) => format!(
-                "/v1/metrics/query_range{}",
+                "/v1/admin/metrics/query_range{}",
                 qs(&[("query", Some(p.query)), ("minutes", Some(m.to_string()))])
             ),
-            None => format!("/v1/metrics/query{}", qs(&[("query", Some(p.query))])),
+            None => format!("/v1/admin/metrics/query{}", qs(&[("query", Some(p.query))])),
         };
         self.get("query_metrics", &parts, &path).await
     }
@@ -730,7 +730,7 @@ impl FloorMcp {
                 .ok()
         });
         let path = format!(
-            "/v1/audit{}",
+            "/v1/admin/audit{}",
             qs(&[
                 ("q", p.q),
                 ("project", p.project),
@@ -883,7 +883,13 @@ impl FloorMcp {
             .send("call_api", &parts, method, &p.path, p.body.as_ref())
             .await?;
         let mut answer = reply.answer(MAX_ANSWER);
-        if reply.status == StatusCode::FORBIDDEN && !p.path.starts_with("/v1/projects/") {
+        // Floor's own API is its super users'; a path from before it moved says where it went.
+        let floors = match reply.status {
+            StatusCode::FORBIDDEN => true,
+            StatusCode::GONE => !super_user(&parts.extensions),
+            _ => false,
+        };
+        if floors && !p.path.starts_with("/v1/projects/") {
             answer
                 .text
                 .push_str("\nWhat belongs to one project is under /v1/projects/{slug}/.");
