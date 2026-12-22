@@ -354,3 +354,144 @@ async fn cron_enqueues_on_schedule(db: PgPool) {
     let (status, _) = call(&app, Method::DELETE, &format!("{c}/sweep"), json!(null)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+/// Enqueues a job in `schedules` and claims it: its id and lease.
+async fn claimed(jobs: &JobsState) -> (uuid::Uuid, uuid::Uuid) {
+    let c = floor_jobs::queues::claim(
+        jobs,
+        "sl",
+        "schedules",
+        floor::api::Claim {
+            limit: Some(1),
+            lease_secs: Some(60),
+            wait_secs: Some(0),
+        },
+    )
+    .await
+    .unwrap();
+    (c[0].id, c[0].lease_token)
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_released_job_lost_nothing_and_a_rejected_one_is_over(db: PgPool) {
+    use floor_jobs::queues;
+    let (app, jobs) = setup(&db).await;
+    let q = "/v1/projects/sl/queues/schedules/jobs";
+    // One attempt only: a release that counted would end it.
+    call(
+        &app,
+        Method::POST,
+        q,
+        json!({ "payload": { "pole": "SL-1" }, "max_attempts": 1 }),
+    )
+    .await;
+
+    let (id, lease) = claimed(&jobs).await;
+    let wait = Duration::from_secs(30);
+    // Only who holds the lease can.
+    let other = uuid::Uuid::now_v7();
+    assert!(
+        queues::release(&jobs, "sl", id, other, wait, "x")
+            .await
+            .is_err()
+    );
+    queues::release(&jobs, "sl", id, lease, wait, "out of memory")
+        .await
+        .unwrap();
+    let j = queues::get(&jobs, "sl", id).await.unwrap();
+    assert_eq!(j.state, floor::api::JobState::Waiting);
+    assert_eq!(j.attempts, 0);
+    assert_eq!(j.last_error.as_deref(), Some("out of memory"));
+    let in_secs = (j.run_at - time::OffsetDateTime::now_utc()).whole_seconds();
+    assert!((25..=30).contains(&in_secs), "{in_secs}");
+    // The lease ended with it.
+    assert!(
+        queues::release(&jobs, "sl", id, lease, wait, "x")
+            .await
+            .is_err()
+    );
+
+    ready_now(&db).await;
+    let (again, lease) = claimed(&jobs).await;
+    assert_eq!(again, id);
+
+    // Refused: failed for good, with a reason, whatever tries it had left.
+    sqlx::query("UPDATE jobs.jobs SET max_attempts = 5")
+        .execute(&db)
+        .await
+        .unwrap();
+    queues::reject(&jobs, "sl", id, lease, "422: no such pole")
+        .await
+        .unwrap();
+    let j = queues::get(&jobs, "sl", id).await.unwrap();
+    assert_eq!(j.state, floor::api::JobState::Failed);
+    assert_eq!(j.last_error.as_deref(), Some("422: no such pole"));
+    assert!(j.finished_at.is_some());
+    assert!(
+        queues::reject(&jobs, "sl", id, lease, "again")
+            .await
+            .is_err()
+    );
+    // A person can still run it again.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/sl/jobs/{id}/retry"),
+        json!(null),
+    )
+    .await;
+    assert!(status.is_success(), "{status}");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_run_due_during_a_deploy_still_happens(db: PgPool) {
+    let (app, jobs) = setup(&db).await;
+    let c = "/v1/projects/sl/cron";
+    let put = async |name: &str, schedule: &str| {
+        let (status, e) = call(
+            &app,
+            Method::PUT,
+            &format!("{c}/{name}"),
+            json!({ "schedule": schedule, "timezone": "UTC", "queue": "schedules" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{e}");
+        e
+    };
+    put("floor.nightly", "0 2 * * *").await;
+    put("nightly", "0 2 * * *").await;
+    let due = "2026-12-20T02:00:00Z";
+    sqlx::query("UPDATE jobs.cron SET next_run_at = $1::text::timestamptz")
+        .bind(due)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    // The deploy puts the same entry again before the run: it's still coming.
+    let e = put("floor.nightly", "0 2 * * *").await;
+    assert_eq!(e["next_run_at"], due);
+    assert_eq!(floor_jobs::cron::run_due(&jobs).await.unwrap(), 2);
+    let (_, queued) = call(
+        &app,
+        Method::GET,
+        "/v1/projects/sl/queues/schedules/jobs",
+        json!(null),
+    )
+    .await;
+    let of = |source: &str| {
+        let all = queued.as_array().unwrap();
+        all.iter().find(|j| j["source"] == source).unwrap()["payload"].clone()
+    };
+    // A backend's own entry says which run it is; the project's others are left as they are.
+    assert_eq!(of("cron:floor.nightly")["scheduled_at"], due);
+    assert_eq!(of("cron:nightly")["scheduled_at"], Value::Null);
+
+    // Another schedule starts from now.
+    sqlx::query("UPDATE jobs.cron SET next_run_at = $1::text::timestamptz")
+        .bind(due)
+        .execute(&db)
+        .await
+        .unwrap();
+    let e = put("floor.nightly", "0 3 * * *").await;
+    assert_ne!(e["next_run_at"], due);
+}
