@@ -48,6 +48,12 @@ scheme = "https"
 # Previews need a wildcard certificate (DNS-01 with a Cloudflare token): see docs/deploys.md.
 # preview_domain = "preview.inlights.ai"
 
+# Projects' functions (docs/functions.md): install-functions.sh sets up what they need, and
+# these are the defaults.
+# [functions]
+# memory_mb = 4096          # all instances together; 60% of the machine's memory
+# starts = 4                # at the same time
+
 [media]
 api_url = "http://127.0.0.1:9997"
 whep_base = "https://FLOOR_HOST"

@@ -14,7 +14,7 @@ use floor_engine::functions::manifest::Manifest;
 use floor_engine::functions::{Instance, Upstream, Version};
 use floor_engine::services::BoxFut;
 use floor_engine::{EngineConfig, EngineState, Services, Who};
-use floor_functions::{Config, Pool, Release, Releases, Requests, Runner, Times};
+use floor_functions::{Config, Pool, Release, Releases, Requests, Runner, Share, Times};
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -134,6 +134,15 @@ impl Releases for StandIns {
                 outbound: None,
             })
         })
+    }
+
+    /// `acme-gate` is team acme's, which may have one instance at a time.
+    fn share<'a>(&'a self, v: &'a Version) -> BoxFut<'a, Result<Option<Share>, String>> {
+        let share = v.project.split_once('-').map(|(team, _)| Share {
+            of: team.into(),
+            memory_mb: 200,
+        });
+        Box::pin(async { Ok(share) })
     }
 }
 
@@ -471,6 +480,32 @@ async fn whoever_is_idle_longest_makes_room() {
         e,
         "it asks for 512 MB, and functions have 300 MB on this server"
     );
+}
+
+#[tokio::test]
+async fn a_team_leaves_room_for_the_others() {
+    let w = world(4096, quick()).await;
+    let gate = w.live("acme-gate", "v1", 60);
+    let shop = w.live("acme-shop", "v1", 60);
+    let other = w.live("zed-gate", "v1", 60);
+    let busy = w.pool.get(&gate).await.unwrap();
+    let e = w.pool.get(&shop).await.err().unwrap();
+    assert_eq!(
+        e,
+        "no room: the team's functions in use have 128 of the 200 MB it may have"
+    );
+    drop(w.pool.get(&other).await.unwrap());
+    // Its next version starts while this one still works.
+    let next = w.live("acme-gate", "v2", 60);
+    drop(w.pool.get(&next).await.unwrap());
+    drop(busy);
+    within(Duration::from_secs(5), || w.states("acme-gate").len() == 1).await;
+
+    // One with nothing to do makes room for another of the team's, not another team's.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let _shop = w.pool.get(&shop).await.unwrap();
+    assert_eq!(w.states("acme-gate").len(), 0);
+    assert_eq!(w.states("zed-gate"), ["running"]);
 }
 
 #[tokio::test]

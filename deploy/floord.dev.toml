@@ -88,6 +88,13 @@ scheme = "http"
 # WSL has systemd but no floor-app@ template: run deployed apps as child processes instead.
 unsandboxed_apps = true
 
+# Projects' functions (docs/functions.md) as plain processes, with no sandbox: only for
+# development. `bun` is the one on the PATH.
+[functions]
+runner = "process"
+run_dir = "/tmp/floorfn"
+bun = "bun"
+
 # Cameras over the dev MediaMTX (deploy/compose.yml). Recordings land in deploy/.data/recordings
 # (mounted into MediaMTX as /recordings) and go to the dev Garage bucket.
 [media]

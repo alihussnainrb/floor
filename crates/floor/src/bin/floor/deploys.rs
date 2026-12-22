@@ -79,6 +79,8 @@ struct Manifest {
     apps: Vec<AppSpec>,
     /// A backend written with the `floor` framework.
     backend: Option<BackendSpec>,
+    /// Functions: what Floor starts when there's something to do.
+    functions: Option<FunctionsSpec>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,6 +141,80 @@ struct BackendSpec {
     idle: Option<Duration>,
     /// The only hosts it may reach (`["api.github.com"]`); unset: anywhere.
     outbound: Option<Vec<String>>,
+}
+
+/// `[functions]`: the functions next to floor.toml (`api/`, `on/`, `jobs/`), built by
+/// `@usefloor/functions` or anything else that writes `.floor/manifest.json`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FunctionsSpec {
+    #[serde(default = "api")]
+    name: String,
+    /// Where it answers: `access-control.example.com/api`. Without one it only handles events.
+    mount: Option<String>,
+    /// Default `bun install --frozen-lockfile && bun run build`.
+    build: Option<String>,
+    /// Files and folders it reads as it runs, besides what's built.
+    #[serde(default)]
+    include: Vec<PathBuf>,
+    /// An instance's memory (default 256); over the code's own `limits`, like `idle`.
+    memory_mb: Option<i32>,
+    /// Cores, e.g. 0.5 (default 1).
+    cpu: Option<f64>,
+    /// Stop an instance after this long with nothing to do (default `60s`).
+    #[serde(default, with = "humantime_serde")]
+    idle: Option<Duration>,
+    /// The only hosts it may reach (`["api.github.com"]`); unset: anywhere on the internet.
+    outbound: Option<Vec<String>>,
+}
+
+/// What of the functions in `dir` a release needs: the manifest, the folder its entry is in, the
+/// migrations and whatever floor.toml names, put together in `stage`.
+fn stage_functions(dir: &Path, f: &FunctionsSpec, stage: &Path) -> anyhow::Result<()> {
+    const MANIFEST: &str = ".floor/manifest.json";
+    #[derive(Deserialize)]
+    struct Entry {
+        entry: PathBuf,
+    }
+    let json = std::fs::read(dir.join(MANIFEST))
+        .with_context(|| format!("reading {MANIFEST} (built with `floor-functions build`?)"))?;
+    let Entry { entry } = serde_json::from_slice(&json).context(MANIFEST)?;
+    // `dist/server.js` may load what's next to it.
+    let built = match entry.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => entry,
+    };
+    let mut parts = vec![PathBuf::from(MANIFEST), built];
+    let migrations = PathBuf::from("db/migrations");
+    if dir.join(&migrations).is_dir() {
+        parts.push(migrations);
+    }
+    parts.extend(f.include.iter().cloned());
+    for p in parts {
+        let plain = |c| matches!(c, std::path::Component::Normal(_));
+        if !p.components().all(plain) {
+            bail!("{}: only files under floor.toml's folder", p.display());
+        }
+        copy(&dir.join(&p), &stage.join(&p))?;
+    }
+    Ok(())
+}
+
+/// Copies a file, or a folder and everything in it.
+fn copy(from: &Path, to: &Path) -> anyhow::Result<()> {
+    if from.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            copy(&e.path(), &to.join(e.file_name()))?;
+        }
+        return Ok(());
+    }
+    if let Some(folder) = to.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::copy(from, to).with_context(|| format!("copying {}", from.display()))?;
+    Ok(())
 }
 
 fn api() -> String {
@@ -529,6 +605,37 @@ async fn build_release(
                 cpu: be.cpu,
                 idle_secs: be.idle.map(|d| d.as_secs()),
                 outbound: be.outbound.clone(),
+                ..Default::default()
+            },
+            file,
+        )?;
+    }
+
+    if let Some(f) = m.functions.as_ref().filter(|f| wanted(&f.name)) {
+        if !args.skip_build {
+            let usual = "bun install --frozen-lockfile && bun run build";
+            run_build(
+                dir,
+                &f.name,
+                f.build.as_deref().unwrap_or(usual),
+                &vars,
+                &[],
+            )?;
+        }
+        let stage = work.join(format!("functions-{}", f.name));
+        stage_functions(dir, f, &stage).with_context(|| format!("functions {}", f.name))?;
+        let file = work.join(format!("app-{}.tar.gz", f.name));
+        std::fs::write(&file, pack(&stage)?)?;
+        b.add(
+            DeployTargetSpec {
+                name: f.name.clone(),
+                kind: Some(DeployKind::App),
+                functions: true,
+                hostname: f.mount.clone(),
+                memory_mb: f.memory_mb,
+                cpu: f.cpu,
+                idle_secs: f.idle.map(|d| d.as_secs()),
+                outbound: f.outbound.clone(),
                 ..Default::default()
             },
             file,
@@ -1095,5 +1202,53 @@ mod tests {
         let typo = ok.replace("hostname =", "mount =");
         let e = toml::from_str::<Manifest>(&typo).unwrap_err().to_string();
         assert!(e.contains("mount"), "{e}");
+    }
+
+    #[test]
+    fn functions_ship_what_they_need_and_no_more() {
+        let dir = std::env::temp_dir().join(format!("floor-ship-{}", uuid::Uuid::now_v7()));
+        let write = |path: &str, text: &str| {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        write(".floor/manifest.json", r#"{ "entry": "dist/server.js" }"#);
+        write(".floor/entry.ts", "");
+        write("dist/server.js", "");
+        write("dist/chunks/a.js", "");
+        write("db/migrations/0001_a.sql", "");
+        write("templates/hello.html", "");
+        write(".env", "SECRET=1");
+        write("node_modules/hono/index.js", "");
+        let spec = |text: &str| toml::from_str::<FunctionsSpec>(text).unwrap();
+        let stage = dir.join("stage");
+        stage_functions(&dir, &spec(r#"include = ["templates"]"#), &stage).unwrap();
+        let mut files = Vec::new();
+        let mut folders = vec![stage.clone()];
+        while let Some(f) = folders.pop() {
+            for e in std::fs::read_dir(f).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    folders.push(p);
+                } else {
+                    let rel = p.strip_prefix(&stage).unwrap();
+                    files.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                ".floor/manifest.json",
+                "db/migrations/0001_a.sql",
+                "dist/chunks/a.js",
+                "dist/server.js",
+                "templates/hello.html"
+            ]
+        );
+        let out = stage_functions(&dir, &spec(r#"include = ["../other"]"#), &stage);
+        assert!(out.unwrap_err().to_string().contains("../other"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

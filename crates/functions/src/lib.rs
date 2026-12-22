@@ -19,11 +19,12 @@ mod instance;
 mod logs;
 mod outbound;
 mod requests;
+mod room;
 mod runner;
 mod sandbox;
 mod sockets;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -40,11 +41,13 @@ use tokio::sync::{Notify, Semaphore};
 
 use crate::instance::{Dir, Own, Running, Why};
 use crate::logs::Log;
+use crate::room::{Held, Place};
 use crate::runner::{Child, Launch};
 
 pub use crate::instance::InstanceStatus;
 pub use crate::logs::Line;
 pub use crate::requests::Requests;
+pub use crate::room::Share;
 pub use crate::runner::{Gvisor, Runner, Times};
 
 /// An instance that ends this soon after it started didn't really start.
@@ -104,6 +107,12 @@ pub struct Release {
 pub trait Releases: Send + Sync + 'static {
     /// Asked at each start, so an instance gets the variables as they are then.
     fn release<'a>(&'a self, version: &'a Version) -> BoxFut<'a, Result<Release, String>>;
+
+    /// What the version's team may have of the memory; none when that's all of it.
+    fn share<'a>(&'a self, version: &'a Version) -> BoxFut<'a, Result<Option<Share>, String>> {
+        let _ = version;
+        Box::pin(async { Ok(None) })
+    }
 }
 
 type Key = (String, String);
@@ -129,9 +138,8 @@ struct State {
     slots: HashMap<Key, Slot>,
     /// Every instance that's up, also those that are stopping.
     up: HashMap<u32, Arc<Running>>,
-    /// Numbers of the folders and units in use.
-    places: BTreeSet<u32>,
-    reserved_mb: u32,
+    /// Who has which place and what memory, by the number of its folder and unit.
+    places: BTreeMap<u32, Held>,
     trouble: HashMap<Key, Trouble>,
     closed: bool,
 }
@@ -151,32 +159,6 @@ struct Inner {
 #[derive(Clone)]
 pub struct Pool {
     inner: Arc<Inner>,
-}
-
-/// A place among the instances, with its memory: given back when it's dropped.
-struct Place {
-    pool: Pool,
-    number: u32,
-    memory_mb: u32,
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        {
-            let mut st = self.pool.state();
-            st.places.remove(&self.number);
-            st.up.remove(&self.number);
-            st.reserved_mb = st.reserved_mb.saturating_sub(self.memory_mb);
-            gauges(&st);
-        }
-        self.pool.inner.gone.notify_waiters();
-    }
-}
-
-fn gauges(st: &State) {
-    #[allow(clippy::cast_precision_loss)] // a handful of instances
-    metrics::gauge!("floor_functions_instances").set(st.places.len() as f64);
-    metrics::gauge!("floor_functions_memory_mb").set(f64::from(st.reserved_mb));
 }
 
 /// Why there's no instance.
@@ -317,7 +299,13 @@ impl Pool {
 
     async fn start(&self, v: &Arc<Version>) -> Result<Fresh, Not> {
         let config = &self.inner.config;
-        let place = self.make_room(v.manifest.limits.memory_mb).await?;
+        let share = self
+            .inner
+            .releases
+            .share(v)
+            .await
+            .map_err(|e| format!("its team: {e}"))?;
+        let place = self.make_room(v, share).await?;
         let _turn = self
             .inner
             .starts
@@ -517,81 +505,6 @@ impl Pool {
         tracing::info!(project = %v.project, deployment = %v.deployment, instance = r.place,
             why = why.name(), up_s = began.elapsed().as_secs(), "a function stopped");
         drop(place);
-    }
-
-    /// A place with `mb` of memory. Instances with nothing to do are stopped for it, the longest
-    /// idle first.
-    async fn make_room(&self, mb: u32) -> Result<Place, Not> {
-        let budget = self.inner.config.memory_mb;
-        if mb > budget {
-            return Err(Not::Started(format!(
-                "it asks for {mb} MB, and functions have {budget} MB on this server"
-            )));
-        }
-        let times = &self.inner.config.times;
-        let until = Instant::now() + times.stop_within + Duration::from_secs(3);
-        loop {
-            let gone = self.inner.gone.notified();
-            tokio::pin!(gone);
-            gone.as_mut().enable();
-            {
-                let mut st = self.state();
-                if st.reserved_mb + mb <= budget {
-                    // Not one whose folder couldn't be removed.
-                    let number = (0..)
-                        .find(|n| {
-                            !st.places.contains(n)
-                                && !self.inner.config.run_dir.join(n.to_string()).exists()
-                        })
-                        .unwrap_or_default();
-                    st.places.insert(number);
-                    st.reserved_mb += mb;
-                    gauges(&st);
-                    return Ok(Place {
-                        pool: self.clone(),
-                        number,
-                        memory_mb: mb,
-                    });
-                }
-                let stopping: u32 = st
-                    .up
-                    .values()
-                    .filter(|r| r.status().state == "stopping")
-                    .map(|r| r.memory_mb)
-                    .sum();
-                let mut idle: Vec<(Instant, &Arc<Running>)> = st
-                    .up
-                    .values()
-                    .filter_map(|r| r.idle_since().map(|t| (t, r)))
-                    .filter(|(t, _)| t.elapsed() >= times.make_room_after)
-                    .collect();
-                idle.sort_by_key(|(t, _)| *t);
-                let mut coming = stopping;
-                let mut close = Vec::new();
-                for (_, r) in idle {
-                    if st.reserved_mb - coming + mb <= budget {
-                        break;
-                    }
-                    coming += r.memory_mb;
-                    close.push(r);
-                }
-                if st.reserved_mb - coming + mb > budget {
-                    return Err(Not::Room(format!(
-                        "no room: functions in use have {} of the {budget} MB",
-                        st.reserved_mb
-                    )));
-                }
-                for r in close {
-                    r.close(Why::MadeRoom);
-                }
-            }
-            let left = until.saturating_duration_since(Instant::now());
-            if tokio::time::timeout(left, gone).await.is_err() {
-                return Err(Not::Room(
-                    "no room: functions that should make some take long to stop".into(),
-                ));
-            }
-        }
     }
 
     /// Has the project's next events and requests go to a new instance, one with the variables

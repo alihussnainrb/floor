@@ -4138,6 +4138,10 @@ pub struct DeployTargetSpec {
     /// Apps: no longer used. An app listens on the port Floor gives it in `PORT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    /// Apps: these are functions (docs/functions.md), which Floor starts when there's something
+    /// to do: `.floor/manifest.json` in the folder says what runs, not `run`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub functions: bool,
     /// Apps: how to start it, run with `sh -c` in its folder, e.g. `./sac-api`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,

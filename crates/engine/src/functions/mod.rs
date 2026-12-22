@@ -289,9 +289,8 @@ impl Functions {
 
     /// Makes `version` the project's live one: events go to it from now on. Those waiting for
     /// a handler it still has go to it too.
-    fn activate(&self, version: Version) {
-        let p = self.project_or_new(&version.project);
-        let v = Arc::new(version);
+    fn activate(&self, v: Arc<Version>) {
+        let p = self.project_or_new(&v.project);
         let shapes: Vec<Shape> = v
             .manifest
             .handlers
@@ -1069,7 +1068,8 @@ impl EngineState {
     }
 
     /// Makes `version` its project's live functions, with its schedules and channels.
-    pub fn activate_functions(&self, version: Version) {
+    pub fn activate_functions(&self, version: impl Into<Arc<Version>>) {
+        let version = version.into();
         let project = version.project.clone();
         self.inner.functions.activate(version);
         self.sync_declared(&project);

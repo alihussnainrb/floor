@@ -3,6 +3,8 @@
 //! - **Sites** are files served by floord from blob storage, with SPA fallback.
 //! - **Apps** are plain files (a binary, or a bundle with its runtime), each release run as a
 //!   sandboxed systemd service behind a gateway route: no container engine.
+//! - **Functions** are apps that run only while there's something to do, one gVisor sandbox per
+//!   project ([`functions`]).
 //!
 //! CI builds a `.floor` release file holding all of them (see `floor-bundle`) and uploads it;
 //! Floor keeps the last few per project. Each environment follows its own branch. CI signs in by
@@ -11,6 +13,11 @@
 pub mod apps;
 pub mod bundles;
 pub mod deployments;
+#[cfg(unix)]
+pub mod functions;
+#[cfg(not(unix))]
+#[path = "functions_off.rs"]
+pub mod functions;
 pub mod github;
 pub mod http;
 pub mod idle;
@@ -69,6 +76,39 @@ impl Default for DeploysConfig {
     }
 }
 
+/// How functions run here (floord's `[functions]`).
+#[derive(Debug, Clone)]
+pub struct FunctionsConfig {
+    /// `systemd`, `gvisor` or `process`; unset, systemd on a server and processes on a Mac.
+    pub runner: Option<String>,
+    /// A folder of its own for instances' sockets and settings, in memory.
+    pub run_dir: std::path::PathBuf,
+    /// What runs JavaScript.
+    pub bun: std::path::PathBuf,
+    /// gVisor and the helper for its network, for `runner = "gvisor"`.
+    pub runsc: std::path::PathBuf,
+    pub passt: std::path::PathBuf,
+    /// The memory all instances may have together; unset, 60% of the machine's.
+    pub memory_mb: Option<u32>,
+    /// Instances starting at the same time.
+    pub starts: usize,
+}
+
+impl Default for FunctionsConfig {
+    fn default() -> Self {
+        let lib = std::path::Path::new("/usr/local/lib/floor");
+        Self {
+            runner: None,
+            run_dir: "/run/floorfn".into(),
+            bun: lib.join("bun/bun"),
+            runsc: lib.join("gvisor/runsc"),
+            passt: lib.join("passt"),
+            memory_mb: None,
+            starts: 4,
+        }
+    }
+}
+
 /// Issues a backend's link token: (project, project id, deployment) → `fl1_…`.
 pub type IssueLinkToken = Arc<dyn Fn(&str, Uuid, &str) -> anyhow::Result<String> + Send + Sync>;
 
@@ -92,6 +132,8 @@ pub struct DeploysState {
     pub data: floor_data::DataState,
     pub gateway: floor_gateway::GatewayState,
     runner: Option<Arc<apps::Runner>>,
+    /// Functions, where they run.
+    functions: Option<Arc<functions::Functions>>,
     /// The engine's link, given to each app (see [`Link`]).
     pub(crate) link: Option<Link>,
     /// Apps that stop when idle and start on their next request or trigger.
@@ -161,6 +203,7 @@ impl DeploysState {
             data,
             gateway,
             runner,
+            functions: None,
             link: None,
             idle: Arc::default(),
             ports: Arc::default(),
