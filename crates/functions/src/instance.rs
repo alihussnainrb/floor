@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::Notify;
 
 use crate::logs::Log;
+use crate::room::Number;
 use crate::runner::{Child, Times};
 use crate::sockets::Forward;
 
@@ -69,7 +70,7 @@ struct Usage {
 }
 
 pub(crate) struct Running {
-    pub place: u32,
+    pub number: Arc<Number>,
     pub project: String,
     pub deployment: String,
     pub memory_mb: u32,
@@ -102,9 +103,9 @@ enum Next {
 }
 
 impl Running {
-    pub fn new(place: u32, v: &Version, at: Upstream) -> Self {
+    pub fn new(number: Arc<Number>, v: &Version, at: Upstream) -> Self {
         Self {
-            place,
+            number,
             project: v.project.clone(),
             deployment: v.deployment.clone(),
             memory_mb: v.manifest.limits.memory_mb,

@@ -41,7 +41,7 @@ use tokio::sync::{Notify, Semaphore};
 
 use crate::instance::{Dir, Own, Running, Why};
 use crate::logs::Log;
-use crate::room::{Held, Place};
+use crate::room::{Held, Numbers, Place};
 use crate::runner::{Child, Launch};
 
 pub use crate::instance::InstanceStatus;
@@ -149,6 +149,7 @@ struct Inner {
     engine: EngineState,
     releases: Arc<dyn Releases>,
     state: Mutex<State>,
+    numbers: Arc<Numbers>,
     /// An instance is gone, and its memory free.
     gone: Notify,
     starts: Semaphore,
@@ -204,6 +205,7 @@ impl Pool {
                 engine,
                 releases,
                 state: Mutex::default(),
+                numbers: Arc::default(),
                 gone: Notify::new(),
                 starts,
                 logs: Mutex::default(),
@@ -320,7 +322,7 @@ impl Pool {
             .map_err(|e| format!("its release: {e}"))?;
 
         let internal = |e: std::io::Error| format!("Floor couldn't set it up: {e}");
-        let dir = Dir::make(config.run_dir.join(place.number.to_string())).map_err(internal)?;
+        let dir = Dir::make(config.run_dir.join(place.number.n.to_string())).map_err(internal)?;
         let sockets = dir.sockets();
         // The folder as the instance sees it.
         let seen = if config.runner.is_sandbox() {
@@ -369,7 +371,7 @@ impl Pool {
 
         let log = self.log(&v.project);
         let since = OffsetDateTime::now_utc();
-        let id = place.number.to_string();
+        let id = place.number.n.to_string();
         let launch = Launch {
             id: &id,
             dir: &dir.0,
@@ -397,7 +399,7 @@ impl Pool {
         }
         let at = Upstream::Unix(sockets.join(instance::LISTEN));
         Ok(Fresh {
-            running: Arc::new(Running::new(place.number, v, at)),
+            running: Arc::new(Running::new(place.number.clone(), v, at)),
             child,
             own: Own {
                 dir,
@@ -445,14 +447,14 @@ impl Pool {
                 drop(st);
                 return Err("Floor is restarting".into());
             }
-            st.up.insert(running.place, running.clone());
+            st.up.insert(running.number.n, running.clone());
             st.slots.insert(key, Slot::Up(running.clone()));
         }
         outcome("ok");
         metrics::histogram!("floor_functions_start_seconds", "project" => v.project.clone())
             .record(took.as_secs_f64());
         log.floor(&format!("Started in {took:.0?}"));
-        tracing::info!(project = %v.project, deployment = %v.deployment, instance = running.place,
+        tracing::info!(project = %v.project, deployment = %v.deployment, instance = running.number.n,
             took_ms = took.as_millis() as u64, "started a function");
         let (me, v) = (self.clone(), v.clone());
         tokio::spawn(async move { me.watch(&v, f, &log).await });
@@ -502,7 +504,7 @@ impl Pool {
                 _ => "Stopped: the next one has the new variables",
             });
         }
-        tracing::info!(project = %v.project, deployment = %v.deployment, instance = r.place,
+        tracing::info!(project = %v.project, deployment = %v.deployment, instance = r.number.n,
             why = why.name(), up_s = began.elapsed().as_secs(), "a function stopped");
         drop(place);
     }

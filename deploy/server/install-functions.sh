@@ -110,7 +110,8 @@ service() {
     install -m 0644 "$here/config/floor-apps.rules" /etc/polkit-1/rules.d/50-floor-apps.rules
     systemctl daemon-reload
     systemctl enable run-floorfn.mount >/dev/null 2>&1
-    systemctl start run-floorfn.mount
+    # Mounted already: this gives it the options it has now, and leaves what's in it.
+    systemctl reload-or-restart run-floorfn.mount
 }
 
 tools

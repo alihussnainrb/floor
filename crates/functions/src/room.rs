@@ -1,6 +1,7 @@
 //! The memory instances have together: who gets some, and who makes room for them.
 
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use floor_engine::functions::Version;
@@ -25,18 +26,52 @@ pub(crate) struct Held {
     team: Option<String>,
 }
 
+/// The numbers in use.
+#[derive(Default)]
+pub(crate) struct Numbers(Mutex<BTreeSet<u32>>);
+
+/// An instance's number: its folder's and its unit's name. It's given back when nothing has it any
+/// more, which is later than the instance's end: a request that got the instance but hasn't
+/// connected to it yet mustn't find another project's under its number.
+pub(crate) struct Number {
+    pub n: u32,
+    all: Arc<Numbers>,
+}
+
+impl Numbers {
+    /// The lowest that's `free`, and that nothing here has.
+    fn take(self: &Arc<Self>, free: impl Fn(u32) -> bool) -> Number {
+        let mut used = self.0.lock().expect("numbers lock");
+        let n = (0..)
+            .find(|n| !used.contains(n) && free(*n))
+            .unwrap_or_default();
+        used.insert(n);
+        Number {
+            n,
+            all: self.clone(),
+        }
+    }
+}
+
+impl Drop for Number {
+    fn drop(&mut self) {
+        // (Not the pool's lock: whoever has that may be dropping an instance.)
+        self.all.0.lock().expect("numbers lock").remove(&self.n);
+    }
+}
+
 /// A place among the instances, with its memory: given back when it's dropped.
 pub(crate) struct Place {
     pool: Pool,
-    pub number: u32,
+    pub number: Arc<Number>,
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
         {
             let mut st = self.pool.state();
-            st.places.remove(&self.number);
-            st.up.remove(&self.number);
+            st.places.remove(&self.number.n);
+            st.up.remove(&self.number.n);
             gauges(&st);
         }
         self.pool.inner.gone.notify_waiters();
@@ -117,7 +152,7 @@ impl Pool {
                 if missing.nothing() {
                     return Ok(self.place(&mut st, v, share));
                 }
-                let ours = |r: &Running| st.places.get(&r.place).is_some_and(counts);
+                let ours = |r: &Running| st.places.get(&r.number.n).is_some_and(counts);
                 let mut idle: Vec<(Instant, &Arc<Running>)> = Vec::new();
                 for r in st.up.values() {
                     if r.status().state == "stopping" {
@@ -168,14 +203,13 @@ impl Pool {
 
     fn place(&self, st: &mut State, v: &Version, share: Option<Share>) -> Place {
         // Not one whose folder couldn't be removed.
-        let number = (0..)
-            .find(|n| {
-                !st.places.contains_key(n)
-                    && !self.inner.config.run_dir.join(n.to_string()).exists()
-            })
-            .unwrap_or_default();
+        let run = &self.inner.config.run_dir;
+        let number = self
+            .inner
+            .numbers
+            .take(|n| !run.join(n.to_string()).exists());
         st.places.insert(
-            number,
+            number.n,
             Held {
                 memory_mb: v.manifest.limits.memory_mb,
                 project: v.project.clone(),
@@ -185,7 +219,7 @@ impl Pool {
         gauges(st);
         Place {
             pool: self.clone(),
-            number,
+            number: Arc::new(number),
         }
     }
 }

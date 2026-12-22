@@ -569,20 +569,24 @@ async fn plates_become_visits(db: PgPool) {
 
 /// `GET path?x=arg` on the instance.
 async fn ask(at: &Upstream, path: &str, arg: &str) -> String {
+    try_ask(at, path, arg).await.unwrap()
+}
+
+async fn try_ask(at: &Upstream, path: &str, arg: &str) -> std::io::Result<String> {
     let Upstream::Unix(socket) = at else {
         panic!("not on a socket")
     };
-    let mut s = floor_core::uds::connect(socket).await.unwrap();
+    let mut s = floor_core::uds::connect(socket).await?;
     let arg = arg.replace(' ', "%20");
     s.write_all(
         format!("GET {path}?x={arg} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").as_bytes(),
     )
-    .await
-    .unwrap();
+    .await?;
     let mut all = String::new();
-    s.read_to_string(&mut all).await.unwrap();
-    all.split_once("\r\n\r\n")
-        .map_or(all.clone(), |(_, b)| b.trim().to_owned())
+    s.read_to_string(&mut all).await?;
+    Ok(all
+        .split_once("\r\n\r\n")
+        .map_or(all.clone(), |(_, b)| b.trim().to_owned()))
 }
 
 /// This server's default routers.
@@ -740,24 +744,28 @@ async fn a_unit_keeps_to_its_limits(db: PgPool) {
     }
 
     // It takes more memory than it may: it's ended, its log says why, and the next is a new one.
-    let Upstream::Unix(socket) = &i.at else {
-        panic!("not on a socket")
-    };
-    let mut s = floor_core::uds::connect(socket).await.unwrap();
-    s.write_all(b"GET /eat?x=600 HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
-        .await
-        .unwrap();
-    let mut answer = String::new();
-    let _ = tokio::time::timeout(Duration::from_secs(20), s.read_to_string(&mut answer)).await;
-    assert_eq!(answer, "", "it could take all it wanted");
+    // Files in Floor's folder of sockets are memory too, also one that no longer has a name:
+    // that's its own, not the other instances'.
     drop(i);
-    f.eventually("its log says why", async || {
-        f.pool
-            .logs(&f.project)
-            .iter()
-            .any(|l| l.text.contains("more memory than it may"))
-    })
-    .await;
+    for (n, path) in ["/eat", "/fill"].into_iter().enumerate() {
+        let i = f
+            .pool
+            .get(&v)
+            .await
+            .unwrap_or_else(|e| panic!("{e}\n{}", f.story()));
+        let took = tokio::time::timeout(Duration::from_secs(20), try_ask(&i.at, path, "600")).await;
+        assert!(
+            matches!(&took, Ok(Err(_))) || matches!(&took, Ok(Ok(a)) if a.is_empty()),
+            "{path}: it could take all it wanted: {took:?}"
+        );
+        drop(i);
+        f.eventually("its log says why", async || {
+            let said = f.pool.logs(&f.project);
+            let ended = |l: &&floor_functions::Line| l.text.contains("more memory than it may");
+            said.iter().filter(ended).count() == n + 1
+        })
+        .await;
+    }
     let i = f
         .pool
         .get(&v)

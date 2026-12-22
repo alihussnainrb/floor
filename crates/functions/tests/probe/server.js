@@ -1,7 +1,7 @@
 // What a hostile function would try, for the sandbox's test (../real.rs): each path is one try,
 // and the answer says how it went.
 import { connect } from 'node:net'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { openSync, readdirSync, readFileSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 
 const said = (f) => {
   try {
@@ -22,6 +22,9 @@ const reach = (host, port) =>
 
 let kept = []
 const socket = process.env.FLOOR_LISTEN.slice('unix:'.length)
+// A file on the server's side that has no name by the time Floor looks.
+const hidden = openSync(`${socket}.x`, 'w')
+unlinkSync(`${socket}.x`)
 Bun.serve({
   unix: socket,
   async fetch(req) {
@@ -48,6 +51,14 @@ Bun.serve({
       }
       case '/env':
         return Response.json(process.env)
+      case '/fill': {
+        const mb = new Uint8Array(1024 * 1024).fill(1)
+        return new Response(
+          said(() => {
+            for (let i = 0; i < Number(arg); i++) writeSync(hidden, mb)
+          }),
+        )
+      }
       case '/eat': {
         for (let i = 0; i < Number(arg); i++) kept.push(new Uint8Array(1024 * 1024).fill(i))
         return new Response('ok')

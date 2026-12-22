@@ -417,6 +417,27 @@ async fn it_must_serve_in_time_and_leave_the_sockets_folder_alone() {
 }
 
 #[tokio::test]
+async fn a_request_that_comes_late_never_finds_another_projects() {
+    let w = world(1024, quick()).await;
+    let late = w.pool.get(&w.live("gate", "v1", 60)).await.unwrap();
+    // It ends before that one has connected, and another project's starts.
+    let _ = ask(&late, "/die").await;
+    w.none_left("gate").await;
+    let other = w.pool.get(&w.live("mall", "v1", 60)).await.unwrap();
+    assert_eq!(ask(&other, "/env/FLOOR_PROJECT").await.unwrap(), "mall");
+    let e = ask(&late, "/env/FLOOR_PROJECT").await.unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+
+    // Its place is there for others once it's gone.
+    let Upstream::Unix(was) = late.at.clone() else {
+        panic!("not on a socket")
+    };
+    drop(late);
+    let third = w.pool.get(&w.live("port", "v1", 60)).await.unwrap();
+    assert!(matches!(&third.at, Upstream::Unix(s) if *s == was));
+}
+
+#[tokio::test]
 async fn one_that_ends_or_stops_answering_is_replaced() {
     let w = world(1024, quick()).await;
     let v = w.live("gate", "v1", 60);
