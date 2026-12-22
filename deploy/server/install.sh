@@ -77,6 +77,10 @@ install_floord() {
     install -m 0644 "$here/systemd/floor-apps-firewall.service" /etc/systemd/system/floor-apps-firewall.service
     install -d -m 0755 /etc/polkit-1/rules.d
     install -m 0644 "$here/config/floor-apps.rules" /etc/polkit-1/rules.d/50-floor-apps.rules
+    # Functions: gVisor and Bun, and the floor-fn@ units. A server that can't download them now
+    # still gets this floord, which says that functions are off.
+    "$here/install-functions.sh" ||
+        echo "functions aren't set up: run $here/install-functions.sh again (floord works without)" >&2
     # The engine: framework backends connect to it at /run/floor/link.sock.
     if [ -f /etc/floor/floord.toml ] && ! grep -q '^\[engine\]' /etc/floor/floord.toml; then
         printf '\n# Framework backends connect here (docs/engine.md).\n[engine]\nlisten = "unix:/run/floor/link.sock"\n' \

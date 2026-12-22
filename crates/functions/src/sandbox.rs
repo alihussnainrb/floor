@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 /// The folder of sockets, as an instance sees it.
 pub(crate) const SOCKETS: &str = "/run/floor";
 const APP: &str = "/app";
-const BUN: &str = "/floor/bun";
+/// The folder Bun is in.
+const BUN: &str = "/floor";
 
 /// Where runsc finds an instance's parts on the server.
 pub(crate) struct Parts<'a> {
@@ -23,7 +24,8 @@ pub(crate) struct Parts<'a> {
     pub app: &'a Path,
     /// The folder of its sockets.
     pub sockets: &'a Path,
-    /// The Bun binary, for a JavaScript entry.
+    /// The Bun binary, for a JavaScript entry. Its whole folder is there: a file of its own can't
+    /// be, as runsc makes that with a system call (`openat2`) that systemd keeps from dynamic users.
     pub bun: Option<&'a Path>,
 }
 
@@ -45,7 +47,7 @@ fn system() -> impl Iterator<Item = &'static str> {
 /// files in `/etc` that programs look for.
 pub(crate) fn make_root(root: &Path, dns: &[IpAddr]) -> std::io::Result<()> {
     let folder = |p: &str| std::fs::create_dir_all(root.join(p.trim_start_matches('/')));
-    for p in ["proc", "dev", "tmp", "etc", "floor", APP, SOCKETS] {
+    for p in ["proc", "dev", "tmp", "etc", BUN, APP, SOCKETS] {
         folder(p)?;
     }
     for p in system() {
@@ -58,7 +60,6 @@ pub(crate) fn make_root(root: &Path, dns: &[IpAddr]) -> std::io::Result<()> {
         }
     }
     let file = |p: &str, text: &str| std::fs::write(root.join(p), text);
-    file("floor/bun", "")?;
     file("etc/passwd", "root:x:0:0:function:/tmp:/bin/false\n")?;
     file("etc/group", "root:x:0:\n")?;
     file("etc/hosts", "127.0.0.1 localhost\n::1 localhost\n")?;
@@ -128,8 +129,8 @@ pub(crate) fn config(
         }),
     ];
     mounts.extend(system().map(|p| bind(p, Path::new(p))));
-    if let Some(bun) = parts.bun {
-        mounts.push(bind(BUN, bun));
+    if let Some(folder) = parts.bun.and_then(Path::parent) {
+        mounts.push(bind(BUN, folder));
     }
     let env: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
     json!({
@@ -166,12 +167,11 @@ pub(crate) fn config(
 }
 
 /// How an entry is run, by what's in the sandbox.
-pub(crate) fn command(bun: bool, entry: &str) -> Vec<String> {
+pub(crate) fn command(bun: Option<&Path>, entry: &str) -> Vec<String> {
     let entry = format!("{APP}/{entry}");
-    if bun {
-        vec![BUN.into(), entry]
-    } else {
-        vec![entry]
+    match bun.and_then(Path::file_name) {
+        Some(bun) => vec![format!("{BUN}/{}", bun.to_string_lossy()), entry],
+        None => vec![entry],
     }
 }
 
@@ -223,7 +223,7 @@ mod tests {
                 sockets: Path::new("/s"),
                 bun: Some(Path::new("/usr/local/bin/bun")),
             },
-            &command(true, "dist/server.js"),
+            &command(Some(Path::new("/usr/local/bin/bun")), "dist/server.js"),
             &[("A".into(), "b c".into())],
             256,
         );
@@ -241,9 +241,25 @@ mod tests {
             let writable = m["options"].as_array().unwrap().contains(&json!("rw"));
             assert_eq!(writable, to == SOCKETS, "{to}");
             assert!(
-                ["/app", "/run/floor", "/floor/bun"].contains(&to) || SYSTEM.contains(&to),
+                ["/app", "/run/floor", "/floor"].contains(&to) || SYSTEM.contains(&to),
                 "{to}"
             );
         }
+    }
+
+    /// The unit's file has them written out.
+    #[test]
+    fn the_unit_starts_it_the_same_way() {
+        let unit = include_str!("../../../deploy/server/systemd/floor-fn@.service");
+        let line = unit
+            .lines()
+            .find_map(|l| l.strip_prefix("ExecStart="))
+            .unwrap();
+        let lib = Path::new("/usr/local/lib/floor");
+        let mut want = vec![format!("{}/gvisor/runsc", lib.display())];
+        want.extend(base_flags(Path::new("/tmp/state")));
+        want.extend(run_flags(Some(&lib.join("passt"))));
+        want.extend(["run", "--bundle=%d", "%i"].map(Into::into));
+        assert_eq!(line, want.join(" "));
     }
 }

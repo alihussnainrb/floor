@@ -6,9 +6,12 @@
 //! (`--ignored`; CI's `functions` job does, once per runner):
 //!
 //! - the example built: `bun run build` there;
-//! - `FLOOR_TEST_BUN`: the Bun binary (default `/usr/local/bin/bun`);
-//! - `FLOOR_TEST_RUNNER`: `process` (default) or `gvisor`, with `FLOOR_TEST_RUNSC` and, unless
-//!   the system's is new enough, `FLOOR_TEST_PASST`.
+//! - `FLOOR_TEST_RUNNER`: `process` (default), `gvisor` or `systemd`;
+//! - gVisor, passt and Bun where `deploy/server/install-functions.sh` puts them, or elsewhere:
+//!   `FLOOR_TEST_RUNSC`, `FLOOR_TEST_PASST` and `FLOOR_TEST_BUN`;
+//! - for `systemd`: all of that script's set-up, and running as the `floor` user, with
+//!   `FLOOR_TEST_DIR` a folder of its own outside `/tmp` and `/home`, which units don't see.
+//!   One test at a time (`--test-threads=1`): they'd use the same units.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -40,15 +43,44 @@ fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
+fn tool(at: &str, name: &str) -> PathBuf {
+    var(at).map_or_else(|| Path::new("/usr/local/lib/floor").join(name), Into::into)
+}
+
+/// A folder made anew for one test.
+fn folder(name: &str) -> PathBuf {
+    let dir = var("FLOOR_TEST_DIR")
+        .map_or_else(std::env::temp_dir, PathBuf::from)
+        .join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The release's files, where a unit can see them.
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        if e.file_name() == "node_modules" {
+            continue;
+        }
+        let to = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy(&e.path(), &to);
+        } else {
+            std::fs::copy(e.path(), to).unwrap();
+        }
+    }
+}
+
 fn runner() -> Runner {
     match var("FLOOR_TEST_RUNNER").as_deref() {
         None | Some("process") => Runner::Process,
         Some("gvisor") => Runner::Gvisor(Gvisor {
-            runsc: var("FLOOR_TEST_RUNSC")
-                .unwrap_or("/usr/local/bin/runsc".into())
-                .into(),
-            passt: var("FLOOR_TEST_PASST").map(PathBuf::from),
+            runsc: tool("FLOOR_TEST_RUNSC", "gvisor/runsc"),
+            passt: Some(tool("FLOOR_TEST_PASST", "passt")),
         }),
+        Some("systemd") => Runner::Systemd,
         Some(other) => panic!("FLOOR_TEST_RUNNER = {other:?}"),
     }
 }
@@ -57,6 +89,7 @@ fn runner() -> Runner {
 struct Files {
     dir: PathBuf,
     database_url: Option<String>,
+    outbound: Option<Vec<String>>,
 }
 
 impl Releases for Files {
@@ -67,7 +100,7 @@ impl Releases for Files {
                 env: vec![("FLOOR_ISSUER".into(), ISSUER.into())],
                 database_url: self.database_url.clone(),
                 cpu: 1.0,
-                outbound: None,
+                outbound: self.outbound.clone(),
             })
         })
     }
@@ -84,10 +117,11 @@ struct Floor {
     project_id: Uuid,
     mqtt_port: u16,
     dir: PathBuf,
+    run_dir: PathBuf,
 }
 
 impl Floor {
-    async fn start(db: PgPool, app: &Path, with_database: bool) -> Self {
+    async fn start(db: PgPool, app: &Path, with_database: bool, outbound: Option<&str>) -> Self {
         // Its database is on the server the other tests use too.
         let project = format!("gate{}", &Uuid::now_v7().simple().to_string()[24..]);
         let secrets =
@@ -171,22 +205,28 @@ impl Floor {
         realtime.spawn_bridge(broker.clone());
         tokio::spawn(async move { broker.serve(listener).await });
 
-        let dir = std::env::temp_dir().join(format!("floor-{project}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = folder(&format!("floor-{project}"));
+        let release = dir.join("release");
+        copy(app, &release);
+        let runner = runner();
         let config = Config {
-            run_dir: dir.join("run"),
-            runner: runner(),
-            bun: var("FLOOR_TEST_BUN")
-                .unwrap_or("/usr/local/bin/bun".into())
-                .into(),
+            // The units' parts are at a fixed place.
+            run_dir: match runner {
+                Runner::Systemd => "/run/floorfn".into(),
+                _ => dir.join("run"),
+            },
+            runner,
+            bun: tool("FLOOR_TEST_BUN", "bun/bun"),
             memory_mb: 1024,
             starts: 2,
             times: Times::default(),
         };
         let files = Files {
-            dir: app.to_owned(),
+            dir: release,
             database_url,
+            outbound: outbound.map(|h| vec![h.to_owned()]),
         };
+        let run_dir = config.run_dir.clone();
         let pool = Pool::new(config, engine.clone(), Arc::new(files))
             .await
             .unwrap();
@@ -201,6 +241,7 @@ impl Floor {
             project_id: made.id,
             mqtt_port,
             dir,
+            run_dir,
         }
     }
 
@@ -318,7 +359,7 @@ impl Floor {
 
     async fn end(self) {
         self.pool.stop_all().await;
-        let run = std::fs::read_dir(self.dir.join("run")).unwrap();
+        let run = std::fs::read_dir(&self.run_dir).unwrap();
         let left: Vec<_> = run
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .filter(|n| n != "root" && n != "state")
@@ -334,7 +375,7 @@ impl Floor {
 async fn plates_become_visits(db: PgPool) {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/functions/gate");
     let app = app.canonicalize().unwrap();
-    let f = Floor::start(db, &app, true).await;
+    let f = Floor::start(db, &app, true, None).await;
     let mine = {
         let it = floor_data::databases::reveal(&f.data, &f.project)
             .await
@@ -569,7 +610,7 @@ async fn a_sandbox_keeps_its_function_in(db: PgPool) {
         return;
     }
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/probe");
-    let f = Floor::start(db, &app, false).await;
+    let f = Floor::start(db, &app, false, None).await;
     let m = json!({
         "protocol": 1, "runtime": "bun", "entry": "server.js", "limits": { "memory_mb": 128 },
     });
@@ -639,6 +680,9 @@ async fn a_sandbox_keeps_its_function_in(db: PgPool) {
         }
     }
 
+    // The rest of the internet is there, by name too.
+    println!("github.com: {}", ask("/reach", "github.com 443").await);
+
     // A port it opens is its own network's: nobody else gets to it.
     let theirs = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let free = theirs.local_addr().unwrap().port();
@@ -651,6 +695,65 @@ async fn a_sandbox_keeps_its_function_in(db: PgPool) {
         .await
         .unwrap_err();
 
+    drop(i);
+    f.end().await;
+}
+
+/// What systemd holds an instance to: memory, and the hosts its release says it needs.
+#[sqlx::test(migrator = "MIGRATOR")]
+#[ignore = "needs systemd: see the top of this file"]
+async fn a_unit_keeps_to_its_limits(db: PgPool) {
+    if !matches!(runner(), Runner::Systemd) {
+        return;
+    }
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/probe");
+    let f = Floor::start(db, &app, false, Some("github.com")).await;
+    let m = json!({
+        "protocol": 1, "runtime": "bun", "entry": "server.js", "limits": { "memory_mb": 128 },
+    });
+    f.engine
+        .activate_functions(f.version("v1", m.to_string().as_bytes()));
+    let v = f.engine.functions().live(&f.project).unwrap();
+    let i = f
+        .pool
+        .get(&v)
+        .await
+        .unwrap_or_else(|e| panic!("{e}\n{}", f.story()));
+
+    // systemd limits addresses with cgroup v2 only, which every server Floor supports has.
+    if Path::new("/sys/fs/cgroup/cgroup.controllers").exists() {
+        assert_eq!(ask(&i.at, "/reach", "github.com 443").await, "ok");
+        let r = ask(&i.at, "/reach", "registry.npmjs.org 443").await;
+        assert!(r.starts_with("no "), "{r}");
+    } else {
+        println!("no cgroup v2 here: where it connects isn't tried");
+    }
+
+    // It takes more memory than it may: it's ended, its log says why, and the next is a new one.
+    let Upstream::Unix(socket) = &i.at else {
+        panic!("not on a socket")
+    };
+    let mut s = floor_core::uds::connect(socket).await.unwrap();
+    s.write_all(b"GET /eat?x=600 HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut answer = String::new();
+    let _ = tokio::time::timeout(Duration::from_secs(20), s.read_to_string(&mut answer)).await;
+    assert_eq!(answer, "", "it could take all it wanted");
+    drop(i);
+    f.eventually("its log says why", async || {
+        f.pool
+            .logs(&f.project)
+            .iter()
+            .any(|l| l.text.contains("more memory than it may"))
+    })
+    .await;
+    let i = f
+        .pool
+        .get(&v)
+        .await
+        .unwrap_or_else(|e| panic!("{e}\n{}", f.story()));
+    assert_eq!(ask(&i.at, "/list", "/run").await, "ok floor");
     drop(i);
     f.end().await;
 }

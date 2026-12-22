@@ -113,8 +113,22 @@ pub(crate) struct Child {
 
 enum Kind {
     Process,
-    Gvisor { runsc: PathBuf, state: PathBuf },
-    Unit,
+    Gvisor {
+        runsc: PathBuf,
+        state: PathBuf,
+    },
+    Unit {
+        /// Takes the connections of what the unit prints.
+        output: tokio::task::AbortHandle,
+    },
+}
+
+impl Drop for Kind {
+    fn drop(&mut self) {
+        if let Kind::Unit { output } = self {
+            output.abort();
+        }
+    }
 }
 
 /// How an instance ended by itself.
@@ -170,6 +184,7 @@ async fn systemctl(args: &[&str]) -> io::Result<String> {
 impl Child {
     pub async fn start(config: &Config, l: Launch<'_>, log: &Arc<Log>) -> io::Result<Self> {
         let id = l.id.to_owned();
+        let bun = l.bun.then_some(config.bun.as_path());
         match &config.runner {
             Runner::Process => {
                 let mut c = if l.bun {
@@ -192,14 +207,10 @@ impl Child {
                     root: &config.root(),
                     app: l.app,
                     sockets: &l.dir.join("sock"),
-                    bun: l.bun.then_some(config.bun.as_path()),
+                    bun,
                 };
-                let spec = sandbox::config(
-                    &parts,
-                    &sandbox::command(l.bun, l.entry),
-                    &l.env,
-                    l.memory_mb,
-                );
+                let spec =
+                    sandbox::config(&parts, &sandbox::command(bun, l.entry), &l.env, l.memory_mb);
                 write_private(&l.dir.join(CONFIG), &spec.to_string())?;
                 let mut c = clean(&g.runsc);
                 c.args(sandbox::base_flags(&state))
@@ -228,25 +239,24 @@ impl Child {
                     root: &at.join("root"),
                     app: &at.join("app"),
                     sockets: &at.join("sock"),
-                    bun: l.bun.then_some(config.bun.as_path()),
+                    bun,
                 };
-                let spec = sandbox::config(
-                    &parts,
-                    &sandbox::command(l.bun, l.entry),
-                    &l.env,
-                    l.memory_mb,
-                );
+                let spec =
+                    sandbox::config(&parts, &sandbox::command(bun, l.entry), &l.env, l.memory_mb);
                 write_private(&l.dir.join(CONFIG), &spec.to_string())?;
                 std::os::unix::fs::symlink(l.app, l.dir.join("app"))?;
                 std::os::unix::fs::symlink(config.root(), l.dir.join("root"))?;
-                // The unit's output goes here (StandardOutput=file:, which connects to a socket).
+                // The unit's output goes here (StandardOutput=file:, which connects to a socket),
+                // each of its commands' on its own connection.
                 let output = tokio::net::UnixListener::bind(l.dir.join("output"))?;
                 let to = log.clone();
-                tokio::spawn(async move {
-                    if let Ok((s, _)) = output.accept().await {
-                        read_lines(s, to).await;
+                let output = tokio::spawn(async move {
+                    while let Ok((s, _)) = output.accept().await {
+                        tokio::spawn(read_lines(s, to.clone()));
                     }
-                });
+                })
+                .abort_handle();
+                let kind = Kind::Unit { output };
                 let unit = unit(&id);
                 // Units are used again, by other projects' instances: everything is set each
                 // time, and lists are emptied first.
@@ -289,7 +299,7 @@ impl Child {
                 Ok(Self {
                     id,
                     process: c.spawn()?,
-                    kind: Kind::Unit,
+                    kind,
                 })
             }
         }
@@ -300,7 +310,7 @@ impl Child {
         let status = self.process.wait().await;
         let why = match (&self.kind, status) {
             (_, Err(e)) => format!("waiting for it failed: {e}"),
-            (Kind::Unit, Ok(_)) => unit_result(&unit(&self.id)).await,
+            (Kind::Unit { .. }, Ok(_)) => unit_result(&unit(&self.id)).await,
             (_, Ok(s)) => match (s.code(), std::os::unix::process::ExitStatusExt::signal(&s)) {
                 (Some(code), _) => format!("exited with code {code}"),
                 (None, Some(n)) => format!("killed by signal {n}"),
@@ -323,7 +333,7 @@ impl Child {
             },
             Kind::Gvisor { runsc, state } => signal(runsc, state, &self.id, "TERM").await,
             // Its ExecStop asks, and waits; `systemctl` needn't.
-            Kind::Unit => systemctl(&["stop", "--no-block", &unit(&self.id)])
+            Kind::Unit { .. } => systemctl(&["stop", "--no-block", &unit(&self.id)])
                 .await
                 .map(drop),
         };
@@ -338,7 +348,7 @@ impl Child {
             Kind::Gvisor { runsc, state } => {
                 let _ = signal(runsc, state, &self.id, "KILL").await;
             }
-            Kind::Unit => {
+            Kind::Unit { .. } => {
                 let _ = systemctl(&["kill", "--signal=KILL", &unit(&self.id)]).await;
             }
         }
@@ -373,9 +383,18 @@ async fn unit_result(unit: &str) -> String {
             .unwrap_or_default()
             .to_owned()
     };
-    match of("Result").as_str() {
+    let result = of("Result");
+    if result != "success" {
+        // A failed unit stays until it's looked at, which was now.
+        let _ = systemctl(&["reset-failed", unit]).await;
+    }
+    match result.as_str() {
         "oom-kill" => "used more memory than it may".into(),
         "timeout" => "didn't stop when asked".into(),
+        // The sandbox was killed (128 + SIGKILL) and systemd didn't see why: with cgroup v1.
+        _ if of("ExecMainStatus") == "137" => {
+            "was killed, most likely because it used more memory than it may".into()
+        }
         _ => format!("exited with code {}", of("ExecMainStatus")),
     }
 }

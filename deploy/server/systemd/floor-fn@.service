@@ -1,0 +1,69 @@
+# /etc/systemd/system/floor-fn@.service: one instance of a project's functions
+# (docs/functions.md), floor-fn@<number>.service, started when there's something for it to do and
+# stopped by floord when there isn't. See crates/functions.
+#
+# Two walls around code Floor doesn't know: gVisor, a kernel of its own that the function's
+# system calls go to, and around that a throwaway user with systemd's limits, for whoever breaks
+# out of it. floord sets MemoryMax, CPUQuota and the addresses it may reach before each start.
+[Unit]
+Description=Floor function %i
+After=network-online.target
+# Instances come and go all day.
+StartLimitIntervalSec=0
+
+[Service]
+Slice=floorfn.slice
+Type=exec
+DynamicUser=yes
+# The sandbox: what floord wrote in config.json. It has the project's variables, so only this
+# instance gets to read it. The flags are crates/functions/src/sandbox.rs's (a test compares).
+LoadCredential=config.json:/run/floorfn/%i/config.json
+ExecStart=/usr/local/lib/floor/gvisor/runsc --root=/tmp/state --rootless --network=sandbox --host-uds=all --overlay2=none --ignore-cgroups --passt-binary=/usr/local/lib/floor/passt run --bundle=%d %i
+# runsc doesn't pass signals on: the function is asked to finish through it, and has until the
+# time is up.
+ExecStop=/bin/sh -c '/usr/local/lib/floor/gvisor/runsc --root=/tmp/state --rootless kill %i TERM; exec tail --pid=$$MAINPID -s 0.05 -f /dev/null'
+TimeoutStopSec=15
+KillMode=mixed
+# Stopped as asked.
+SuccessExitStatus=143
+Restart=no
+# What the function printed goes to floord, which keeps it for its project.
+StandardOutput=file:/run/floorfn/%i/output
+StandardError=inherit
+
+# Its parts: the empty root, the release and the folder of sockets, and nothing else of /run
+# (systemd adds its own credentials).
+TemporaryFileSystem=/run
+BindReadOnlyPaths=/run/floorfn/%i/root:/run/fn/root /run/floorfn/%i/app:/run/fn/app
+BindPaths=/run/floorfn/%i/sock:/run/fn/sock
+# Whatever it left there belongs to a user that's gone; floord can't remove folders of others.
+ExecStopPost=-+/usr/bin/find /run/fn/sock -mindepth 1 -delete
+
+MemoryMax=352M
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=512
+OOMPolicy=kill
+# When the server runs out of memory, functions go before Postgres or floord.
+OOMScoreAdjust=900
+
+# The internet, not this server or its network (floord says the same, and adds the name servers).
+IPAddressDeny=localhost link-local multicast 0.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectClock=yes
+ProtectKernelModules=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+UMask=0077
+# Not RestrictNamespaces, ProtectKernelTunables or ProtectControlGroups: gVisor makes its sandbox
+# with namespaces of its own, and mounts a /proc in it that the kernel refuses next to a covered one.

@@ -1,0 +1,11 @@
+# /etc/systemd/system/floorfn.slice: every function's instance together (floor-fn@.service). Each
+# has caps of its own; this keeps all of them from taking the server from Postgres and floord.
+[Unit]
+Description=Floor functions
+
+[Slice]
+MemoryMax=60%
+# Half of what others get, when there isn't enough processor time for all.
+CPUWeight=50
+IOWeight=50
+TasksMax=16384
