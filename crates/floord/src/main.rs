@@ -132,6 +132,7 @@ async fn superuser(
             "They are a super user already."
         },
         made.expires_at
+            .truncate_to_second()
             .format(&time::format_description::well_known::Rfc3339)
             .context("formatting a time")?,
     );

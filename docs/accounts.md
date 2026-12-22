@@ -83,6 +83,9 @@ no projects.
 - Open a project's Email domains (Floor's relay).
 - Link a repository their team hasn't linked yet.
 
+Floor's own team (`floor`) can do both, for its projects: the GitHub App and the relay are its
+own (`Reach::FloorTeam` in `floor_identity::auth`).
+
 A project's Sign-in and access page shows a customer their team (owners invite on the Team page),
 the roles the project's own users hold, and its sign-in clients.
 
@@ -94,7 +97,10 @@ passkeys and GitHub link; their own account stays, as an owner in Floor's team (
 
 - **Signing in** (`/admin/login`, `floor_identity::superusers`): a password, then a 6-digit code
   from an authenticator app (TOTP, RFC 6238), set up at the first sign-in; or a passkey, which
-  counts as both. 5 tries per email and per code in 15 minutes; each code works once.
+  counts as both. 5 tries per email and per code in 15 minutes; each code works once. An account
+  with a passkey and no authenticator app finishes with the passkey: a password alone never adds
+  a second factor to an account that has one. A new authenticator app takes over from the old
+  one when a code from it checks out, not before.
 - **Sessions** are `fsu_…`: 12 hours at most, 30 minutes idle. Until the code is checked a
   session can only finish signing in (10 minutes).
 - **Tokens** are `fsa_…` (`POST /v1/admin/tokens`), for the CLI and scripts: they always expire,
@@ -103,11 +109,21 @@ passkeys and GitHub link; their own account stays, as an owner in Floor's team (
   are listed, added and turned off at `/admin/super-users` (`/v1/admin/superusers`). The admin
   token adds only the first one. Adding, turning off and resetting need a code from the last
   15 minutes. The audit log names them `superuser:<email>`.
+- **Lost phone or passkey.** Another super user resets their sign-in on that page, with *They lost
+  their phone or passkey too* (`POST /v1/admin/superusers/{id}/reset`,
+  `{"forget_authenticator": true}`). When nobody can, the server can: `sudo floor-superuser
+  <email> --forget-authenticator` prints a link (`floord superuser`; [server.md](server.md)).
+  The same command with `--name` adds the first super user.
 
 The cutover (migration 20261219000003) ended every console session and access token of an old
 operator account. `users.operator` now grants nothing, and the API refuses to set it: such an
 account is a customer in Floor's own team, and its person signs in to the admin panel as a super
 user (the migration before copied them, same id).
 
+**Who uses the console.** `team_role` (`owner` or `developer`, with `org`) on `POST /v1/users`,
+`POST /v1/invites` and `PATCH /v1/users/{id}` makes an account a customer in that team; `null`
+takes the console away and signs them out. On the CLI: `floor users create --org acme --team-role
+owner` (and `invite`). Without it an account only signs in to products.
+
 Still to do: adding passkeys and GitHub sign-in for super users; super user sign-in only on the
-admin host (YAR-107); `floor users create --operator` and a CLI bootstrap (YAR-106).
+admin host (YAR-107).

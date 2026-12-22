@@ -334,7 +334,7 @@ export function SuperUsers() {
                 <TableHead>Name</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Second factor</TableHead>
-                <TableHead>Last signed in</TableHead>
+                <TableHead className="whitespace-nowrap">Last signed in</TableHead>
                 <TableHead className="text-right">
                   <span className="sr-only">Actions</span>
                 </TableHead>
@@ -361,7 +361,7 @@ export function SuperUsers() {
                   <TableCell className="text-muted-foreground">
                     {secondFactor(u)}
                   </TableCell>
-                  <TableCell className="text-muted-foreground">{u.last_sign_in_at ? formatAgo(u.last_sign_in_at) : 'Never'}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{u.last_sign_in_at ? formatAgo(u.last_sign_in_at) : 'Never'}</TableCell>
                   <TableCell className="text-right">
                     {u.id === myId ? null : (
                       <div className="flex justify-end gap-2">

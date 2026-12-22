@@ -847,7 +847,7 @@ pub async fn recover(
                 .filter(|n| !n.is_empty())
                 .ok_or_else(|| {
                     Error::invalid(format!(
-                        "{email} isn't a super user; give a name to add them"
+                        "{email} isn't a super user yet: give their name too (--name) to add them"
                     ))
                 })?;
             validate::person_name(name)?;

@@ -1,4 +1,4 @@
-# Handover: admin panel, billing and design (2026-12-19)
+# Handover: admin panel, billing and design (2026-12-22)
 
 This covers the work on branch `claude/project-thread-pgwq8p` (PR #18). The framework v2 and
 device SDK work have their own handovers.
@@ -26,6 +26,12 @@ PR #18 needs Ali's review and merge. Nothing in it is deployed.
   the SSO cookie.
 - Cutover (20261219000003): old operator `fls_`/`flp_` sessions and tokens are ended and refused.
   `users.operator` grants nothing, and the API answers 422 if anyone tries to set it.
+- A password alone never adds a second factor to an account that has one. An authenticator app
+  being set up waits in `totp_pending_*` until a code from it checks out (20261219000004).
+- Locked out: another super user resets their sign-in on the Super users page, or
+  `sudo floor-superuser <email> [--forget-authenticator]` on the server prints a link.
+- Console accounts come from `team_role` (`floor users create --team-role owner --org …`), not
+  `--operator`.
 - Console pages: `/admin/login`, `/admin/welcome#fsk_…`, `/admin/super-users`.
 - Seeding in tests:
   - A customer: `POST /users`, then `UPDATE identity.users SET customer = true`.
@@ -40,8 +46,7 @@ PR #18 needs Ali's review and merge. Nothing in it is deployed.
 4. **YAR-109 / YAR-102**: Overview, Teams and Usage totals; Gateway becomes Domains.
 5. **YAR-111 → 112 / 113**: support access, which unblocks **YAR-110** (super users stop
    reaching every project).
-6. **YAR-106** (any time): CLI and bootstrap. `floor users create --operator` still exists and
-   is now refused by the server.
+6. **YAR-106**: done in PR #18, except running `floor` commands against the admin host.
 7. Super users can't add passkeys or GitHub sign-in yet.
 
 Billing is on hold (Ali, 2026-12-19). What's left is in YAR-172 to YAR-175, under YAR-169:
@@ -50,7 +55,17 @@ Billing is on hold (Ali, 2026-12-19). What's left is in YAR-172 to YAR-175, unde
   can't reach Paddle);
 - billing CPU time once functions run in workerd (`function_cpu_ms` is not billed yet; wall time
   is kept as `function_wall_ms`);
-- smaller gaps.
+- smaller gaps, and the seven billing findings from the review of PR #18 (YAR-175).
+
+## Deploying PR #18
+
+Merging deploys production, and `deploy/server` changed, so the whole install runs. Then:
+1. Every operator session, CLI sign-in and access token stops working. Sign in again: the app
+   with the usual account (an owner of Floor's team), and the admin panel at `/admin/login`
+   with the same email and password, which then sets up an authenticator app.
+2. An operator with a passkey finishes the admin sign-in with it. One without a password runs
+   `sudo floor-superuser <email>` on the server for a link.
+3. Scripts and MCP clients that used an operator's `flp_` token need a new one.
 
 ## Design
 

@@ -70,7 +70,8 @@ back.
 
 **Slowed** (a Paid team past its grace): function calls, device messages and realtime messages
 run at most 10 a second per project (`SLOWED_PER_SECOND`). Function triggers over that wait in
-the project's queue; device and realtime messages over it are dropped.
+the project's queue and go in order, a few a second; its jobs stay in their queues until their
+turn, so none loses an attempt. Device and realtime messages over it are dropped.
 
 **Stopped** (a Free team at a cap, or a Paid team whose payment failed for longer than
 `past_due_days`), for each cap reached:

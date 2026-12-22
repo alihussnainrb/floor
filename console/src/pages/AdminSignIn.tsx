@@ -16,6 +16,7 @@ const MIN_PASSWORD = 10
 const big = 'w-full gap-3 rounded-xl text-[15px] min-h-12'
 const title = 'm-0 text-[22px] font-medium tracking-[-0.01em]'
 const lead = 'm-0 text-[14px] text-subtle'
+const footer = <span>For Floor's super users. Customers sign in to the console.</span>
 
 function Alert({ error }: { error: string | null }) {
   if (!error) return null
@@ -115,7 +116,7 @@ function PasswordStep({ onStarted }: { onStarted: (r: AdminSignedIn) => void }) 
   }
 
   return (
-    <AuthLayout logo footer={<span>For Floor's super users. Customers sign in to the console.</span>}>
+    <AuthLayout logo footer={footer}>
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         <div className="flex flex-col gap-1.5">
           <h1 className={title}>Sign in to the admin panel</h1>
@@ -198,7 +199,7 @@ function CodeStep({ token, onDone, onRestart }: { token: string; onDone: () => v
   }
 
   return (
-    <AuthLayout logo>
+    <AuthLayout logo footer={footer}>
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         <div className="flex flex-col gap-1.5">
           <h1 className={title}>Enter your code</h1>
@@ -241,7 +242,7 @@ function PasskeyStep({ onDone, onRestart }: { onDone: (token: string) => void; o
   }
 
   return (
-    <AuthLayout logo>
+    <AuthLayout logo footer={footer}>
       <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <h1 className={title}>Use your passkey</h1>
@@ -312,7 +313,7 @@ function SetupStep({ token, onDone }: { token: string; onDone: () => void }) {
 
   const grouped = setup.data?.secret.match(/.{1,4}/g)?.join(' ')
   return (
-    <AuthLayout logo>
+    <AuthLayout logo footer={footer}>
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         <div className="flex flex-col gap-1.5">
           <h1 className={title}>Set up your authenticator app</h1>
@@ -378,7 +379,7 @@ export function AdminWelcome() {
 
   if (!linkToken || info.isError) {
     return (
-      <AuthLayout logo>
+      <AuthLayout logo footer={footer}>
         <div className="flex flex-col gap-1.5">
           <h1 className={title}>This link doesn't work</h1>
           <p className={lead}>{info.isError ? errorMessage(info.error) : 'The link is missing its key.'}</p>
@@ -388,7 +389,7 @@ export function AdminWelcome() {
   }
   if (!info.data) return null
   return (
-    <AuthLayout logo>
+    <AuthLayout logo footer={footer}>
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         <div className="flex flex-col gap-1.5">
           <h1 className={title}>{info.data.kind === 'invite' ? `Welcome, ${info.data.name}` : 'Choose a new password'}</h1>

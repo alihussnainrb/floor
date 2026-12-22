@@ -36,7 +36,7 @@ It asks for what Floor needs, so every part you turn on works:
 | Question | What for | Skipped |
 |---|---|---|
 | Hostname | Floor's address, such as `floor.example.com` | needed |
-| The first **super admin**: email, name, password (10+ characters) | signing in to the console straight away | sign in with the admin token (step 4) |
+| The first **super user**: email, name, password (10+ characters) | signing in to the console and the admin panel straight away | make a link on the server (step 4) |
 | Email: an SMTP URL and a From address | sign-in links, invitations, password resets, alerts | email is off |
 | Passkeys | signing in with a device's PIN, fingerprint or face | off |
 | GitHub: an OAuth app's client ID and secret | "Continue with GitHub" | off |
@@ -113,13 +113,18 @@ Or edit the files by hand and run `sudo systemctl restart floord`:
 
 ## 4. Sign in
 
-Open `https://floor.example.com` and sign in with the super admin's email and password. Add a passkey or link GitHub under your account if those are on, and turn the admin token off under **Settings**.
+The email and password you gave make two accounts:
 
-If you skipped the super admin, sign in with the **admin token** from `/etc/floor/floord.env` instead ("Use the admin token" on the sign-in page), add yourself under **Accounts → People**, and sign in as yourself:
+- **Your projects**: open `https://floor.example.com` and sign in. You own Floor's own team, `floor`. Add a passkey or link GitHub under your account if those are on.
+- **The admin panel**, for the server, teams, people and backups: open `https://floor.example.com/admin/login`. This is a super user account, so the first sign-in sets up an authenticator app, and later ones ask for its code. Once you're in, turn the admin token off under **Settings**.
+
+If you skipped the super user, or can't sign in any more, make a link on the server. It works once, for 24 hours:
 
 ```bash
-sudo grep ADMIN_TOKEN /etc/floor/floord.env
+sudo floor-superuser you@example.com --name "Your Name"
 ```
+
+Leave out `--name` for a super user you have already, and add `--forget-authenticator` if you lost the phone. Then add people for the projects in the admin panel under **People**, each with a team and a role.
 
 ## 5. Upgrade
 
