@@ -54,6 +54,15 @@ pub struct TeamScope {
 #[derive(Debug, Clone)]
 pub struct ProjectFilter(pub Vec<String>);
 
+/// The instance of `floor-app@.service` and `floor-migrate@.service` that a deployment runs as,
+/// which also names its user (`app-<instance>`) and its files: the first 27 characters of the
+/// deployment's id. systemd takes at most 31 characters for a user's name.
+pub fn unit_instance(deployment: uuid::Uuid) -> String {
+    let mut instance = deployment.simple().to_string();
+    instance.truncate(27);
+    instance
+}
+
 #[derive(Debug, Clone)]
 pub struct CoreState {
     pub db: PgPool,

@@ -67,6 +67,11 @@ fn check(s: &AuthSettings) -> Result<()> {
                 "sign-ups by email domain need an email method (email and password, or an email code)",
             ));
         }
+        if m.email_password.on && !m.email_password.confirm_email {
+            return Err(Error::invalid(
+                "with sign-ups by email domain, turn on confirming the email: otherwise anyone can sign up with an address there",
+            ));
+        }
     }
     for d in &s.signup_domains {
         let ok = d.len() <= 253
@@ -203,6 +208,11 @@ mod tests {
         s.signup_domains = vec!["gulbergresidency.pk".into()];
         assert!(check(&s).is_err(), "no email method");
         s.methods.email_code.on = true;
+        assert!(check(&s).is_ok());
+        s.methods.email_password.on = true;
+        s.methods.email_password.confirm_email = false;
+        assert!(check(&s).is_err(), "anyone could claim an address there");
+        s.methods.email_password.confirm_email = true;
         assert!(check(&s).is_ok());
     }
 

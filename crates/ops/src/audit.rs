@@ -57,6 +57,7 @@ fn skip(route: &str) -> bool {
 fn sensitive_get(path: &str) -> bool {
     path.ends_with("/database/connection")
         || path.ends_with("/cache/connection")
+        || path.ends_with("/build-env")
         || path.ends_with("/link")
 }
 
@@ -180,34 +181,14 @@ fn target(route: &str, path: &str) -> (Option<String>, String) {
     let pairs: Vec<(&str, &str)> = route.rsplit('/').zip(path.rsplit('/')).collect();
     for (r, p) in pairs.into_iter().rev() {
         if r == "{slug}" {
-            project = Some(decode(p));
+            project = Some(floor_core::net::percent_decode(p));
         } else if SECRET_PARAMS.contains(&r) {
             parts.push("…".to_owned());
         } else if r.starts_with('{') {
-            parts.push(decode(p));
+            parts.push(floor_core::net::percent_decode(p));
         }
     }
     (project, parts.join(" · "))
-}
-
-/// `Gateway%20down` → `Gateway down`.
-fn decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
-        {
-            out.push(v);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The layer: wraps the whole API, reads the caller from the response (auth puts it there).
@@ -501,6 +482,15 @@ pub fn spawn_prune(db: PgPool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panic here would come after the request was carried out: it would leave no audit row.
+    #[test]
+    fn a_percent_before_an_accent_is_kept() {
+        let uri: axum::http::Uri = "/v1/projects/sl/secrets/%aé".parse().unwrap();
+        let (project, item) = target("/v1/projects/{slug}/secrets/{name}", uri.path());
+        assert_eq!(project.as_deref(), Some("sl"));
+        assert_eq!(item, "%aé");
+    }
 
     #[test]
     fn actions_read_like_the_route() {

@@ -3,7 +3,8 @@
 //!
 //! On a Floor server each deployment runs as an instance of one fixed systemd template,
 //! `floor-app@<deployment>.service` (installed by install.sh). The template holds the sandbox:
-//! - a throwaway user of its own (`DynamicUser`);
+//! - a throwaway user of its own (`DynamicUser`, `User=app-<deployment>`), so apps can't read each
+//!   other's variables and files or stop each other;
 //! - the system read-only, a private `/tmp`, no devices and no new privileges;
 //! - memory and CPU caps.
 //!
@@ -20,11 +21,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use floor_core::{Error, Result};
+use futures_util::StreamExt as _;
 use serde_json::Value;
 use tokio::process::Command;
 use uuid::Uuid;
 
 use crate::deployments::event;
+use crate::ports::{self, Wrong};
 use crate::{DeploysState, variables};
 
 /// How long an app has to answer its health check.
@@ -32,6 +35,10 @@ const READY_WITHIN: Duration = Duration::from_secs(90);
 
 /// Releases kept per app on disk, newest first: what a rollback can go back to.
 const KEEP: i64 = 3;
+
+/// The template of apps' units, and the line that gives each a user of its own.
+const TEMPLATE: &str = "/etc/systemd/system/floor-app@.service";
+const OWN_USER: &str = "User=app-%i";
 
 /// How apps run here.
 pub enum Runner {
@@ -50,11 +57,15 @@ impl Runner {
             return Ok(Runner::Process(Arc::default()));
         }
         if Path::new("/run/systemd/system").exists() {
-            if Path::new("/etc/systemd/system/floor-app@.service").exists() {
-                Ok(Runner::Systemd)
-            } else {
-                Err("systemd has no floor-app@.service (install.sh installs it)".into())
+            let template = std::fs::read_to_string(TEMPLATE)
+                .map_err(|_| "systemd has no floor-app@.service (install.sh installs it)")?;
+            if !template.lines().any(|l| l.trim() == OWN_USER) {
+                tracing::error!(
+                    "apps run as one system user and can read each other's secrets: \
+                     {TEMPLATE} is from an older Floor; run install.sh again"
+                );
             }
+            Ok(Runner::Systemd)
         } else if cfg!(target_os = "linux") {
             Err("apps need systemd on Linux".into())
         } else {
@@ -64,7 +75,7 @@ impl Runner {
 }
 
 pub struct Started {
-    /// `floor-app@<id>.service`, or the process's key in development.
+    /// `floor-app@<deployment>.service`, or the process's key in development.
     pub unit: String,
     pub port: u16,
     /// Where the gateway reaches it.
@@ -84,19 +95,31 @@ impl DeploysState {
 }
 
 pub fn unit_name(id: Uuid) -> String {
+    format!("floor-app@{}.service", floor_core::unit_instance(id))
+}
+
+/// What an app's unit was called when all of them ran as one user, before December 2026.
+fn old_unit_name(id: Uuid) -> String {
     format!("floor-app@{}.service", id.simple())
 }
 
 fn dir(s: &DeploysState, id: Uuid) -> PathBuf {
-    s.config.apps_dir.join(id.simple().to_string())
+    s.config.apps_dir.join(floor_core::unit_instance(id))
 }
 
 fn env_file(s: &DeploysState, id: Uuid) -> PathBuf {
-    s.config.apps_dir.join(format!("{}.env", id.simple()))
+    let name = format!("{}.env", floor_core::unit_instance(id));
+    s.config.apps_dir.join(name)
 }
 
 fn log_file(s: &DeploysState, id: Uuid) -> PathBuf {
-    s.config.apps_dir.join(format!("{}.log", id.simple()))
+    let name = format!("{}.log", floor_core::unit_instance(id));
+    s.config.apps_dir.join(name)
+}
+
+/// Where the gateway reaches the app on `port`.
+pub(crate) fn upstream(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
 }
 
 async fn systemctl(args: &[&str]) -> Result<String> {
@@ -117,6 +140,10 @@ async fn systemctl(args: &[&str]) -> Result<String> {
     }
 }
 
+/// An app's folder, unpacked, at most: a small archive mustn't fill the server's disk.
+const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_FILES: usize = 200_000;
+
 /// Unpack an app's part (a `.tar.gz` of its folder) for deployment `id`, readable and runnable
 /// by the app's own user.
 pub async fn install(s: &DeploysState, id: Uuid, part: &Path) -> Result<()> {
@@ -127,17 +154,76 @@ pub async fn install(s: &DeploysState, id: Uuid, part: &Path) -> Result<()> {
             std::fs::remove_dir_all(&to)?;
         }
         std::fs::create_dir_all(&to)?;
-        let gz = flate2::read::GzDecoder::new(std::fs::File::open(&part)?);
-        let mut archive = tar::Archive::new(gz);
-        archive.set_preserve_permissions(true);
-        // `unpack` refuses paths that leave the folder (`..`, absolute ones).
-        archive.unpack(&to)?;
-        readable(&to)?;
-        Ok(())
+        let r = unpack(std::fs::File::open(&part)?, &to).and_then(|()| Ok(readable(&to)?));
+        if r.is_err() {
+            let _ = std::fs::remove_dir_all(&to);
+        }
+        r
     })
     .await
     .map_err(|e| Error::Internal(e.into()))?
-    .map_err(|e| Error::invalid(format!("unpacking the app failed: {e}")))
+    .map_err(|e| Error::invalid(format!("unpacking the app failed: {e:#}")))
+}
+
+/// Unpack a `.tar.gz` into the folder `to`. Links in it are kept, wherever they point: the app
+/// follows them inside its sandbox, and floord never writes through one.
+fn unpack(gz: impl std::io::Read, to: &Path) -> anyhow::Result<()> {
+    let (mut files, mut bytes) = (0usize, 0u64);
+    floor::bundle::entries(flate2::read::GzDecoder::new(gz), |entry| {
+        files += 1;
+        bytes = bytes.saturating_add(entry.size());
+        if files > MAX_FILES || bytes > MAX_UNPACKED {
+            anyhow::bail!("an app is at most {MAX_FILES} files and 4 GB unpacked");
+        }
+        if entry.header().entry_type().is_dir() {
+            return folder(to, &entry.path()?);
+        }
+        // Refuses paths that leave the folder (`..`, absolute ones, through a link).
+        entry.unpack_in(to)?;
+        Ok(())
+    })
+}
+
+/// Make the folder `path` inside `to`, one level at a time, through no link. Not with the
+/// permissions the archive gives it: one without `w` would keep its own files out.
+fn folder(to: &Path, path: &Path) -> anyhow::Result<()> {
+    let mut at = to.to_path_buf();
+    for part in path.components() {
+        match part {
+            std::path::Component::Normal(name) => at.push(name),
+            std::path::Component::CurDir => continue,
+            _ => anyhow::bail!("it has a path outside the app"),
+        }
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => anyhow::bail!("{} is a folder and something else", path.display()),
+            Err(_) => std::fs::create_dir(&at)?,
+        }
+    }
+    Ok(())
+}
+
+/// Write a start script into an app's folder, in place of whatever the release put there: a
+/// link of that name would have floord write to where it points, which can be another
+/// project's app.
+fn write_script(dir: &Path, name: &str, command: &str) -> std::io::Result<()> {
+    let script = dir.join(name);
+    match std::fs::symlink_metadata(&script) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&script)?,
+        Ok(_) => std::fs::remove_file(&script)?,
+        Err(_) => {}
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&script)?;
+    std::io::Write::write_all(&mut file, format!("#!/bin/sh\nexec {command}\n").as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -161,14 +247,6 @@ fn readable(path: &Path) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn readable(_: &Path) -> std::io::Result<()> {
     Ok(())
-}
-
-/// A free port on 127.0.0.1.
-fn free_port() -> Result<u16> {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| Error::Internal(e.into()))?;
-    Ok(l.local_addr()
-        .map_err(|e| Error::Internal(e.into()))?
-        .port())
 }
 
 /// One line of a systemd `EnvironmentFile`, the value quoted.
@@ -200,7 +278,6 @@ fn check_health(health: &str) -> Result<()> {
 }
 
 /// Start deployment `id`'s app and wait until it answers.
-#[allow(clippy::too_many_arguments)]
 pub async fn start(
     s: &DeploysState,
     id: Uuid,
@@ -210,6 +287,24 @@ pub async fn start(
     settings: &Value,
 ) -> Result<Started> {
     s.runner()?;
+    let unit = unit_name(id);
+    let port = s.ports.reserve(&unit)?;
+    let started = start_on(s, id, port, project, project_id, environment, settings).await;
+    if started.is_err() {
+        stop(s, &unit).await;
+    }
+    started
+}
+
+async fn start_on(
+    s: &DeploysState,
+    id: Uuid,
+    port: u16,
+    project: &str,
+    project_id: Uuid,
+    environment: &str,
+    settings: &Value,
+) -> Result<Started> {
     let run = settings["run"]
         .as_str()
         .filter(|r| !r.trim().is_empty())
@@ -223,7 +318,6 @@ pub async fn start(
         ));
     }
 
-    let port = free_port()?;
     let mut env = variables::resolve(s, project_id, environment).await?;
     // `production`, or an environment's name (`staging`): that environment is a project of
     // its own, whose deploys are all its "production".
@@ -295,17 +389,13 @@ pub async fn start(
         migrate_step(s, id, m).await?;
     }
 
-    let unit = launch(s, id, settings).await?;
+    let unit = launch(s, id, port, settings).await?;
     event(s, id, "info", format!("Started {unit} on port {port}")).await;
-    let upstream = format!("http://127.0.0.1:{port}");
-    if let Err(e) = ready(s, id, &unit, &upstream, &health).await {
-        stop(s, &unit).await;
-        return Err(e);
-    }
+    ready(s, id, &unit, port, &health).await?;
     Ok(Started {
         unit,
         port,
-        upstream,
+        upstream: upstream(port),
     })
 }
 
@@ -314,7 +404,7 @@ pub async fn start(
 async fn write_env(s: &DeploysState, id: Uuid, env: &[(String, String)], run: &str) -> Result<()> {
     let text: String = env.iter().map(|(k, v)| env_line(k, v)).collect();
     let file = env_file(s, id);
-    let script = dir(s, id).join(".floor-run");
+    let folder = dir(s, id);
     let run = run.to_owned();
     tokio::task::spawn_blocking(move || -> std::io::Result<()> {
         std::fs::write(&file, text)?;
@@ -323,13 +413,7 @@ async fn write_env(s: &DeploysState, id: Uuid, env: &[(String, String)], run: &s
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
         }
-        std::fs::write(&script, format!("#!/bin/sh\nexec {run}\n"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
-        }
-        Ok(())
+        write_script(&folder, ".floor-run", &run)
     })
     .await
     .map_err(|e| Error::Internal(e.into()))?
@@ -340,22 +424,14 @@ async fn write_env(s: &DeploysState, id: Uuid, env: &[(String, String)], run: &s
 const MIGRATE_WITHIN: Duration = Duration::from_secs(600);
 
 pub fn migrate_unit_name(id: Uuid) -> String {
-    format!("floor-migrate@{}.service", id.simple())
+    format!("floor-migrate@{}.service", floor_core::unit_instance(id))
 }
 
 /// The release's migration step: `migrate` run once in its sandbox with its variables
-/// (`floor-migrate@<id>.service`, a oneshot), before the release starts. Its output goes to
+/// (`floor-migrate@<deployment>.service`, a oneshot), before the release starts. Its output goes to
 /// the deployment's log; if it fails, so does the deploy.
 async fn migrate_step(s: &DeploysState, id: Uuid, migrate: &str) -> Result<()> {
-    let script = dir(s, id).join(".floor-migrate");
-    std::fs::write(&script, format!("#!/bin/sh\nexec {migrate}\n"))
-        .map_err(|e| Error::Internal(e.into()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| Error::Internal(e.into()))?;
-    }
+    write_script(&dir(s, id), ".floor-migrate", migrate).map_err(|e| Error::Internal(e.into()))?;
     event(s, id, "info", format!("Migrating: {migrate}")).await;
     let started = tokio::time::Instant::now();
     let (ok, output) = match s.runner()? {
@@ -499,13 +575,30 @@ fn caps(settings: &Value) -> [String; 2] {
     ]
 }
 
-/// Start what [`write_env`] prepared; the unit's (or process's) name.
-pub(crate) async fn launch(s: &DeploysState, id: Uuid, settings: &Value) -> Result<String> {
+/// Start what [`write_env`] prepared, which listens on `port`; the unit's (or process's) name.
+pub(crate) async fn launch(
+    s: &DeploysState,
+    id: Uuid,
+    port: u16,
+    settings: &Value,
+) -> Result<String> {
     let unit = unit_name(id);
+    s.ports.forget_user(&unit);
     match s.runner()? {
         Runner::Systemd => {
             let [memory, cpu] = caps(settings);
-            systemctl(&["set-property", "--runtime", &unit, &memory, &cpu]).await?;
+            // The template denies the ports of other apps. Lists grow with each `set-property`,
+            // so an empty one goes first.
+            systemctl(&[
+                "set-property",
+                "--runtime",
+                &unit,
+                &memory,
+                &cpu,
+                "SocketBindAllow=",
+                &format!("SocketBindAllow=tcp:{port}"),
+            ])
+            .await?;
             if let Some(hosts) = outbound_hosts(settings) {
                 let allow = outbound_allow(&hosts).await;
                 event(
@@ -520,10 +613,13 @@ pub(crate) async fn launch(s: &DeploysState, id: Uuid, settings: &Value) -> Resu
                     "--runtime",
                     &unit,
                     "IPAddressDeny=any",
+                    "IPAddressAllow=",
                     &format!("IPAddressAllow={}", allow.join(" ")),
                 ])
                 .await?;
             }
+            // Whoever took the port while the app slept gives it back first.
+            let _ = confirm_port(s, port).await;
             systemctl(&["start", &unit]).await?;
         }
         Runner::Process(children) => {
@@ -588,23 +684,121 @@ async fn running(s: &DeploysState, unit: &str) -> bool {
     }
 }
 
+/// The user a unit runs as, while it runs.
+async fn unit_user(unit: String) -> Option<u32> {
+    let user = systemctl(&["show", "--property=UID", "--value", &unit]).await;
+    user.ok()?.trim().parse().ok()
+}
+
+/// Whether the app that `port` belongs to is what listens there (see [`crate::ports`]). In
+/// development every app runs as the same person, so there's nothing to tell apart.
+async fn confirm_port(s: &DeploysState, port: u16) -> std::result::Result<(), Wrong> {
+    if !matches!(s.runner(), Ok(Runner::Systemd)) {
+        return Ok(());
+    }
+    let listener = ports::listener(port);
+    let r = s.ports.check(port, listener, unit_user).await;
+    if let Err(Wrong::Another {
+        unit,
+        listener,
+        asked: true,
+        ..
+    }) = &r
+        && ports::APP_PORTS.contains(&port)
+    {
+        evict(s, port, unit, *listener).await;
+    }
+    r
+}
+
+/// Stop the app that listens as `user` on `port`, which is `owner`'s: `owner` can't start until
+/// the port is free. Where systemd can keep apps to their own port it already has.
+async fn evict(s: &DeploysState, port: u16, owner: &str, user: u32) {
+    let properties = ["--property=Id", "--property=UID"];
+    let units = ["floor-app@*", "floor-migrate@*"];
+    let shown = systemctl(&[&["show"][..], &properties, &units].concat())
+        .await
+        .unwrap_or_default();
+    let units = units_of(&shown, user);
+    // Each instance has a user of its own, or this server's template is an old one.
+    let Some(instance) = units.first().and_then(|u| instance_of(u)) else {
+        return;
+    };
+    if units.iter().any(|u| instance_of(u) != Some(instance))
+        || instance_of(owner) == Some(instance)
+    {
+        return;
+    }
+    for unit in &units {
+        tracing::warn!(%unit, port, %owner, "stopping an app that listens on another's port");
+        halt(s, unit).await;
+    }
+    let intruder: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM deploys.deployments WHERE replace(id::text, '-', '') LIKE $1 || '%'",
+    )
+    .bind(instance)
+    .fetch_optional(&s.db)
+    .await
+    .unwrap_or_default();
+    if let Some(id) = intruder {
+        let why = format!(
+            "Stopped: it listened on port {port}, which is another app's. Of ports {} to {} an \
+             app may listen only on its own, $PORT",
+            ports::APP_PORTS.start(),
+            ports::APP_PORTS.end()
+        );
+        event(s, id, "error", why).await;
+    }
+}
+
+/// The units that run as `user`, from `systemctl show` of their `Id` and `UID`.
+fn units_of(shown: &str, user: u32) -> Vec<&str> {
+    let user = format!("UID={user}");
+    shown
+        .split("\n\n")
+        .filter(|unit| unit.lines().any(|l| l == user))
+        .filter_map(|unit| unit.lines().find_map(|l| l.strip_prefix("Id=")))
+        .collect()
+}
+
+/// `01a1d…` of `floor-app@01a1d….service`.
+fn instance_of(unit: &str) -> Option<&str> {
+    Some(unit.split_once('@')?.1.trim_end_matches(".service"))
+}
+
+/// For the gateway: before a connection to an app's port is used, who listens there.
+pub fn port_check(s: &DeploysState) -> floor_gateway::PortCheck {
+    let s = s.clone();
+    Arc::new(move |port| {
+        if !s.ports.is_apps(port) {
+            return None;
+        }
+        let s = s.clone();
+        Some(Box::pin(async move {
+            confirm_port(&s, port).await.map_err(|e| e.to_string())
+        }))
+    })
+}
+
 /// Wait until the app answers its health path (any status below 500), or give up.
 pub(crate) async fn ready(
     s: &DeploysState,
     id: Uuid,
     unit: &str,
-    upstream: &str,
+    port: u16,
     health: &str,
 ) -> Result<()> {
-    let url = format!("{upstream}{health}");
+    let url = format!("{}{health}", upstream(port));
     let started = tokio::time::Instant::now();
     loop {
-        if let Ok(r) = s
-            .http
-            .get(&url)
-            .timeout(Duration::from_secs(3))
-            .send()
-            .await
+        let listens = confirm_port(s, port).await;
+        if listens.is_ok()
+            && let Ok(r) = s
+                .http
+                .get(&url)
+                .timeout(Duration::from_secs(3))
+                .send()
+                .await
             && r.status().as_u16() < 500
         {
             event(
@@ -622,13 +816,14 @@ pub(crate) async fn ready(
             if !tail.is_empty() {
                 event(s, id, "error", format!("Last lines:\n{tail}")).await;
             }
+            let why = listens.err().map(|e| format!(" ({e})")).unwrap_or_default();
             return Err(Error::invalid(if up {
                 format!(
-                    "the app didn't answer {health} within {} s",
+                    "the app didn't answer {health} within {} s{why}",
                     READY_WITHIN.as_secs()
                 )
             } else {
-                "the app stopped before it answered".to_owned()
+                format!("the app stopped before it answered{why}")
             }));
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -659,8 +854,15 @@ async fn last_lines(s: &DeploysState, id: Uuid, unit: &str) -> String {
     }
 }
 
-/// Stop an app; a missing one is fine.
+/// Stop an app for good: its port may go to another. A missing one is fine.
 pub async fn stop(s: &DeploysState, unit: &str) {
+    halt(s, unit).await;
+    s.ports.release(unit);
+}
+
+/// Stop an app that starts again later, on the port it has.
+pub(crate) async fn halt(s: &DeploysState, unit: &str) {
+    s.ports.forget_user(unit);
     match s.runner() {
         Ok(Runner::Systemd) => {
             if let Err(e) = systemctl(&["stop", unit]).await {
@@ -679,16 +881,26 @@ pub async fn stop(s: &DeploysState, unit: &str) {
 /// At start: run every app that serves again (after a reboot nothing runs them), on the port
 /// its route already points at, and stop app instances nothing serves.
 pub(crate) async fn restore(s: &DeploysState) -> Result<()> {
-    let serving: Vec<(Uuid, Value, Value)> = sqlx::query_as(
-        "SELECT d.id, d.artifact, t.settings FROM deploys.active a
+    link_old_files(&s.config.apps_dir);
+    let serving: Vec<Serving> = sqlx::query_as(
+        "SELECT d.id, a.target_id, a.environment, a.pr, d.artifact, t.settings
+           FROM deploys.active a
            JOIN deploys.deployments d ON d.id = a.deployment_id
            JOIN deploys.targets t ON t.id = a.target_id
           WHERE t.kind = 'app'",
     )
     .fetch_all(&s.db)
     .await?;
-    let keep: Vec<String> = serving.iter().map(|(id, ..)| unit_name(*id)).collect();
+    for a in &serving {
+        if let Some(port) = a.port() {
+            s.ports.hold(port, &unit_name(a.id));
+        }
+    }
     if let Ok(Runner::Systemd) = s.runner() {
+        let keep: Vec<String> = serving
+            .iter()
+            .flat_map(|a| [unit_name(a.id), old_unit_name(a.id)])
+            .collect();
         let listed = systemctl(&[
             "list-units",
             "floor-app@*",
@@ -705,21 +917,106 @@ pub(crate) async fn restore(s: &DeploysState) -> Result<()> {
             }
         }
     }
-    for (id, _, settings) in serving {
-        let unit = unit_name(id);
-        if running(s, &unit).await {
+    // A few at a time, while floord goes on: one may take half a minute to stop.
+    let s = s.clone();
+    tokio::spawn(async move {
+        futures_util::stream::iter(serving)
+            .for_each_concurrent(8, |a| restore_one(&s, a))
+            .await;
+    });
+    Ok(())
+}
+
+/// An app that serves, as floord finds it when it starts.
+#[derive(sqlx::FromRow)]
+struct Serving {
+    id: Uuid,
+    target_id: Uuid,
+    environment: String,
+    pr: i32,
+    artifact: Value,
+    settings: Value,
+}
+
+impl Serving {
+    fn port(&self) -> Option<u16> {
+        self.artifact["port"].as_u64()?.try_into().ok()
+    }
+}
+
+async fn restore_one(s: &DeploysState, a: Serving) {
+    let unit = unit_name(a.id);
+    if running(s, &unit).await {
+        return;
+    }
+    // Not while a deploy replaces it.
+    let live = s.live_lock(a.target_id, &a.environment, a.pr);
+    let _held = live.lock().await;
+    let serves = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM deploys.active WHERE deployment_id = $1)",
+    )
+    .bind(a.id)
+    .fetch_one(&s.db)
+    .await;
+    if !matches!(serves, Ok(true)) {
+        return;
+    }
+    let Some(port) = a
+        .port()
+        .filter(|_| env_file(s, a.id).exists() && dir(s, a.id).is_dir())
+    else {
+        tracing::warn!(%unit, "an app that serves has no files here any more; deploy it again");
+        return;
+    };
+    // Still running as the user all apps shared: it has the port, so it stops first.
+    halt(s, &old_unit_name(a.id)).await;
+    let launched = async {
+        launch(s, a.id, port, &a.settings).await?;
+        // What a later deploy stops, once it takes over.
+        sqlx::query("UPDATE deploys.deployments SET artifact = artifact || $2 WHERE id = $1")
+            .bind(a.id)
+            .bind(serde_json::json!({ "unit": unit }))
+            .execute(&s.db)
+            .await?;
+        Ok::<_, Error>(())
+    };
+    match launched.await {
+        Ok(()) => tracing::info!(%unit, "started an app that serves"),
+        Err(e) => tracing::warn!(%unit, error = %e, "starting an app that serves failed"),
+    }
+}
+
+/// Files of releases from before apps had a user of their own are named by the whole id: a link
+/// gives each its new name, and the old one stays for the previous floord, which an upgrade that
+/// fails puts back.
+fn link_old_files(apps: &Path) {
+    let Ok(entries) = std::fs::read_dir(apps) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let (id, extension) = match name.split_once('.') {
+            Some((id, e)) => (id, format!(".{e}")),
+            None => (name, String::new()),
+        };
+        if id.len() != 32 {
             continue;
         }
-        if !env_file(s, id).exists() || !dir(s, id).is_dir() {
-            tracing::warn!(%unit, "an app that serves has no files here any more; deploy it again");
+        let Ok(id) = Uuid::try_parse(id) else {
             continue;
-        }
-        match launch(s, id, &settings).await {
-            Ok(_) => tracing::info!(%unit, "started an app that serves"),
-            Err(e) => tracing::warn!(%unit, error = %e, "starting an app that serves failed"),
+        };
+        let new = apps.join(format!("{}{extension}", floor_core::unit_instance(id)));
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(name, &new);
+        #[cfg(not(unix))]
+        let linked = std::fs::rename(entry.path(), &new);
+        if let Err(e) = linked
+            && !new.exists()
+        {
+            tracing::warn!(file = name, error = %e, "linking an app's files failed");
         }
     }
-    Ok(())
 }
 
 /// Remove the files of an app's older releases, keeping the newest few (and whatever serves),
@@ -737,15 +1034,155 @@ pub(crate) async fn prune(s: &DeploysState, target_id: Uuid) {
     .await
     .unwrap_or_default();
     for id in old {
-        let _ = tokio::fs::remove_dir_all(dir(s, id)).await;
-        let _ = tokio::fs::remove_file(env_file(s, id)).await;
-        let _ = tokio::fs::remove_file(log_file(s, id)).await;
+        remove_files(s, id).await;
+    }
+}
+
+/// Remove deployment `id`'s files, by their old names too (see [`link_old_files`]).
+async fn remove_files(s: &DeploysState, id: Uuid) {
+    for name in [floor_core::unit_instance(id), id.simple().to_string()] {
+        let at = |extension: &str| s.config.apps_dir.join(format!("{name}{extension}"));
+        let _ = tokio::fs::remove_dir_all(at("")).await;
+        let _ = tokio::fs::remove_file(at(".env")).await;
+        let _ = tokio::fs::remove_file(at(".log")).await;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    enum In<'a> {
+        File(&'a str, &'a str),
+        Folder(&'a str, u32),
+        Link(&'a str, &'a Path),
+        /// A name this many bytes long.
+        LongName(u64),
+        /// A header that says so many bytes follow.
+        Huge(&'a str, u64),
+    }
+
+    fn archive(items: &[In<'_>]) -> Vec<u8> {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let header = |kind: tar::EntryType, size: u64, mode: u32| {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(kind);
+            h.set_size(size);
+            h.set_mode(mode);
+            h
+        };
+        for i in items {
+            match i {
+                In::File(path, body) => {
+                    let mut h = header(tar::EntryType::Regular, body.len() as u64, 0o644);
+                    tar.append_data(&mut h, path, body.as_bytes()).unwrap();
+                }
+                In::Folder(path, mode) => {
+                    let mut h = header(tar::EntryType::Directory, 0, *mode);
+                    tar.append_data(&mut h, path, std::io::empty()).unwrap();
+                }
+                In::Link(path, to) => {
+                    let mut h = header(tar::EntryType::Symlink, 0, 0o777);
+                    tar.append_link(&mut h, path, to).unwrap();
+                }
+                In::LongName(size) => {
+                    let mut h = header(tar::EntryType::GNULongName, *size, 0o644);
+                    h.set_path("././@LongLink").unwrap();
+                    h.set_cksum();
+                    let name = std::io::Read::take(std::io::repeat(b'a'), *size);
+                    tar.append(&h, name).unwrap();
+                }
+                In::Huge(path, size) => {
+                    let mut h = header(tar::EntryType::Regular, *size, 0o644);
+                    h.set_path(path).unwrap();
+                    h.set_cksum();
+                    tar.append(&h, std::io::empty()).unwrap();
+                }
+            }
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn an_app_unpacks_into_its_folder() {
+        let tmp = std::env::temp_dir().join(format!("floor-app-{}", Uuid::now_v7()));
+        let app = tmp.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let gz = archive(&[
+            In::Folder("./", 0o755),
+            // Without `w`, and still it takes its own files.
+            In::Folder("bin", 0o555),
+            In::File("bin/api", "binary"),
+            In::Folder("data/empty", 0o755),
+            In::Link("api", Path::new("bin/api")),
+            In::File(&format!("{}/x.js", "deep/".repeat(60)), "long name"),
+        ]);
+        unpack(gz.as_slice(), &app).unwrap();
+        readable(&app).unwrap();
+        assert_eq!(std::fs::read_to_string(app.join("api")).unwrap(), "binary");
+        assert!(app.join("data/empty").is_dir());
+        assert!(app.join("deep/".repeat(60)).join("x.js").is_file());
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// floord writes the start scripts into the folder: a link there by their name must not
+    /// have it write over another project's files.
+    #[cfg(unix)]
+    #[test]
+    fn a_release_cannot_write_outside_its_folder() {
+        let tmp = std::env::temp_dir().join(format!("floor-app-{}", Uuid::now_v7()));
+        let app = tmp.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let theirs = tmp.join("theirs");
+        std::fs::write(&theirs, "theirs").unwrap();
+
+        let gz = archive(&[
+            In::Link(".floor-run", &theirs),
+            In::Folder(".floor-migrate", 0o755),
+        ]);
+        unpack(gz.as_slice(), &app).unwrap();
+        write_script(&app, ".floor-run", "./api").unwrap();
+        write_script(&app, ".floor-migrate", "./migrate").unwrap();
+        // Again, as a rollback does.
+        write_script(&app, ".floor-run", "./api").unwrap();
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs");
+        assert_eq!(
+            std::fs::read_to_string(app.join(".floor-run")).unwrap(),
+            "#!/bin/sh\nexec ./api\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(app.join(".floor-migrate")).unwrap(),
+            "#!/bin/sh\nexec ./migrate\n"
+        );
+
+        for bad in [
+            archive(&[In::Link("up", &tmp), In::File("up/evil", "x")]),
+            archive(&[In::Link("up", &tmp), In::Folder("up/evil", 0o755)]),
+        ] {
+            assert!(unpack(bad.as_slice(), &app).is_err());
+            assert!(!tmp.join("evil").exists());
+        }
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// Small to send, huge once unpacked: refused before it's in memory or on the disk.
+    #[test]
+    fn archives_that_claim_too_much_are_refused() {
+        let tmp = std::env::temp_dir().join(format!("floor-app-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let long = archive(&[In::LongName(64 * 1024 * 1024), In::File("x", "x")]);
+        assert!(long.len() < 1024 * 1024, "{}", long.len());
+        let e = unpack(long.as_slice(), &tmp).unwrap_err();
+        assert!(format!("{e:#}").contains("too long"), "{e:#}");
+        assert!(crate::sites::unpack(&long, &tmp).is_err());
+
+        let huge = archive(&[In::Huge("x", MAX_UNPACKED + 1)]);
+        let e = unpack(huge.as_slice(), &tmp).unwrap_err();
+        assert!(format!("{e:#}").contains("4 GB"), "{e:#}");
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
 
     #[test]
     fn env_values_are_quoted() {
@@ -793,7 +1230,66 @@ mod tests {
         let id = Uuid::parse_str("01a1d3a6-5e63-731a-80ee-52a07efaef84").unwrap();
         assert_eq!(
             unit_name(id),
+            "floor-app@01a1d3a65e63731a80ee52a07ef.service"
+        );
+        // systemd takes no longer name for a user it makes (`User=app-%i`).
+        assert_eq!(format!("app-{}", floor_core::unit_instance(id)).len(), 31);
+        assert_eq!(
+            old_unit_name(id),
             "floor-app@01a1d3a65e63731a80ee52a07efaef84.service"
         );
+    }
+
+    #[test]
+    fn a_ports_taker_is_found_by_its_user() {
+        let shown = "Id=floor-app@a.service\nUID=61200\n\nUID=61300\nId=floor-app@b.service\n\n\
+                     Id=floor-migrate@b.service\nUID=61300\n\nId=floor-app@c.service\nUID=[not set]\n";
+        assert_eq!(
+            units_of(shown, 61_300),
+            ["floor-app@b.service", "floor-migrate@b.service"]
+        );
+        assert!(units_of(shown, 6130).is_empty());
+        assert_eq!(instance_of("floor-migrate@b.service"), Some("b"));
+        assert_eq!(instance_of("floord.service"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_from_before_get_their_new_names() {
+        let tmp = std::env::temp_dir().join(format!("floor-app-{}", Uuid::now_v7()));
+        let old = "01a1d3a65e63731a80ee52a07efaef84";
+        std::fs::create_dir_all(tmp.join(old)).unwrap();
+        std::fs::write(tmp.join(old).join("api"), "binary").unwrap();
+        std::fs::write(tmp.join(format!("{old}.env")), "A=1").unwrap();
+        std::fs::write(tmp.join("01a1d3a65e63731a80ee52a07eg.env"), "B=1").unwrap();
+        link_old_files(&tmp);
+        link_old_files(&tmp);
+        let new = "01a1d3a65e63731a80ee52a07ef";
+        let read = |f: String| std::fs::read_to_string(tmp.join(f)).unwrap();
+        assert_eq!(read(format!("{new}/api")), "binary");
+        assert_eq!(read(format!("{new}.env")), "A=1");
+        assert_eq!(read("01a1d3a65e63731a80ee52a07eg.env".into()), "B=1");
+        // The previous floord still finds them.
+        assert_eq!(read(format!("{old}/api")), "binary");
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 5);
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// Without it systemd names every instance's user `floor-app`, and one app reads another's
+    /// variables in /proc.
+    #[test]
+    fn the_units_give_each_app_its_own_user_and_port() {
+        for unit in ["floor-app@.service", "floor-migrate@.service"] {
+            let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../deploy/server/systemd")
+                .join(unit);
+            let text = std::fs::read_to_string(&file).unwrap();
+            let has = |line: &str| text.lines().any(|l| l == line);
+            assert!(has("DynamicUser=yes") && has(OWN_USER), "{unit}");
+            assert!(has("ProtectProc=invisible"), "{unit}");
+            let ports = ports::APP_PORTS;
+            let deny = format!("SocketBindDeny=tcp:{}-{}", ports.start(), ports.end());
+            assert!(has(&deny), "{unit}");
+        }
     }
 }

@@ -69,18 +69,8 @@ pub(crate) async fn open(
     if given.as_deref() != Some(key.as_str()) {
         return Err(Error::Unauthorized);
     }
-    let ip = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
-        .or_else(|| {
-            headers
-                .get("x-real-ip")
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned)
-        });
+    // As the gateway saw it: the start of `X-Forwarded-For` is whatever the client wrote.
+    let ip = floor_identity::http::client_address(headers);
     let client = Client {
         ip: ip.clone(),
         user_agent: headers

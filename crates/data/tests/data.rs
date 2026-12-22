@@ -192,6 +192,17 @@ async fn database_lifecycle(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
+    // One project can't take every connection the server has.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &base,
+        Some(ADMIN),
+        json!({ "connection_limit": 101 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
     let (status, body) = call(
         &app,
         Method::POST,
@@ -448,8 +459,16 @@ async fn cache_lifecycle(db: PgPool) {
         .query_async::<()>(&mut c)
         .await
         .unwrap();
-    // Other prefixes, other channels and admin commands are refused.
+    // Other prefixes, other channels and admin commands are refused, and so is what the whole
+    // server shares: functions and the script cache.
+    let library = "#!lua name=mine\nredis.register_function('f', function() return 1 end)";
     for (cmd, args) in [
+        ("FUNCTION", vec!["LOAD".into(), library.into()]),
+        ("FUNCTION", vec!["LIST".into()]),
+        ("FUNCTION", vec!["FLUSH".into()]),
+        ("FCALL", vec!["f".into(), "0".into()]),
+        ("SCRIPT", vec!["FLUSH".into()]),
+        ("SCRIPT", vec!["KILL".into()]),
         ("SET", vec![format!("{other}:x"), "1".into()]),
         ("PUBLISH", vec![format!("{other}:events"), "hi".into()]),
         ("FLUSHALL", vec![]),
@@ -460,8 +479,29 @@ async fn cache_lifecycle(db: PgPool) {
             .arg(&args)
             .query_async::<redis::Value>(&mut c)
             .await;
-        assert!(r.is_err(), "{cmd} should be refused");
+        assert!(
+            r.as_ref()
+                .is_err_and(|e| e.code() == Some("NOPERM") || e.to_string().contains("NOPERM")),
+            "{cmd} {args:?} should be refused: {r:?}"
+        );
     }
+    // Scripts still run, on the project's own keys.
+    let get = "return redis.call('GET', KEYS[1])";
+    let got: String = redis::cmd("EVAL")
+        .arg(get)
+        .arg(1)
+        .arg(&key)
+        .query_async(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(got, "hello");
+    let theirs = redis::cmd("EVAL")
+        .arg(get)
+        .arg(1)
+        .arg(format!("{other}:greeting"))
+        .query_async::<redis::Value>(&mut c)
+        .await;
+    assert!(theirs.is_err(), "{theirs:?}");
 
     let (status, _) = call(
         &app,

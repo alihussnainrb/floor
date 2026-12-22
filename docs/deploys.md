@@ -138,13 +138,17 @@ and run it again to upgrade; see the [README](../README.md#install-the-floor-cli
    - **Sites:** the files go to blob storage under `deploys/<id>/`, and the hostname switches to
      them at once.
    - **Apps and backends:** the app's files are unpacked for this deployment and it starts as
-     `floor-app@<deployment>.service` next to the old one. Once it answers its health path, the
+     `floor-app@<deployment>.service` (the first 27 characters of the deployment's id, without
+     dashes) next to the old one. Once it answers its health path, the
      route switches to it and the old one stops, so a deploy drops no requests. One that doesn't
-     answer within 90 s fails, and the deployment's log shows its last lines.
+     answer within 90 s fails, and the deployment's log shows its last lines. An app is at
+     most 4 GB and 200,000 files unpacked; a site 1 GB.
 4. **The deployment's log** (`GET …/{id}`) records each step. `floor deploy` prints it as it goes.
 
 Apps get their environment's variables as environment variables, plus:
-- `PORT`, `FLOOR_PROJECT` (e.g. `sac-staging`), `FLOOR_ENVIRONMENT` (`production`, `staging`) and
+- `PORT`, the port it must listen on, on 127.0.0.1 or every address: its own for as long as it
+  serves, from 20000 to 29999. It may listen on no other port of that range;
+- `FLOOR_PROJECT` (e.g. `sac-staging`), `FLOOR_ENVIRONMENT` (`production`, `staging`) and
   `FLOOR_DEPLOYMENT`;
 - `DATABASE_URL`, when the project has a database (unless a variable sets it);
 - `FLOOR_CACHE_URL` (and `REDIS_URL`, unless a variable sets it) and `FLOOR_CACHE_PREFIX`, when
@@ -158,7 +162,8 @@ Apps get their environment's variables as environment variables, plus:
   predates that unit, and releases from before it, migrate as the backend starts:
   `FLOOR_MIGRATE=1`.)
 
-**The sandbox** (`deploy/server/systemd/floor-app@.service`): a throwaway user of its own, the
+**The sandbox** (`deploy/server/systemd/floor-app@.service`): a throwaway user of its own
+(`app-<deployment>`), so an app can't read another's variables, files or memory, or stop it; the
 system read-only, the app's files read-only at `/app`, a private `/tmp` in memory (counted in
 `memory_mb`, so an app can't fill the disk; systemd 256+), no devices or new privileges, memory
 (`memory_mb`) and CPU caps, and at most 10,000 log lines per 30 s. A firewall
@@ -168,6 +173,13 @@ the MQTT broker, MediaMTX, Garage or another app. It also refuses port 25 and th
 metadata service (link-local addresses). floord may start and stop only `floor-app@`
 units (a polkit rule), so it runs apps without being root. On a laptop without systemd, apps run
 as plain child processes.
+
+**Whose port it is:** apps share the machine's loopback, so before the gateway uses a new
+connection to an app's port, floord checks that the program listening there runs as that app's
+user. So while an app sleeps, restarts or has crashed, no other app gets its requests: they wait
+for it to wake, or are answered 502 until it's back. On Debian 13 systemd also keeps an app from listening on another's
+port (`SocketBindDeny=`). Ubuntu 24.04's systemd is built without that, so there floord stops an
+app it finds on another's port, and that app's deployment log says so.
 
 ## Environments
 
