@@ -17,7 +17,7 @@ import {
 import { Field, Input } from '@/components/ui/input'
 import { SkeletonRows } from '@/components/ui/skeleton'
 import { errorMessage, type LinkedRepo } from '@/lib/api'
-import { useLinkRepo, useRepos, useSuperAdmin, useUnlinkRepo } from '@/lib/queries'
+import { useLinkRepo, useRepos, useFloorTeam, useUnlinkRepo } from '@/lib/queries'
 
 function appText(r: LinkedRepo) {
   if (r.app_installed === null)
@@ -102,8 +102,9 @@ export function LinkRepoDialog({
 /** The repositories that deploy to this project. */
 export function RepoCard({ slug }: { slug: string }) {
   const repos = useRepos(true, slug)
-  // Floor's GitHub App reads Floor's repositories, so super admins link a team's first one.
-  const superAdmin = useSuperAdmin() === true
+  // Floor's GitHub App reads Floor's repositories: its own team links them, and a super admin
+  // links another team's first one.
+  const mayLink = useFloorTeam()
   const unlink = useUnlinkRepo()
   const [linking, setLinking] = useState(false)
   const [unlinking, setUnlinking] = useState<LinkedRepo | null>(null)
@@ -113,7 +114,7 @@ export function RepoCard({ slug }: { slug: string }) {
     <Card aria-labelledby="ps-repo">
       <CardHeader>
         <CardTitle id="ps-repo">Repository</CardTitle>
-        {superAdmin ? (
+        {mayLink ? (
           <Button variant="secondary" size="sm" onClick={() => setLinking(true)}>
             Link a repository
           </Button>
@@ -125,7 +126,7 @@ export function RepoCard({ slug }: { slug: string }) {
         <LoadError error={repos.error} what="the repository" />
       ) : mine.length === 0 ? (
         <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">
-          {superAdmin
+          {mayLink
             ? 'None yet. Link one and its pushes deploy here: sites and apps from its floor.toml.'
             : 'None yet. Ask Floor to link yours; then its pushes deploy here: sites and apps from its floor.toml.'}
         </p>

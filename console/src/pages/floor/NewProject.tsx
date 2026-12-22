@@ -17,7 +17,7 @@ import { type FloorTomlTarget, type GithubFloorToml, type GithubRepository, type
 import { projectColor } from '@/lib/colors'
 import { usePaneCrumb } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
-import { useCreateProject, useGithubBranches, useGithubFloorToml, useGithubRepositories, useLinkRepo, useProjects, useSuperAdmin } from '@/lib/queries'
+import { useCreateProject, useFloorTeam, useGithubBranches, useGithubFloorToml, useGithubRepositories, useLinkRepo, useProjects } from '@/lib/queries'
 import { formatAgo } from '@/lib/utils'
 import { slugError } from '@/lib/validate'
 
@@ -138,7 +138,7 @@ function Steps({ steps }: { steps: React.ReactNode[] }) {
 }
 
 /**
- * Make a project: its name, short name and colour, and for a super admin the repository that
+ * Make a project: its name, short name and colour, and for Floor's own team the repository that
  * deploys it. With Floor's GitHub App, the repository is picked from a list and its floor.toml
  * fills the page in; without one, it's typed.
  */
@@ -161,9 +161,9 @@ export function NewProject() {
   /** Made already, when only linking its repository failed: trying again links it, and no more. */
   const [made, setMade] = useState<Project | null>(null)
 
-  // Linking a repository goes through Floor's GitHub App, which is super admins' for now.
-  const superAdmin = useSuperAdmin() === true
-  const github = useGithubRepositories(superAdmin)
+  // Linking a repository goes through Floor's GitHub App, which is Floor's own team's for now.
+  const mayLink = useFloorTeam()
+  const github = useGithubRepositories(mayLink)
   const withApp = github.data?.configured === true
   const repo = withApp ? (picked?.full_name ?? '') : typedRepo.trim()
   const repoOk = /^[\w.-]+\/[\w.-]+$/.test(repo)
@@ -235,7 +235,7 @@ export function NewProject() {
       <PageHeader title="New project" description="Each product gets one: its own devices, data, messages and deploys, kept apart from the others." />
       <form onSubmit={submit} noValidate className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
-          {superAdmin ? (
+          {mayLink ? (
             <Card aria-labelledby="np-repository" className="gap-0 overflow-hidden p-0">
               <CardHeader className="border-b border-divider">
                 <CardTitle id="np-repository">Repository</CardTitle>
@@ -314,7 +314,7 @@ export function NewProject() {
             </CardHeader>
             <CardContent className="grid grid-cols-1 gap-x-5 gap-y-5 py-5 @min-[600px]/pane:grid-cols-2">
               <Field label="Name" htmlFor="np-name" error={show('name')} tag={picked ? <Source from={typedName === null ? 'Detected' : 'Edited'} /> : null}>
-                <Input id="np-name" value={name} onChange={(e) => setTypedName(e.target.value)} placeholder="Street lights" autoFocus={!superAdmin} />
+                <Input id="np-name" value={name} onChange={(e) => setTypedName(e.target.value)} placeholder="Street lights" autoFocus={!mayLink} />
               </Field>
               <Field
                 label="Short name"

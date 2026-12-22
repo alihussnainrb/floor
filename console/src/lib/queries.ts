@@ -116,6 +116,16 @@ export function useSuperAdmin(): boolean | undefined {
   return me.data.kind === 'admin_token' || me.data.user.operator
 }
 
+/**
+ * May link any repository Floor's GitHub App reads, and manage Floor's email relay: super admins,
+ * and Floor's own team (the people who run this Floor), for its projects.
+ */
+export function useFloorTeam(): boolean {
+  const me = useMe()
+  const superAdmin = useSuperAdmin() === true
+  return superAdmin || (me.data?.kind === 'user' && me.data.user.org?.slug === 'floor')
+}
+
 /** What the console calls the place outside a project: a customer's team; for super admins,
  * Admin in the admin panel and Projects elsewhere. */
 export function useHomeName(): string {

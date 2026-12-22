@@ -61,11 +61,11 @@ export function Welcome() {
             You're all set, {done.name.split(' ')[0]}
           </h1>
           <p className="m-0 text-subtle">
-            {done.operator
+            {done.customer
               ? 'Your password is saved. Sign in to the Floor console with your email.'
               : 'Your account is ready. Use it to sign in to the products you have access to.'}
           </p>
-          {done.operator ? (
+          {done.customer ? (
             <Button asChild size="lg">
               <Link to="/login">Sign in to Floor</Link>
             </Button>

@@ -47,6 +47,8 @@ import { AdminBilling } from '@/pages/admin/Billing'
 import { TeamHome } from '@/pages/floor/TeamHome'
 import { UserDetail } from '@/pages/identity/UserDetail'
 import { Login } from '@/pages/Login'
+import { AdminSignIn, AdminWelcome } from '@/pages/AdminSignIn'
+import { SuperUsers } from '@/pages/admin/SuperUsers'
 
 // MapLibre is large: only the map page loads it.
 const DeviceConnect = lazy(() => import('@/pages/devices/DeviceConnect').then((m) => ({ default: m.DeviceConnect })))
@@ -91,17 +93,27 @@ import { Welcome } from '@/pages/Welcome'
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { token } = useAuth()
   const location = useLocation()
-  if (!token) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
+  if (!token) {
+    // The admin panel has its own sign-in, for super users.
+    const to = onAdminHost() || inAdmin(location.pathname) ? paths.adminSignIn : '/login'
+    return <Navigate to={to} replace state={{ from: location.pathname + location.search }} />
+  }
+  // A super user's session that hasn't had its second factor yet finishes signing in first.
+  if (token.startsWith('fsu_') && !inAdmin(location.pathname)) return <Navigate to={paths.admin} replace />
   return <SignedIn>{children}</SignedIn>
 }
 
 /** Who's signed in decides what they may open: wait for it (one request, then cached). */
 function SignedIn({ children }: { children: React.ReactNode }) {
+  const { token } = useAuth()
   const me = useMe()
   const location = useLocation()
   if (me.isPending) return <Starting />
   // A suspended team's people are refused everything, their own account included.
-  if (me.error instanceof ApiError && me.error.status === 403) return <Refused message={me.error.message} />
+  if (me.error instanceof ApiError && me.error.status === 403) {
+    if (token?.startsWith('fsu_')) return <Navigate to={paths.adminSignIn} replace state={{ from: location.pathname }} />
+    return <Refused message={me.error.message} />
+  }
   if (!me.data) return <Unreachable error={me.error} retry={me.refetch} busy={me.isFetching} />
   const user = me.data?.kind === 'user' ? me.data.user : null
   if (user && !user.operator && user.customer) {
@@ -209,6 +221,8 @@ export function App() {
     <HostGate>
       <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/admin/login" element={<AdminSignIn />} />
+      <Route path="/admin/welcome" element={<AdminWelcome />} />
       <Route path="/welcome" element={<Welcome />} />
       <Route path="/welcome/:token" element={<Welcome />} />
       <Route path="/signin" element={<ProductSignIn />} />
@@ -260,6 +274,7 @@ export function App() {
           <Route path="feature-requests" element={<FeatureRequests />} />
           <Route path="limits" element={<RateLimits />} />
           <Route path="people/orgs" element={<Teams />} />
+          <Route path="super-users" element={<SuperUsers />} />
           <Route path="people/orgs/:slug" element={<TeamPage />} />
           <Route path="people/:id" element={<UserDetail />} />
           <Route path="backups" element={<Backups />} />
