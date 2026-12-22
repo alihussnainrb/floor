@@ -572,7 +572,8 @@ let device = sqlx::query_scalar!(
 project = "gate"
 
 [backend]
-mount = "gate.example.com/api"   # the project's hostname, and the path it serves under
+mount = "/api"                   # the path it serves under, on the project's own address;
+                                 # or a hostname of the project's: "gate.example.com/api"
 health = "/api/health"           # what must answer before it goes live (default /)
 memory_mb = 128                  # default 256
 cpu = 0.5                        # cores, default 1

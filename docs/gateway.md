@@ -94,9 +94,10 @@ floor gateway certs                         # status, issuer, expiry, next renew
 floor gateway renew street-lights.example.com   # ask again now (after fixing DNS, say)
 ```
 
-**Wildcards (DNS-01):** the preview domain gets one wildcard certificate (`*.preview.example.com`)
-that covers every preview hostname one label under it, so previews never wait for a
-certificate of their own.
+**Wildcards (DNS-01):** the domain projects get addresses on (`[deploys] projects_domain`,
+[deploys.md](deploys.md#project-addresses)) gets one wildcard certificate (`*.floor-apps.example`)
+that covers every address one label under it, so a first deploy never waits for a certificate.
+The old preview domain (`preview_domain`) has one too.
 
 - **Validation:** Let's Encrypt validates a wildcard only over DNS-01. floord writes the
   `_acme-challenge` TXT record through Cloudflare's API, waits for it to spread, and removes it
@@ -230,6 +231,6 @@ narrow interface, so swapping the proxy engine later wouldn't touch the API, CLI
   need a design first.
 - **Load-balancing options**: weights, sticky sessions, retries on another upstream, and
   active HTTP health checks (the check is TCP connect).
-- **More certificate options**: wildcards for hostnames other than the preview domain, uploaded
+- **More certificate options**: wildcards for a project's own domain, uploaded
   certificates, and HSTS.
 - **Wider limits**: rate limits per project or per API key, rather than per client address.

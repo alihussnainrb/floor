@@ -220,24 +220,34 @@ test admins_register_vehicles_and_guards_read_them ... ok
 
 ## 7. Deploy it
 
-`floor.toml` says where the backend is served:
+`floor.toml` says how the backend is served:
 
 ```toml
 project = "gate"
 
 [backend]
-mount = "gate.example.com/api"
+mount = "/api"
 health = "/api/health"
 memory_mb = 128
+cpu = 0.5
 ```
 
-Set `mount` to one of the project's hostnames and the path the backend serves under, and make sure the project has a database (`floor db create gate`). Then:
+`mount = "/api"` is that path on the project's own address. `floor projects show gate` prints the address under `hostnames`. (If it has none, the Floor you use doesn't give projects one: add a hostname of your own to the project first.)
+
+The backend has migrations, so the project needs a database. Make it once, then deploy:
 
 ```bash
+floor db create gate
 floor deploy
 ```
 
-`floor deploy` builds the backend on your machine (`cargo build --release --locked`) and ships it as a release. Floor runs the migrations against the project's database, starts the new version, waits for `/api/health`, and switches traffic to it. Deploys from GitHub are set up once per repo; see [Deploy](/docs/ship/deploy).
+`floor deploy` builds the backend on your machine (`cargo build --release --locked`) and ships it as a release. Floor runs the migrations against the project's database, starts the new version, waits for `/api/health`, and switches traffic to it. The last line is where it answers:
+
+```text
+api 01a29da1-…: https://gate.<Floor's domain for projects>/api
+```
+
+Open that address with `/health` at the end, and it says `ok`. The next `floor deploy` replaces this version with no gap: the old one serves until the new one answers. Deploys from GitHub are set up once per repo; see [Deploy](/docs/ship/deploy).
 
 ## Next
 

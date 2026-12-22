@@ -71,9 +71,20 @@ and the old version keeps serving.
 mount = "sac.example.com/api"
 ```
 
-Required. Where it answers: one of the project's hostnames, and the path it serves under. The
-backend sees the whole path (`/api/visits`), so its routes in `api/` line up with a mount at
-`/api`. Under the dashboard's hostname, the dashboard calls it without CORS.
+Where it answers: one of the project's hostnames, and the path it serves under. The backend sees
+the whole path (`/api/visits`), so its routes in `api/` line up with a mount at `/api`. Under the
+dashboard's hostname, the dashboard calls it without CORS.
+
+A path alone is on the project's own address. The default is `/api`:
+
+```toml
+mount = "/api"
+```
+
+The project's own address is where the backend serves already, else the one Floor gave the project
+(`<project>.<Floor's domain for projects>`), else the only hostname the project has.
+`floor projects show sac` lists them. With several of your own, a deploy that names none stops and
+lists them.
 
 A path is lower-case letters, digits, `-`, `_` and `.`, in segments, up to 100 characters.
 
@@ -162,8 +173,8 @@ Required. The built files, relative to `floor.toml`. It must hold at least one f
 
 ### `hostname`
 
-One of the project's hostnames. A site serves a whole hostname, not a path. Required in
-production.
+One of the project's hostnames. A site serves a whole hostname, not a path. Without it, the site
+serves at the project's own address (see [`mount`](#mount)).
 
 ### `spa`
 
@@ -184,7 +195,7 @@ each app.
 | `build` | no | the build command |
 | `dir` | yes | the built app (a binary, or a bundle with its runtime), relative to `floor.toml` |
 | `run` | yes | how to start it, run in that folder with `sh -c`: `./edge` |
-| `hostname` | yes, for production | a hostname (`edge.sac.example.com`), or a hostname and a path to mount it under (`sac.example.com/edge`) |
+| `hostname` | no | a hostname (`edge.sac.example.com`), a hostname and a path to mount it under (`sac.example.com/edge`), or a path on the project's own address (`/edge`); without it, that whole address |
 | `health` | no | as for the backend; default `/` |
 | `memory_mb` | no | as for the backend; default 256, 32 to 8192 |
 | `cpu` | no | as for the backend; default 1, 0.05 to 16 |
@@ -223,7 +234,8 @@ data.
 - **Deploy to one** with `floor deploy --env staging`. In GitHub Actions the branch decides: each
   environment is linked to its own.
 - **Its addresses:** each target serves at `staging.<hostname>` (`staging.sac.example.com/api`),
-  unless `floor.toml` names one of the environment's own hostnames.
+  unless `floor.toml` names one of the environment's own hostnames. A target that names no
+  hostname (`mount = "/api"`) serves at the environment's own address.
 - **Builds** get that environment's build variables.
 
 See [Environments](/docs/ship/environments) and [Deploy](/docs/ship/deploy).
