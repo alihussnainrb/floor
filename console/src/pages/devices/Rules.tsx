@@ -1094,8 +1094,8 @@ function TestCard({ def, name }: { def: RuleDefinition; name: string }) {
           <>
             <p className="m-0 text-heading">
               Replayed on the last {span}
-              {stale ? ' (as saved)' : ''}: it would {fired === 0 ? 'not have fired' : 'have fired'}{' '}
-              {fired === 0 ? '' : fired === 1 ? 'once' : `${count.format(fired)} times`}
+              {stale ? ' (as saved)' : ''}: it would{' '}
+              {fired === 0 ? 'not have fired' : `have fired ${fired === 1 ? 'once' : `${count.format(fired)} times`}`}
               {devices.length ? ` (${devices.slice(0, 3).join(', ')}${devices.length > 3 ? ` and ${devices.length - 3} more` : ''})` : ''}.
             </p>
             <div className="flex h-7 items-end gap-px rounded-md bg-muted px-1 py-1" role="img" aria-label={`Devices firing over the last ${span}`}>
