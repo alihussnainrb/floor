@@ -532,3 +532,35 @@ async fn customers_see_only_their_projects_alerts(db: PgPool) {
     assert_eq!(status, StatusCode::OK, "{a}");
     assert!(a["acknowledged_by"].as_str().unwrap().contains('@'), "{a}");
 }
+
+/// An update or an outage of floord's own: the time it was away is remembered across restarts.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn time_away_is_remembered(db: PgPool) {
+    let config = || OpsConfig {
+        metrics_days: 7,
+        ..OpsConfig::default()
+    };
+    // Postgres keeps microseconds.
+    let now = time::OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .unwrap();
+    let ago = |m: i64| now - time::Duration::minutes(m);
+    let points = || floor_ops::tsdb::parse_exposition("floor_up 1\n");
+
+    let ops = OpsState::new(db.clone(), config()).unwrap();
+    assert_eq!(ops.tsdb.away(now).await.unwrap(), []);
+    for m in [241, 240] {
+        ops.tsdb.record(ago(m), points()).await.unwrap();
+    }
+
+    // Back after four hours, before and after the first sampling.
+    let ops = OpsState::new(db.clone(), config()).unwrap();
+    let away = [(ago(240), ago(1))];
+    assert_eq!(ops.tsdb.away(ago(1)).await.unwrap(), away);
+    ops.tsdb.record(ago(1), points()).await.unwrap();
+    assert_eq!(ops.tsdb.away(now).await.unwrap(), away);
+
+    // And after another, quick restart.
+    let ops = OpsState::new(db, config()).unwrap();
+    assert_eq!(ops.tsdb.away(now).await.unwrap(), away);
+}
