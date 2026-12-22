@@ -1,5 +1,6 @@
 //! One backend's link: hello, welcome, then triggers out, acks and calls in.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use std::collections::HashMap;
@@ -134,7 +135,15 @@ where
     }
 
     let (tx, mut out) = mpsc::channel::<ToBackend>(OUTBOX);
-    let conn = engine.connect(&who, hello.name.clone(), hello.pid, specs, tx.clone());
+    let close = Arc::new(tokio::sync::Notify::new());
+    let conn = engine.connect(
+        &who,
+        hello.name.clone(),
+        hello.pid,
+        specs,
+        tx.clone(),
+        close.clone(),
+    );
     let mut who = who;
     who.link = engine.link_name(conn);
     let mut subs: HashMap<u64, tokio::task::AbortHandle> = HashMap::new();
@@ -150,7 +159,11 @@ where
     });
 
     loop {
-        let msg = match read_frame(&mut rd).await {
+        let frame = tokio::select! {
+            f = read_frame(&mut rd) => f,
+            () = close.notified() => break,
+        };
+        let msg = match frame {
             Ok(Some(body)) => match decode::<ToFloor>(&body) {
                 Ok(m) => m,
                 Err(e) => {

@@ -232,6 +232,15 @@ impl State {
         }
     }
 
+    /// Forget a session and its subscriptions.
+    fn drop_session(&mut self, key: &str) {
+        if let Some(s) = self.sessions.remove(key) {
+            for f in s.subscriptions.keys() {
+                self.subs.remove(f, key);
+            }
+        }
+    }
+
     /// Keep a retained message, within the limits (floord's own always). False: not kept.
     fn keep_retained(
         &mut self,
@@ -489,11 +498,7 @@ impl Broker {
             .map(|(id, _)| id.clone())
             .collect();
         for id in gone {
-            if let Some(s) = st.sessions.remove(&id) {
-                for f in s.subscriptions.keys() {
-                    st.subs.remove(f, &id);
-                }
-            }
+            st.drop_session(&id);
         }
     }
 
@@ -659,6 +664,75 @@ impl Broker {
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    /// A deleted project: close its devices' connections, and drop their sessions and every
+    /// retained message under its topics, here and in Postgres. Devices sign in as
+    /// `<project>:<hardware id>` and topics start with `<project>/`.
+    pub async fn forget_project(&self, project: &str) -> anyhow::Result<()> {
+        let (ours, topics) = (format!("{project}:"), format!("{project}/"));
+        let end = tokio::time::Instant::now() + Duration::from_secs(5);
+        // A connection that ends may leave a last message (its will), so they end first. It goes
+        // out just after the connection is gone: hence two looks that find none.
+        let mut none = 0;
+        while none < 2 {
+            let left = {
+                let st = self.inner.state.lock().expect("broker lock");
+                let mine = st.online.values().filter(|o| o.username.starts_with(&ours));
+                mine.map(|o| o.kick.notify_one()).count()
+            };
+            none = if left == 0 { none + 1 } else { 0 };
+            anyhow::ensure!(
+                left == 0 || tokio::time::Instant::now() < end,
+                "{left} of its devices are still connected"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let kept = {
+            let mut st = self.inner.state.lock().expect("broker lock");
+            let sessions: Vec<String> = st
+                .sessions
+                .keys()
+                .filter(|k| k.starts_with(&ours))
+                .cloned()
+                .collect();
+            for key in sessions {
+                st.drop_session(&key);
+            }
+            let kept: Vec<String> = st
+                .retained
+                .range::<str, _>((
+                    std::ops::Bound::Included(topics.as_str()),
+                    std::ops::Bound::Unbounded,
+                ))
+                .map(|(t, _)| t)
+                .take_while(|t| t.starts_with(&topics))
+                .cloned()
+                .collect();
+            for t in &kept {
+                st.forget_retained(t);
+                // After what the writer still has for this topic.
+                if self.inner.db.is_some() && self.inner.persist.send((t.clone(), None)).is_ok() {
+                    self.inner.persist_pending.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            kept.len()
+        };
+        if let Some(db) = &self.inner.db {
+            // Those over the limits when floord started are only there.
+            sqlx::query("DELETE FROM mqtt.retained WHERE starts_with(topic, $1)")
+                .bind(&topics)
+                .execute(db)
+                .await?;
+        }
+        if kept > 0 {
+            tracing::info!(
+                project,
+                messages = kept,
+                "dropped a deleted project's retained messages"
+            );
+        }
+        Ok(())
     }
 
     /// Close the connections signed in as `username` (a revoked device). Returns how many.

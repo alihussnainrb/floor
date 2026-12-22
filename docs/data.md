@@ -240,7 +240,7 @@ floor blob rm sl firmware/3.0.10.bin
 floor blob rules sl --rule photos/=90 --rule snapshots/=30
 ```
 
-Deleting a project does not delete its files; remove them first if they must go.
+Deleting a project deletes its files too, within a minute ([architecture](architecture.md#deleting-a-project)).
 
 ## Fetching credentials from a product backend
 

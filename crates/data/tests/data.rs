@@ -638,6 +638,51 @@ async fn kv_lifecycle(db: PgPool) {
     assert_eq!(mine["keys"], 3);
 }
 
+/// A deleted project's files and unfinished uploads go; another's, whose name starts alike, stay.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_deleted_projects_files_go(db: PgPool) {
+    use floor_data::blob;
+
+    if s3_env().is_none() {
+        eprintln!("S3_* not set; skipping");
+        return;
+    }
+    let s = test_state(&db);
+    let slug = project(&db).await;
+    let other = format!("{slug}-2");
+    let input = CreateProject {
+        slug: other.clone(),
+        name: "Another".into(),
+        hostnames: vec![],
+    };
+    floor_core::projects::create(&db, input).await.unwrap();
+    for project in [&slug, &other] {
+        for key in ["a.txt", "photos/b.txt"] {
+            blob::put_bytes(&s, project, key, b"x".to_vec(), "text/plain")
+                .await
+                .unwrap();
+        }
+    }
+    let part = serde_json::from_value(json!({ "key": "clip.mp4", "size": 5 * 1024 * 1024 }));
+    let up = blob::create_multipart(&s, &slug, part.unwrap())
+        .await
+        .unwrap();
+
+    floor_core::projects::delete(&db, &slug).await.unwrap();
+    let due = floor_core::projects::leftovers(&db).await.unwrap();
+    let uploads = &due[0].leftovers.uploads;
+    assert_eq!(uploads, &[(up.upload_id, "clip.mp4".to_owned())]);
+    assert_eq!(blob::forget_project(&s, &slug, uploads).await.unwrap(), 2);
+    // Done over (floord was restarted half way): nothing left, and no error.
+    assert_eq!(blob::forget_project(&s, &slug, uploads).await.unwrap(), 0);
+    // Never the whole bucket.
+    assert!(blob::forget_project(&s, "", &[]).await.is_err());
+
+    let kept = blob::list(&s, &other, None, None, None).await.unwrap();
+    assert_eq!(kept.objects.len(), 2);
+    assert_eq!(blob::forget_project(&s, &other, &[]).await.unwrap(), 2);
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn blob_uploads_and_lifecycle(db: PgPool) {
     if s3_env().is_none() {

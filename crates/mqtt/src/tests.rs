@@ -227,6 +227,45 @@ async fn retained_and_cleared() {
 }
 
 #[tokio::test]
+async fn a_deleted_projects_devices_and_messages_go() {
+    let (b, port, _) = broker().await;
+    // `sl-2` starts like `sl` and isn't it.
+    for topic in ["sl/GW-1/config", "sl/GW-9/config", "sl-2/GW-1/config"] {
+        b.publish(topic, Bytes::from_static(b"v1"), 1, true)
+            .await
+            .unwrap();
+    }
+    let mut o = MqttOptions::new("gw1", "127.0.0.1", port);
+    o.set_credentials("sl:GW-1", "ok");
+    o.set_clean_session(false);
+    o.set_last_will(LastWill::new(
+        "sl/GW-1/status",
+        "offline",
+        QoS::AtLeastOnce,
+        true,
+    ));
+    let (gw, mut el) = AsyncClient::new(o, 8);
+    connect(&mut el).await.unwrap();
+    gw.subscribe("sl/GW-1/#", QoS::AtLeastOnce).await.unwrap();
+    let _ = received(&mut el, Duration::from_millis(200)).await;
+    let (_other, mut other) = client(port, "gw1", "sl-2:GW-1", "ok");
+    connect(&mut other).await.unwrap();
+
+    b.forget_project("sl").await.unwrap();
+
+    assert_eq!(b.connected_usernames(), ["sl-2:GW-1"]);
+    let st = b.inner.state.lock().unwrap();
+    assert_eq!(
+        st.retained.keys().collect::<Vec<_>>(),
+        ["sl-2/GW-1/config"],
+        "the will it left goes too"
+    );
+    assert!(st.sessions.keys().all(|k| k.starts_with("sl-2:")));
+    assert_eq!(st.subs.len(), 0);
+    assert_eq!(st.retained_bytes, "sl-2/GW-1/config".len() + 2);
+}
+
+#[tokio::test]
 async fn will_presence_and_takeover() {
     let (b, port, heard) = broker().await;
     let (watcher, mut wel) = client(port, "ops", "floor-test", "ok");

@@ -1,4 +1,5 @@
 use floor::api::{CreateEnvironment, CreateProject, Project, UpdateProject};
+use serde::Deserialize;
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -238,48 +239,167 @@ pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
     if let Err(e) = crate::meter::flush(db).await {
         tracing::warn!(error = %e, "usage counts not written before a project was deleted");
     }
-    // Its files, retained MQTT messages, logs and backend tokens go by the slug, so the slug
-    // stays with the team that had it.
-    let done = sqlx::query(
-        "WITH gone AS (DELETE FROM core.projects WHERE slug = $1 RETURNING slug, org_id)
-         INSERT INTO core.retired_slugs (slug, org_id) SELECT slug, org_id FROM gone
-         ON CONFLICT (slug) DO UPDATE SET org_id = excluded.org_id, retired_at = now()",
-    )
-    .bind(slug)
-    .execute(db)
-    .await
-    .map_err(|e| match &e {
-        // Data the project still owns (its database or cache) holds it in place.
-        sqlx::Error::Database(d) if d.code().as_deref() == Some("23503") => Error::conflict(
-            format!("project {slug:?} still has a database or cache; delete those first"),
-        ),
-        _ => e.into(),
-    })?;
-    if done.rows_affected() == 0 {
+    let mut tx = db.begin().await?;
+    // Locked, so nothing is deployed or uploaded between here and the deletion.
+    let id: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM core.projects WHERE slug = $1 FOR UPDATE")
+            .bind(slug)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(id) = id else {
         return Err(Error::not_found(format!("project {slug:?} not found")));
-    }
+    };
+    sqlx::query("SELECT 1 FROM deploys.targets WHERE project_id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    // Its files, retained MQTT messages, logs and backend tokens go by the slug, so the slug
+    // stays with the team that had it, and nobody uses it until what's left is cleared
+    // ([`leftovers`]).
+    sqlx::query(
+        "INSERT INTO core.retired_slugs AS r (slug, org_id, leftovers, clean_again_at)
+         SELECT p.slug, p.org_id,
+                jsonb_build_object(
+                    'apps', (SELECT coalesce(jsonb_agg(d.id), '[]') FROM deploys.deployments d
+                               JOIN deploys.targets t ON t.id = d.target_id
+                              WHERE t.project_id = p.id AND t.kind = 'app'),
+                    'uploads', (SELECT coalesce(jsonb_agg(jsonb_build_array(u.upload_id, u.key)), '[]')
+                                  FROM data.blob_uploads u WHERE u.project_id = p.id)),
+                greatest(now() + interval '1 hour',
+                         (SELECT max(expires_at) FROM data.blob_reservations b WHERE b.project_id = p.id))
+           FROM core.projects p WHERE p.id = $1
+         ON CONFLICT (slug) DO UPDATE
+            SET org_id = excluded.org_id, retired_at = now(), leftovers = excluded.leftovers,
+                cleaned_at = NULL,
+                clean_again_at = greatest(excluded.clean_again_at, r.clean_again_at)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM core.projects WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| match &e {
+            // Data the project still owns (its database or cache) holds it in place.
+            sqlx::Error::Database(d) if d.code().as_deref() == Some("23503") => Error::conflict(
+                format!("project {slug:?} still has a database or cache; delete those first"),
+            ),
+            _ => e.into(),
+        })?;
+    tx.commit().await?;
     tracing::info!(%slug, "project deleted");
     Ok(())
 }
 
+/// What a deleted project left outside Postgres and isn't found by its slug.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Leftovers {
+    /// Its apps' deployments: each may run, and has a folder and an environment file.
+    pub apps: Vec<Uuid>,
+    /// Uploads in parts that were never finished: their ids, and their files' keys.
+    pub uploads: Vec<(String, String)>,
+}
+
+/// A deleted project whose leftovers are due to be cleared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deleted {
+    pub slug: String,
+    pub leftovers: Leftovers,
+    /// Cleared once already: this is for what came after, over an upload link that still worked
+    /// or from a deploy that was under way.
+    pub again: bool,
+}
+
+/// The deleted projects to clear now, the longest deleted first. None whose slug is in use.
+pub async fn leftovers(db: &PgPool) -> Result<Vec<Deleted>> {
+    // The release before this one didn't hold a slug back until it was cleaned, so a project
+    // may have it: what goes by the slug is that project's.
+    sqlx::query(
+        "UPDATE core.retired_slugs r
+            SET cleaned_at = coalesce(cleaned_at, now()), clean_again_at = NULL
+          WHERE (cleaned_at IS NULL OR clean_again_at < now())
+            AND EXISTS (SELECT 1 FROM core.projects p WHERE p.slug = r.slug)",
+    )
+    .execute(db)
+    .await?;
+    // A second time starts like the first: from here the slug is held back again. The row is
+    // locked first, so a project being made with this slug is either seen here or refused.
+    let mut tx = db.begin().await?;
+    let again: Vec<String> = sqlx::query_scalar(
+        "SELECT slug FROM core.retired_slugs
+          WHERE cleaned_at IS NOT NULL AND clean_again_at < now() FOR UPDATE",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if !again.is_empty() {
+        sqlx::query(
+            "UPDATE core.retired_slugs r SET cleaned_at = NULL
+              WHERE slug = ANY($1)
+                AND NOT EXISTS (SELECT 1 FROM core.projects p WHERE p.slug = r.slug)",
+        )
+        .bind(&again)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    let rows: Vec<(String, sqlx::types::Json<Leftovers>, bool)> = sqlx::query_as(
+        "SELECT slug, leftovers, coalesce(clean_again_at < now(), false) FROM core.retired_slugs r
+          WHERE cleaned_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM core.projects p WHERE p.slug = r.slug)
+          ORDER BY retired_at",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(slug, l, again)| Deleted {
+            slug,
+            leftovers: l.0,
+            again,
+        })
+        .collect())
+}
+
+/// Nothing is left of `d`: its team may use the slug again.
+pub async fn cleaned(db: &PgPool, d: &Deleted) -> Result<()> {
+    sqlx::query(
+        "UPDATE core.retired_slugs
+            SET cleaned_at = now(),
+                leftovers = CASE WHEN $2 THEN '{}' ELSE leftovers END,
+                clean_again_at = CASE WHEN $2 THEN NULL ELSE clean_again_at END
+          WHERE slug = $1",
+    )
+    .bind(&d.slug)
+    .bind(d.again)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Refuses a slug that a deleted project of another team had: what that project left behind goes
-/// by its slug. The team that had it may take it back. Runs after the insert, so it sees a
-/// deletion the insert waited for.
+/// by its slug. The team that had it may take it back, once what was left is cleared. Runs after
+/// the insert, so it sees a deletion the insert waited for.
 async fn not_retired(tx: &mut Transaction<'_, Postgres>, id: Uuid, slug: &str) -> Result<()> {
-    let anothers: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM core.retired_slugs r JOIN core.projects p ON p.id = $1
-                         WHERE r.slug = $2 AND r.org_id IS DISTINCT FROM p.org_id)",
+    let retired: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT r.org_id IS DISTINCT FROM p.org_id, r.cleaned_at IS NOT NULL
+           FROM core.retired_slugs r JOIN core.projects p ON p.id = $1
+          WHERE r.slug = $2 FOR SHARE OF r",
     )
     .bind(id)
     .bind(slug)
-    .fetch_one(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    if anothers {
-        return Err(Error::conflict(format!(
+    match retired {
+        Some((true, _)) => Err(Error::conflict(format!(
             "{slug} was the name of a project that was deleted; pick another"
-        )));
+        ))),
+        Some((false, false)) => Err(Error::conflict(format!(
+            "a project named {slug} was just deleted and its files are still being removed; try again in a minute"
+        ))),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 async fn insert_hostnames(
