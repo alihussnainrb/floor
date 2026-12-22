@@ -47,7 +47,7 @@ export interface NavGroup {
 
 /**
  * The project pages a customer can open: those that read only the project's own API
- * (`/v1/projects/{slug}/…`). Email domains (Floor's relay) stay super admins' for now.
+ * (`/v1/projects/{slug}/…`). Email domains (Floor's relay) are Floor's own team's for now.
  */
 const CUSTOMER_PAGES = new Set([
   '',
@@ -85,7 +85,7 @@ const CUSTOMER_PAGES = new Set([
 
 /**
  * `root` is the project an environment belongs to: its Environments page lives there. A
- * customer (`customer`) sees only the pages that work for them.
+ * customer (`customer`) sees only the pages that work for them; Floor's own team sees all.
  */
 export function projectGroups(slug: string, root = slug, customer = false): NavGroup[] {
   const all = allProjectGroups(slug, root)
@@ -191,6 +191,7 @@ export const floorGroups: NavGroup[] = [
   { id: 'early', section: 'Accounts', label: 'Early access', icon: InboxIcon, items: [{ label: 'Early access', to: paths.earlyAccess }] },
   { id: 'people', label: 'People', icon: UserIcon, items: [{ label: 'People', to: paths.people, end: true }] },
   { id: 'teams', label: 'Teams', icon: UsersIcon, items: [{ label: 'Teams', to: paths.orgs }] },
+  { id: 'super-users', label: 'Super users', icon: ShieldIcon, items: [{ label: 'Super users', to: paths.superUsers }] },
   { id: 'gateway', section: 'Floor', label: 'Domains', icon: GlobeIcon, items: [{ label: 'Domains', to: paths.gateway }] },
   { id: 'feedback', label: 'Feedback', icon: MessageSquareIcon, items: [{ label: 'Feedback', to: paths.featureRequests }] },
   { id: 'backups', label: 'Backups', icon: ArchiveIcon, items: [{ label: 'Backups', to: paths.backups }] },

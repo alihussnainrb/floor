@@ -7,7 +7,7 @@
 //! floor server status
 //! ```
 //!
-//! `install` asks for what Floor needs so every part works: the hostname, the first super admin,
+//! `install` asks for what Floor needs so every part works: the hostname, the first super user,
 //! and the optional parts with what they need (email through an SMTP relay, passkeys, GitHub
 //! sign-in, an AI provider). What's skipped stays off; sign-in is then email and password. The
 //! same answers can come from a file (`--config floor-server.toml`, see [`Setup`]) for an
@@ -60,7 +60,7 @@ pub struct InstallArgs {
     /// floord's public hostname, e.g. floor.example.com.
     #[arg(long)]
     host: Option<String>,
-    /// The first super admin's email (their password: asked, or FLOOR_ADMIN_PASSWORD).
+    /// The first super user's email (their password: asked, or FLOOR_ADMIN_PASSWORD).
     #[arg(long)]
     admin_email: Option<String>,
     /// Their name (default: the email's part before @).
@@ -100,7 +100,7 @@ struct ReleaseArgs {
 /// ```toml
 /// host = "floor.example.com"
 ///
-/// [admin]                  # the first super admin
+/// [admin]                  # the first super user
 /// email = "you@example.com"
 /// name = "You"
 /// password = "…"           # or FLOOR_ADMIN_PASSWORD
@@ -288,7 +288,9 @@ fn ask(s: &mut Setup) -> anyhow::Result<()> {
     let host = s.host.clone().unwrap_or_default();
 
     if s.admin.is_none() {
-        println!("\nThe first super admin, who signs in to the console with email and password.");
+        println!(
+            "\nThe first super user. This email and password sign in to the admin panel (with an authenticator app, set up the first time) and to the console, for the projects."
+        );
         loop {
             let email = line("Email: ", "")?;
             if good_email(&email) {
@@ -397,10 +399,10 @@ fn check(s: &mut Setup, installed: bool) -> anyhow::Result<()> {
         }
         let n = a.password.as_deref().map_or(0, |p| p.chars().count());
         if n == 0 {
-            bail!("the super admin needs a password: FLOOR_ADMIN_PASSWORD, or run on a terminal");
+            bail!("the super user needs a password: FLOOR_ADMIN_PASSWORD, or run on a terminal");
         }
         if !(10..=200).contains(&n) {
-            bail!("the super admin's password needs 10 to 200 characters");
+            bail!("the super user's password needs 10 to 200 characters");
         }
     }
     if let Some(e) = &s.email {
@@ -442,7 +444,7 @@ async fn configure(s: &Setup) -> anyhow::Result<()> {
     let (env0, conf0) = (env.clone(), conf.clone());
 
     if let Some(a) = &s.admin {
-        // Let's Encrypt's notices about the certificates go to the super admin.
+        // Let's Encrypt's notices about the certificates go to the super user.
         conf = set_key(
             &conf,
             "gateway.acme",

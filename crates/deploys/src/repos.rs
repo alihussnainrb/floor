@@ -39,6 +39,18 @@ pub async fn team_has(s: &DeploysState, slug: &str, repository: &str) -> Result<
     .await?)
 }
 
+/// Whether `slug` is Floor's own team's project: what Floor's GitHub App reads is theirs to link.
+pub async fn is_floors(s: &DeploysState, slug: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+           SELECT 1 FROM core.projects p JOIN identity.orgs o ON o.id = p.org_id
+            WHERE p.slug = $1 AND o.slug = 'floor')",
+    )
+    .bind(slug)
+    .fetch_one(&s.db)
+    .await?)
+}
+
 pub async fn link(s: &DeploysState, slug: &str, input: LinkRepo) -> Result<LinkedRepo> {
     let repository = check_repo(&input.repository)?;
     let branch = input.production_branch.trim();

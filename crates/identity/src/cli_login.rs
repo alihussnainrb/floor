@@ -288,18 +288,15 @@ struct Info {
 /// make more tokens).
 fn who(p: &Principal) -> Result<(Uuid, String)> {
     match p {
-        Principal::Operator {
-            user_id,
-            email,
-            via_token: false,
-            ..
-        }
-        | Principal::Member {
+        Principal::Member {
             user_id,
             email,
             via_token: false,
             ..
         } => Ok((*user_id, email.clone())),
+        Principal::Operator { .. } => Err(Error::forbidden(
+            "`floor login` is for customer accounts; super users make a token in the admin panel",
+        )),
         _ => Err(Error::forbidden(
             "sign in to the console with your own account to sign the CLI in",
         )),

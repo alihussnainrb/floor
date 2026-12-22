@@ -87,6 +87,14 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
     .bind(hw)
     .fetch_optional(&mut *tx)
     .await?;
+    // A Free team at its cap of devices takes no new ones (a device it has may re-claim).
+    if existing
+        .as_ref()
+        .is_none_or(|(_, status, _, _)| status == "revoked")
+        && floor_core::meter::stopped(&input.project, "active_devices")
+    {
+        return Err(floor_core::meter::stopped_error("devices"));
+    }
     let same_key = existing.as_ref().is_some_and(|(_, _, key, _)| *key == sec1);
     let has_code = existing
         .as_ref()

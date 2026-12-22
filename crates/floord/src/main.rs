@@ -36,6 +36,23 @@ enum Command {
     Migrate,
     /// Print a new random master key for `security.master_key`.
     Keygen,
+    /// A one-time link into the admin panel, made on the server itself: for the first super
+    /// user, or one who can't sign in any more.
+    Superuser {
+        /// Their email. They're added if they aren't a super user yet (with `--name`).
+        email: String,
+        /// Their name, when adding them.
+        #[arg(long)]
+        name: Option<String>,
+        /// They lost their phone: also drop their authenticator app and passkeys, and sign them
+        /// out everywhere. The link sets a new one up.
+        #[arg(long)]
+        forget_authenticator: bool,
+        /// Add them with the password on standard input instead of printing a link (the
+        /// installer). Someone who is a super user already is left as they are.
+        #[arg(long, requires = "name", conflicts_with = "forget_authenticator")]
+        password_stdin: bool,
+    },
 }
 
 #[tokio::main]
@@ -54,7 +71,73 @@ async fn main() -> anyhow::Result<()> {
             telemetry::init_logging(&cfg.log);
             serve(cfg).await
         }
+        Command::Superuser {
+            email,
+            name,
+            forget_authenticator,
+            password_stdin,
+        } => {
+            let cfg = Config::load(cli.config.as_deref())?;
+            if let (true, Some(name)) = (password_stdin, &name) {
+                return install_superuser(&cfg, &email, name).await;
+            }
+            superuser(&cfg, &email, name.as_deref(), forget_authenticator).await
+        }
     }
+}
+
+async fn install_superuser(cfg: &Config, email: &str, name: &str) -> anyhow::Result<()> {
+    let password = std::io::read_to_string(std::io::stdin()).context("reading the password")?;
+    let password = password.trim_end_matches(['\r', '\n']).to_owned();
+    let db = connect(cfg).await?;
+    let made = floor_identity::superusers::install(&db, email, name, password)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    if made {
+        println!(
+            "super user {email} made: sign in at {}/admin/login",
+            admin_origin(cfg)
+        );
+    } else {
+        println!("{email} is a super user already: left as they are");
+    }
+    Ok(())
+}
+
+/// Where the admin panel is.
+fn admin_origin(cfg: &Config) -> &str {
+    cfg.server
+        .admin_url
+        .as_deref()
+        .unwrap_or(&cfg.server.public_url)
+        .trim_end_matches('/')
+}
+
+/// Prints the link, and nothing else, on standard output: a script can read it.
+async fn superuser(
+    cfg: &Config,
+    email: &str,
+    name: Option<&str>,
+    forget_authenticator: bool,
+) -> anyhow::Result<()> {
+    let db = connect(cfg).await?;
+    let made = floor_identity::superusers::recover(&db, email, name, forget_authenticator)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    eprintln!(
+        "{} Open this once, before {}, to choose a password:",
+        if made.created {
+            "Super user added."
+        } else {
+            "They are a super user already."
+        },
+        made.expires_at
+            .truncate_to_second()
+            .format(&time::format_description::well_known::Rfc3339)
+            .context("formatting a time")?,
+    );
+    println!("{}{}", admin_origin(cfg), made.path);
+    Ok(())
 }
 
 async fn serve(cfg: Config) -> anyhow::Result<()> {
@@ -613,8 +696,7 @@ async fn connect(cfg: &Config) -> anyhow::Result<sqlx::PgPool> {
 }
 
 async fn migrate(db: &sqlx::PgPool) -> anyhow::Result<()> {
-    floor_core::MIGRATOR
-        .run(db)
+    floor_core::migrate(db)
         .await
         .context("running migrations")?;
     tracing::info!("migrations up to date");
