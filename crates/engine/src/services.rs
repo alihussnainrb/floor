@@ -1,7 +1,10 @@
 //! What a backend's calls do: Floor's modules, in process, for the backend's own project.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use floor::api::{
     ChatRequest, Claim, CreateCamera, CreateClaimCodes, CreateLease, DeviceClaim,
@@ -24,6 +27,8 @@ pub struct ClaimedJob {
     pub job: JobRef,
     pub json: String,
     pub attempt: u32,
+    /// Its queue won't retry it if this attempt fails.
+    pub last: bool,
 }
 
 /// How long a backend has for a job before its queue gives it to someone else.
@@ -36,10 +41,51 @@ pub trait Services: Send + Sync + 'static {
     /// there's no realtime hub.
     fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>>;
 
-    /// The project's events as they happen: (`message.status`, its data as JSON). `None`
-    /// when nothing emits them.
-    fn project_events(&self, _project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
+    /// The project's events as they happen. `None` when nothing emits them.
+    fn project_events(
+        &self,
+        _project: &str,
+    ) -> Option<mpsc::UnboundedReceiver<crate::ProjectEvent>> {
         None
+    }
+
+    /// The organizations (slugs) of those of `devices` that are in one, from the registry.
+    fn device_orgs<'a>(
+        &'a self,
+        _who: &'a Who,
+        _devices: &'a [String],
+    ) -> BoxFut<'a, Result<HashMap<String, String>, String>> {
+        Box::pin(async { Ok(HashMap::new()) })
+    }
+
+    /// The id of one of the project's organizations, by its id or slug.
+    fn org_id<'a>(&'a self, _who: &'a Who, org: &'a str) -> BoxFut<'a, Result<String, String>> {
+        Box::pin(async move { Ok(org.to_owned()) })
+    }
+
+    /// The public keys Floor signs tokens with, as a JWKS document.
+    fn jwks(&self) -> BoxFut<'_, Result<Value, String>> {
+        Box::pin(async { Ok(json!({ "keys": [] })) })
+    }
+
+    /// Adds a job, as [`Call::Enqueue`] does but with everything the API takes; its id.
+    fn enqueue<'a>(
+        &'a self,
+        who: &'a Who,
+        queue: &'a str,
+        job: Enqueue,
+    ) -> BoxFut<'a, Result<String, String>> {
+        Box::pin(async move {
+            let call = Call::Enqueue {
+                queue: queue.to_owned(),
+                json: job.payload.to_string(),
+                delay_secs: job.delay_secs,
+            };
+            match self.call(who, call).await? {
+                Reply::Job { id } => Ok(id),
+                _ => Ok(String::new()),
+            }
+        })
     }
 
     /// Up to `limit` ready jobs from `queue`, waiting a while for one.
@@ -101,6 +147,23 @@ pub trait Services: Send + Sync + 'static {
     ) -> BoxFut<'a, ()> {
         Box::pin(async {})
     }
+
+    /// Fails the job for good: its handler refused it, so trying again won't help.
+    fn reject_job<'a>(&'a self, project: &'a str, job: JobRef, why: String) -> BoxFut<'a, ()> {
+        self.finish_job(project, job, Some(why))
+    }
+
+    /// Hands the job back to its queue as if it hadn't been claimed (nothing could run it), to
+    /// be claimed again after `after`.
+    fn release_job<'a>(
+        &'a self,
+        project: &'a str,
+        job: JobRef,
+        _after: Duration,
+        why: String,
+    ) -> BoxFut<'a, ()> {
+        self.finish_job(project, job, Some(why))
+    }
 }
 
 /// floord's modules.
@@ -116,6 +179,33 @@ pub struct FloorServices {
     pub webhooks: Option<floor_webhooks::WebhooksState>,
     /// Each project's own users (`cx.grant`, `cx.person`, `cx.disable_person`).
     pub auth: Option<floor_auth::AuthState>,
+    pub orgs: OrgNames,
+}
+
+/// Organizations' slugs by id, kept for a minute: every device event names its device's.
+#[derive(Default)]
+pub struct OrgNames(Mutex<HashMap<String, (String, Instant)>>);
+
+impl OrgNames {
+    const KEEP: Duration = Duration::from_secs(60);
+    const MOST: usize = 10_000;
+
+    fn get(&self, id: &str) -> Option<String> {
+        let all = self.0.lock().expect("org names");
+        all.get(id)
+            .filter(|(_, at)| at.elapsed() < Self::KEEP)
+            .map(|(slug, _)| slug.clone())
+    }
+
+    fn put(&self, id: String, slug: String) {
+        let mut all = self.0.lock().expect("org names");
+        if all.len() >= Self::MOST {
+            all.retain(|_, (_, at)| at.elapsed() < Self::KEEP);
+        }
+        if all.len() < Self::MOST {
+            all.insert(id, (slug, Instant::now()));
+        }
+    }
 }
 
 /// A person's access, as a backend gives it (`floor::Access`).
@@ -1002,7 +1092,128 @@ impl Services for FloorServices {
         Some(self.realtime.hub.subscribe(project))
     }
 
-    fn project_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
+    fn device_orgs<'a>(
+        &'a self,
+        who: &'a Who,
+        devices: &'a [String],
+    ) -> BoxFut<'a, Result<HashMap<String, String>, String>> {
+        Box::pin(async move {
+            let hub = &self.realtime.hub;
+            if !hub.knows_device_orgs() {
+                // Just started: the hub hasn't read them yet, and "no organization" would be
+                // wrong for devices that have one.
+                let rows: Vec<(String, String)> = sqlx::query_as(
+                    "SELECT d.hardware_id, o.slug FROM devices.devices d
+                       JOIN auth.orgs o ON o.id = d.org_id
+                      WHERE d.project_id = $1 AND d.hardware_id = ANY($2)",
+                )
+                .bind(who.project_id)
+                .bind(devices)
+                .fetch_all(&self.db)
+                .await
+                .map_err(|e| msg(e.into()))?;
+                return Ok(rows.into_iter().collect());
+            }
+            // The hub hears of a move at once; only the organizations' names are kept a while.
+            let ids: Vec<(&String, String)> = devices
+                .iter()
+                .filter_map(|d| Some((d, hub.device_org(&who.project, d)?.to_string())))
+                .collect();
+            let mut names: HashMap<&str, String> = HashMap::new();
+            let mut unknown: Vec<uuid::Uuid> = Vec::new();
+            for (_, id) in &ids {
+                if names.contains_key(id.as_str()) {
+                    continue;
+                }
+                match self.orgs.get(id) {
+                    Some(slug) => {
+                        names.insert(id, slug);
+                    }
+                    None => unknown.extend(id.parse::<uuid::Uuid>()),
+                }
+            }
+            if !unknown.is_empty() {
+                unknown.sort_unstable();
+                unknown.dedup();
+                let rows: Vec<(uuid::Uuid, String)> =
+                    sqlx::query_as("SELECT id, slug FROM auth.orgs WHERE id = ANY($1)")
+                        .bind(&unknown)
+                        .fetch_all(&self.db)
+                        .await
+                        .map_err(|e| msg(e.into()))?;
+                for (id, slug) in rows {
+                    self.orgs.put(id.to_string(), slug.clone());
+                    if let Some((_, key)) = ids.iter().find(|(_, i)| *i == id.to_string()) {
+                        names.insert(key, slug);
+                    }
+                }
+            }
+            Ok(ids
+                .iter()
+                .filter_map(|(d, id)| Some(((*d).clone(), names.get(id.as_str())?.clone())))
+                .collect())
+        })
+    }
+
+    fn org_id<'a>(&'a self, who: &'a Who, org: &'a str) -> BoxFut<'a, Result<String, String>> {
+        Box::pin(async move {
+            floor_devices::registry::org_id(&self.db, who.project_id, org)
+                .await
+                .map(|id| id.to_string())
+                .map_err(msg)
+        })
+    }
+
+    fn jwks(&self) -> BoxFut<'_, Result<Value, String>> {
+        Box::pin(async { floor_identity::keys::jwks(&self.db).await.map_err(msg) })
+    }
+
+    fn enqueue<'a>(
+        &'a self,
+        who: &'a Who,
+        queue: &'a str,
+        job: Enqueue,
+    ) -> BoxFut<'a, Result<String, String>> {
+        Box::pin(async move {
+            let jobs = self.jobs.as_ref().ok_or("queues aren't available")?;
+            floor_jobs::queues::enqueue(jobs, &who.project, queue, job)
+                .await
+                .map(|e| e.job.id.to_string())
+                .map_err(msg)
+        })
+    }
+
+    fn reject_job<'a>(&'a self, project: &'a str, job: JobRef, why: String) -> BoxFut<'a, ()> {
+        Box::pin(async move {
+            let Some(jobs) = &self.jobs else { return };
+            if let Err(e) = floor_jobs::queues::reject(jobs, project, job.id, job.lease, &why).await
+            {
+                tracing::warn!(project, job = %job.id, queue = %job.queue, error = %e, "failing a refused job failed");
+            }
+        })
+    }
+
+    fn release_job<'a>(
+        &'a self,
+        project: &'a str,
+        job: JobRef,
+        after: Duration,
+        why: String,
+    ) -> BoxFut<'a, ()> {
+        Box::pin(async move {
+            let Some(jobs) = &self.jobs else { return };
+            if let Err(e) =
+                floor_jobs::queues::release(jobs, project, job.id, job.lease, after, &why).await
+            {
+                tracing::warn!(project, job = %job.id, queue = %job.queue, error = %e, "handing a job back to its queue failed");
+            }
+        })
+    }
+
+    fn project_events(
+        &self,
+        project: &str,
+    ) -> Option<mpsc::UnboundedReceiver<crate::ProjectEvent>> {
         let mut live = self.webhooks.as_ref()?.listen();
         let (tx, rx) = mpsc::unbounded_channel();
         let project = project.to_owned();
@@ -1010,7 +1221,8 @@ impl Services for FloorServices {
             loop {
                 match live.recv().await {
                     Ok(e) if e.project == project => {
-                        if tx.send((e.kind.clone(), e.data.to_string())).is_err() {
+                        let e = crate::ProjectEvent::new(e.id, e.kind.clone(), e.at, &e.data);
+                        if tx.send(e).is_err() {
                             break;
                         }
                     }
@@ -1130,6 +1342,7 @@ impl Services for FloorServices {
                     },
                     json: j.payload.to_string(),
                     attempt: j.attempt.max(1) as u32,
+                    last: j.attempt >= j.max_attempts,
                 })
                 .collect())
         })

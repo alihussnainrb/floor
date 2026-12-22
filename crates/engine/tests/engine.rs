@@ -8,7 +8,7 @@ use base64::Engine as _;
 use floor::link::{Call, Client, Error, Hello, Incoming, Reply, Trigger, TriggerSpec, VERSION};
 use floor_core::SecretBox;
 use floor_engine::services::BoxFut;
-use floor_engine::{ClaimedJob, EngineConfig, EngineState, JobRef, Services, Who};
+use floor_engine::{ClaimedJob, EngineConfig, EngineState, JobRef, ProjectEvent, Services, Who};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -17,7 +17,7 @@ use uuid::Uuid;
 struct Fake {
     calls: Mutex<Vec<(String, Call)>>,
     devices: Mutex<HashMap<String, mpsc::UnboundedReceiver<(String, String)>>>,
-    events: Mutex<HashMap<String, mpsc::UnboundedReceiver<(String, String)>>>,
+    events: Mutex<HashMap<String, mpsc::UnboundedReceiver<ProjectEvent>>>,
     /// Jobs waiting in the fake queue, and how each finished: (id, error).
     jobs: Mutex<VecDeque<ClaimedJob>>,
     finished: Mutex<Vec<(Uuid, Option<String>)>>,
@@ -85,7 +85,7 @@ impl Services for Fake {
         self.devices.lock().unwrap().remove(project)
     }
 
-    fn project_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
+    fn project_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<ProjectEvent>> {
         self.events.lock().unwrap().remove(project)
     }
 
@@ -127,6 +127,7 @@ fn job(n: u32) -> ClaimedJob {
         },
         json: format!(r#"{{"n":{n}}}"#),
         attempt: 1,
+        last: false,
     }
 }
 
@@ -509,11 +510,14 @@ async fn project_events_arrive_for_the_types_asked_for() {
     c.ready().await.unwrap();
     settle().await;
 
-    tx.send(("alert.fired".into(), r#"{"rule":"cpu"}"#.into()))
+    let event = |kind: &str, data: serde_json::Value| {
+        ProjectEvent::new(Uuid::now_v7(), kind, time::OffsetDateTime::now_utc(), &data)
+    };
+    tx.send(event("alert.fired", serde_json::json!({ "rule": "cpu" })))
         .unwrap();
-    tx.send((
-        "message.received".into(),
-        r#"{"channel":"sms","text":"hi"}"#.into(),
+    tx.send(event(
+        "message.received",
+        serde_json::json!({ "channel": "sms", "text": "hi" }),
     ))
     .unwrap();
     let Incoming::Trigger { trigger, .. } = next(&mut rx).await else {

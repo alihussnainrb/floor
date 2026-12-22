@@ -263,6 +263,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             media: Some(media.clone()),
             webhooks: Some(webhooks.clone()),
             auth: Some(auth.clone()),
+            orgs: floor_engine::services::OrgNames::default(),
         }),
         floor_engine::EngineConfig::new(
             cfg.engine
