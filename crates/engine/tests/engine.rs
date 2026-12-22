@@ -23,6 +23,8 @@ struct Fake {
     finished: Mutex<Vec<(Uuid, Option<String>)>>,
     realtime: Mutex<HashMap<String, tokio::sync::broadcast::Sender<Arc<floor_realtime::hub::Msg>>>>,
     channels: Mutex<Vec<(String, Vec<floor_engine::ChannelSpec>)>>,
+    /// Projects deleted since their tokens were made.
+    deleted: Mutex<Vec<Uuid>>,
 }
 
 impl Fake {
@@ -58,6 +60,10 @@ impl Services for Fake {
                 _ => Ok(Reply::Done),
             }
         })
+    }
+
+    fn is_project<'a>(&'a self, _project: &'a str, id: Uuid) -> BoxFut<'a, Result<bool, String>> {
+        Box::pin(async move { Ok(!self.deleted.lock().unwrap().contains(&id)) })
     }
 
     fn sync_channels<'a>(
@@ -292,6 +298,36 @@ async fn bad_tokens_and_filters_are_refused() {
         .err()
         .unwrap();
     assert!(matches!(e, Error::Refused(_)), "{e:?}");
+
+    // A token ends with its project, whoever has the project's name now.
+    w.fake.deleted.lock().unwrap().push(w.project_id);
+    let e = w
+        .backend(w.token("sac", None), vec![], "x")
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(e, Error::Refused(_)), "{e:?}");
+}
+
+/// The agent on a device opens a shell to whatever address a ring names, so only Floor rings.
+#[tokio::test]
+async fn a_connect_ring_is_not_heard_by_backends() {
+    let w = world(256);
+    let (client, mut rx) = w
+        .backend(
+            w.token("sac", None),
+            vec![TriggerSpec::Mqtt { filter: "#".into() }],
+            "x",
+        )
+        .await
+        .unwrap();
+    client.ready().await.unwrap();
+    settle().await;
+    w.engine
+        .on_mqtt("sac/lamp-1/connect/ring", br#"{"ticket":"t"}"#, false);
+    nothing(&mut rx).await;
+    w.engine.on_mqtt("sac/lamp-1/events", b"{}", false);
+    next(&mut rx).await;
 }
 
 #[tokio::test]

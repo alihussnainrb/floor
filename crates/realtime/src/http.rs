@@ -194,7 +194,7 @@ async fn ws(
         caller(&s, &headers, q.access_token.as_deref(), &slug, Access::Read).await?;
     let who = listener(&s, &principal, token.as_deref(), &slug).await?;
     // A read-only access token listens like a signed-in user: it can't publish either.
-    if let Principal::Operator { user_id, .. } = &principal
+    if let Principal::Operator { user_id, .. } | Principal::Member { user_id, .. } = &principal
         && project_access(
             &s.identity,
             token.as_deref(),
