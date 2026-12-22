@@ -28,6 +28,10 @@ fn app(db: PgPool) -> Router {
     .hosted(true);
     let core = CoreState { db, secrets };
     floor_core::http::router(core)
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -328,7 +332,7 @@ async fn first_super_user_signs_in_with_a_second_factor(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::GET,
-        "/early-access/requests",
+        "/admin/early-access/requests",
         Some(&token),
         None,
     )
@@ -337,9 +341,12 @@ async fn first_super_user_signs_in_with_a_second_factor(db: PgPool) {
     for (method, uri) in [
         (
             Method::POST,
-            format!("/early-access/requests/{}/approve", uuid::Uuid::now_v7()),
+            format!(
+                "/admin/early-access/requests/{}/approve",
+                uuid::Uuid::now_v7()
+            ),
         ),
-        (Method::PUT, "/early-access/mode".to_owned()),
+        (Method::PUT, "/admin/early-access/mode".to_owned()),
     ] {
         let (status, body) = call(
             &app,

@@ -1029,9 +1029,13 @@ async fn connect_pairs_a_person_and_a_device(db: PgPool) {
     let project_api = floor_realtime::connect::project_router(state.clone()).layer(
         axum::middleware::from_fn_with_state(ident.clone(), floor_identity::require_project_caller),
     );
-    let operator_api = floor_identity::http::operator_router(ident.clone()).layer(
-        axum::middleware::from_fn_with_state(ident.clone(), floor_identity::require_operator),
-    );
+    let operator_api = Router::new()
+        .nest("/admin", floor_identity::http::admin_router(ident.clone()))
+        .merge(floor_identity::http::operator_router(ident.clone()))
+        .layer(axum::middleware::from_fn_with_state(
+            ident.clone(),
+            floor_identity::require_operator,
+        ));
     let app = Router::new().nest(
         "/v1",
         project_api

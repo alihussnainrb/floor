@@ -31,7 +31,7 @@ fn app(db: PgPool) -> Router {
         trusted: vec![],
     };
     floor_packages::http::registries(s.clone())
-        .nest("/v1", floor_packages::http::operator_router(s))
+        .nest("/v1/admin", floor_packages::http::admin_router(s))
 }
 
 async fn send(
@@ -224,7 +224,7 @@ async fn binaries_registry(db: PgPool) {
     let (status, body) = send(
         &app,
         Method::GET,
-        "/v1/packages/binaries/floor",
+        "/v1/admin/packages/binaries/floor",
         admin,
         vec![],
     )
@@ -252,7 +252,7 @@ async fn binaries_registry(db: PgPool) {
     // Yanked: the newest falls back to the one before, and the yanked one still downloads.
     let req = Request::builder()
         .method(Method::POST)
-        .uri("/v1/packages/binaries/floor/versions/0.2.0/yank")
+        .uri("/v1/admin/packages/binaries/floor/versions/0.2.0/yank")
         .header("authorization", format!("Bearer {ADMIN}"))
         .header("content-type", "application/json")
         .body(Body::from(json!({"yanked": true}).to_string()))
@@ -313,7 +313,7 @@ fn app_trusting(db: PgPool) -> Router {
         }],
     };
     floor_packages::http::registries(s.clone())
-        .nest("/v1", floor_packages::http::operator_router(s))
+        .nest("/v1/admin", floor_packages::http::admin_router(s))
 }
 
 fn github_token(repository: &str, workflow: &str) -> String {

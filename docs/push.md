@@ -75,7 +75,7 @@ to Messages › Providers.
   - Neither proves the phone showed it; Apple and Google don't report that.
 - **`failed`**: no device took it, or every Expo receipt failed.
 - **Webhooks**: each change is a `message.status` webhook.
-- **Per device**: the message's detail in the console (or `GET /v1/messages/{id}`) lists each
+- **Per device**: the message's detail in the console (or `GET /v1/admin/messages/{id}`) lists each
   device with its kind, its own status and the service's error, such as
   `DeviceNotRegistered`, `MessageTooBig`, `UNREGISTERED` or `BadDeviceToken`.
 

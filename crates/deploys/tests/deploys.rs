@@ -257,7 +257,9 @@ async fn sites_environments_and_rollback(db: PgPool) {
     .unwrap();
     deploys.start().await.unwrap();
 
-    let v1 = floor_deploys::http::operator_router(deploys.clone())
+    let v1 = Router::new()
+        .nest("/admin", floor_deploys::http::admin_router(deploys.clone()))
+        .merge(floor_deploys::http::operator_router(deploys.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
             require_operator,

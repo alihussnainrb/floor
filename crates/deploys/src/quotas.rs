@@ -5,7 +5,7 @@
 //! `deploys.active` rows, idle apps too: they come back on the next request). A deploy that
 //! replaces an app counts the new release instead of the old one. Floor's own team (`floor`)
 //! has no limits. Each team takes floord's `[deploys]` defaults unless a super admin sets its
-//! own (`PUT /v1/orgs/{slug}/app-limits`).
+//! own (`PUT /v1/admin/orgs/{slug}/app-limits`).
 
 use floor_core::{Error, Result};
 use serde::{Deserialize, Serialize};

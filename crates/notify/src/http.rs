@@ -31,14 +31,20 @@ pub fn public_router(state: NotifyState) -> Router {
         .with_state(state)
 }
 
-/// Operator routes; floord wraps them in `require_operator`.
-pub fn operator_router(state: NotifyState) -> Router {
+/// Every project's messages and templates: super users only (`/v1/admin`).
+pub fn admin_router(state: NotifyState) -> Router {
     Router::new()
         .route("/messages", get(all_messages))
         .route("/messages/stats", get(all_stats))
         .route("/messages/{id}", get(any_message))
         .route("/messages/{id}/retry", post(any_retry))
         .route("/templates", get(all_templates))
+        .with_state(state)
+}
+
+/// Operator routes; floord wraps them in `require_operator`.
+pub fn operator_router(state: NotifyState) -> Router {
+    Router::new()
         .route("/email", get(overview))
         .route("/email/domains", post(add_domain))
         .route("/email/domains/{id}", get(get_domain).delete(remove_domain))

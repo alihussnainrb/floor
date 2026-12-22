@@ -32,7 +32,7 @@ fn app(db: PgPool, hooks: WebhooksState) -> Router {
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
     let v1 = floor_core::http::router(CoreState { db, secrets })
-        .merge(floor_webhooks::http::operator_router(hooks))
+        .nest("/admin", floor_webhooks::http::admin_router(hooks))
         .layer(axum::middleware::from_fn_with_state(
             identity,
             require_operator,
@@ -288,7 +288,7 @@ async fn signed_delivery_and_filters(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, all) = call(&app, Method::GET, "/v1/webhooks", json!({})).await;
+    let (_, all) = call(&app, Method::GET, "/v1/admin/webhooks", json!({})).await;
     assert_eq!(all, json!([]));
 }
 
@@ -424,7 +424,7 @@ async fn retries_fail_and_redeliver(db: PgPool) {
     let (_, log) = call(
         &app,
         Method::GET,
-        "/v1/webhooks/deliveries?status=retrying",
+        "/v1/admin/webhooks/deliveries?status=retrying",
         json!({}),
     )
     .await;

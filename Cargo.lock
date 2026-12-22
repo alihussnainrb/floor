@@ -1933,6 +1933,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "hmac",
+ "http-body-util",
  "humantime-serde",
  "metrics",
  "metrics-exporter-prometheus",

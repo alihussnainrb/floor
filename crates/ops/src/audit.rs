@@ -91,13 +91,29 @@ const VERBS: &[&str] = &[
     "silence",
 ];
 
+/// The admin panel's own accounts and their sign-in: `admin.superusers.create`. The rest of
+/// `/v1/admin` is named by what it changes: `users.update`.
+const ADMINS_OWN: &[&str] = &[
+    "sign-in",
+    "sign-out",
+    "links",
+    "mfa",
+    "superusers",
+    "tokens",
+];
+
 /// `releases.rollout.pause` from `POST /v1/projects/{slug}/releases/{id}/rollout/pause`.
 pub fn action(method: &Method, route: &str) -> String {
-    let all: Vec<&str> = route
+    let mut all: Vec<&str> = route
         .trim_start_matches("/v1")
         .split('/')
         .filter(|s| !s.is_empty())
         .collect();
+    if let ["admin", next, ..] = all[..]
+        && !ADMINS_OWN.contains(&next)
+    {
+        all.remove(0);
+    }
     // `projects/{slug}` only scopes the route; `POST /v1/projects` is still projects.create.
     let segs: Vec<&str> = all
         .iter()
@@ -514,7 +530,15 @@ mod tests {
             a(Method::DELETE, "/v1/projects/{slug}/signing-keys/{name}"),
             "signing-keys.delete"
         );
-        assert_eq!(a(Method::PATCH, "/v1/users/{id}"), "users.update");
+        assert_eq!(a(Method::PATCH, "/v1/admin/users/{id}"), "users.update");
+        assert_eq!(
+            a(Method::POST, "/v1/admin/domains/routes"),
+            "domains.routes.create"
+        );
+        assert_eq!(
+            a(Method::PATCH, "/v1/admin/superusers/{id}"),
+            "admin.superusers.update"
+        );
         assert_eq!(a(Method::POST, "/v1/auth/login"), "auth.login");
         assert_eq!(a(Method::POST, "/v1/projects"), "projects.create");
         assert_eq!(a(Method::PATCH, "/v1/projects/{slug}"), "projects.update");
@@ -531,7 +555,7 @@ mod tests {
     fn targets_never_keep_one_time_tokens() {
         let (_, t) = target("/v1/auth/links/{token}", "/v1/auth/links/flk_secret");
         assert_eq!(t, "…");
-        assert!(!skip("/v1/ai/limits/{slug}"));
+        assert!(!skip("/v1/admin/ai/limits/{slug}"));
         assert!(skip("/v1/projects/{slug}/ai/chat"));
     }
 
@@ -542,7 +566,7 @@ mod tests {
         assert!(skip("/v1/projects/{slug}/jobs/{id}/complete"));
         assert!(!skip("/v1/projects/{slug}/blobs/objects/{*key}"));
         assert!(!skip("/v1/projects/{slug}/jobs/{id}/retry"));
-        assert!(!skip("/v1/blobs/scan"));
+        assert!(!skip("/v1/admin/blobs/scan"));
     }
 
     #[test]

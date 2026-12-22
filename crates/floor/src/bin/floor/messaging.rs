@@ -279,7 +279,7 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             status,
             limit,
         } => {
-            let mut path = format!("/v1/messages?limit={limit}");
+            let mut path = format!("/v1/admin/messages?limit={limit}");
             if let Some(p) = &project {
                 path.push_str(&format!("&project={p}"));
             }
@@ -293,7 +293,7 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             message_rows(&list);
         }
         MessagesCmd::Show { id } => {
-            let d: MessageDetail = client.get(&format!("/v1/messages/{id}")).await?;
+            let d: MessageDetail = client.get(&format!("/v1/admin/messages/{id}")).await?;
             if json {
                 return print_json(&d);
             }
@@ -332,14 +332,14 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
         }
         MessagesCmd::Retry { id } => {
             let m: Message = client
-                .post_empty(&format!("/v1/messages/{id}/retry"))
+                .post_empty(&format!("/v1/admin/messages/{id}/retry"))
                 .await?;
             println!("{} queued again", m.id);
         }
         MessagesCmd::Stats { project } => {
             let path = match &project {
-                Some(p) => format!("/v1/messages/stats?project={p}"),
-                None => "/v1/messages/stats".into(),
+                Some(p) => format!("/v1/admin/messages/stats?project={p}"),
+                None => "/v1/admin/messages/stats".into(),
             };
             let s: MessageStats = client.get(&path).await?;
             if json {
@@ -359,7 +359,7 @@ pub async fn templates(client: &Client, cmd: TemplatesCmd, json: bool) -> anyhow
         TemplatesCmd::List { project } => {
             let path = match &project {
                 Some(p) => format!("/v1/projects/{p}/templates"),
-                None => "/v1/templates".into(),
+                None => "/v1/admin/templates".into(),
             };
             let list: Vec<Template> = client.get(&path).await?;
             if json {

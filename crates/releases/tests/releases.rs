@@ -160,7 +160,8 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
     let project_api = floor_releases::http::project_router(rel.clone()).layer(
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
-    let v1 = floor_releases::http::operator_router(rel.clone())
+    let v1 = Router::new()
+        .nest("/admin", floor_releases::http::admin_router(rel.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity,
             require_operator,
@@ -493,7 +494,7 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT, "aborted is final");
 
     // Lists, keys, cleanup.
-    let (_, all) = call(&app, Method::GET, "/v1/releases", Value::Null).await;
+    let (_, all) = call(&app, Method::GET, "/v1/admin/releases", Value::Null).await;
     assert!(
         all.as_array()
             .unwrap()

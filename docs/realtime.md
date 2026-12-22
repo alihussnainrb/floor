@@ -104,13 +104,13 @@ device: **no firmware change is needed for online/offline.** Every minute floord
 with the broker's list of connected clients, so nothing missed lasts more than a minute.
 
 - **Online / offline**, **connected since** and the client's IP are on every device
-  (`GET /v1/devices/{id}`), and changes go out on the `devices` channel.
+  (`GET /v1/admin/devices/{id}`), and changes go out on the `devices` channel.
 - **Last seen** is the last message the device sent (written every 15 s).
 - **Health**: publish a JSON object on `<project>/<device>/health` (every minute is plenty);
   Floor keeps the latest and the console shows it. Known fields get friendly tiles:
   `rssi_dbm`, `uptime_s`, `free_heap_kb`, `temp_c`; any other short fields are shown as they
   are (`firmware`, `lora_switches`, …).
-- **Connection history**: `GET /v1/devices/{id}/connection?hours=24` gives online and offline
+- **Connection history**: `GET /v1/admin/devices/{id}/connection?hours=24` gives online and offline
   stretches, the share of
   time connected and the number of drops. Kept 30 days.
 - **Fleet online**: `GET /v1/projects/{slug}/fleet/online?hours=24` (1-720) gives how many of the

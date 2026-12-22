@@ -37,7 +37,7 @@ pub fn router(state: RealtimeState) -> Router {
 }
 
 /// Operator routes; floord wraps them in `require_operator`.
-pub fn operator_router(state: RealtimeState) -> Router {
+pub fn admin_router(state: RealtimeState) -> Router {
     Router::new()
         .route("/realtime", get(status))
         .with_state(state)

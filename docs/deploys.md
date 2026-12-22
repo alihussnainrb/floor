@@ -341,8 +341,8 @@ version, and an idle unit started again by a request (0.7 s).
 | `GET /v1/github/repositories/{owner}/{name}/branches` | operators | A repository's branches, and which have a `floor.toml` |
 | `GET /v1/github/repositories/{owner}/{name}/floor-toml?branch=main` | operators | That branch's `floor.toml` and what it deploys |
 | `GET /v1/projects/{slug}/deploy-variables`, `PUT/DELETE …/{env}/{name}` | operators | Variables |
-| `GET /v1/deployments`, `GET /v1/repos` | operators | Everything |
-| `GET/PUT /v1/orgs/{team}/app-limits` | operators | A team's limits and what its apps use |
+| `GET /v1/admin/deployments`, `GET /v1/admin/repos` | operators | Everything |
+| `GET/PUT /v1/admin/orgs/{team}/app-limits` | operators | A team's limits and what its apps use |
 
 ## Limits, idle apps and outbound
 
@@ -352,7 +352,7 @@ version, and an idle unit started again by a request (0.7 s).
   `team_cpu`). Every app serving one of the team's projects or environments counts, idle ones
   too; a new release of an app counts instead of the one it replaces. A deploy past them is
   refused (403) and says which limit. Super admins set a team's own limits with
-  `PUT /v1/orgs/{team}/app-limits` (`{"apps": 10, "memory_mb": 4096, "cpu": 4}`; `null` goes
+  `PUT /v1/admin/orgs/{team}/app-limits` (`{"apps": 10, "memory_mb": 4096, "cpu": 4}`; `null` goes
   back to the default) and see them, with what the team uses, at `GET` on the same path. Apps
   already running past new limits keep running. Floor's own team (`floor`) has no limits.
 - **`idle = "15m"`:** floord stops the app after that long with no request through the

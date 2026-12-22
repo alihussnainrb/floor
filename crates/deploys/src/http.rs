@@ -46,10 +46,18 @@ pub fn deployer_router(state: DeploysState) -> Router {
         .with_state(state)
 }
 
-pub fn operator_router(state: DeploysState) -> Router {
+/// Every project's deployments and repositories, and teams' app limits: super users only
+/// (`/v1/admin`).
+pub fn admin_router(state: DeploysState) -> Router {
     Router::new()
         .route("/deployments", get(all))
         .route("/repos", get(all_repos))
+        .route("/orgs/{slug}/app-limits", get(limits_get).put(limits_put))
+        .with_state(state)
+}
+
+pub fn operator_router(state: DeploysState) -> Router {
+    Router::new()
         .route("/github/repositories", get(github_repositories))
         .route(
             "/github/repositories/{owner}/{name}/branches",
@@ -68,7 +76,6 @@ pub fn operator_router(state: DeploysState) -> Router {
             "/projects/{slug}/repos/{owner}/{name}",
             axum::routing::delete(unlink),
         )
-        .route("/orgs/{slug}/app-limits", get(limits_get).put(limits_put))
         .route("/projects/{slug}/deploy-variables", get(vars))
         .route(
             "/projects/{slug}/deploy-variables/{environment}/{name}",

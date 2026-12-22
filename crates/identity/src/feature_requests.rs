@@ -34,7 +34,7 @@ pub fn public_router(state: IdentityState) -> Router {
 }
 
 /// Super admins: the requests and their triage.
-pub fn operator_router(state: IdentityState) -> Router {
+pub fn admin_router(state: IdentityState) -> Router {
     if !state.hosted {
         return Router::new();
     }
