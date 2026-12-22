@@ -241,6 +241,19 @@ async fn types_versions_and_telemetry(db: PgPool) {
             .contains("d.labels ->> 'area' as area")
     );
 
+    // One device's own chart, from raw readings and from rollups below.
+    let (s, r) = call(
+        &app,
+        Method::POST,
+        "/projects/sl/telemetry/query",
+        json!({ "field": "power_w", "range": "1h", "devices": ["A-2", "X-9"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let points = r["groups"][0]["points"].as_array().unwrap();
+    let values: Vec<f64> = points.iter().map(|p| p[1].as_f64().unwrap()).collect();
+    assert_eq!(values, [90.0, 91.0, 92.0]);
+
     // Rolled up, a day reads 5-minute buckets.
     telemetry.roll_up().await.unwrap();
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM telemetry.rollup_1h")
@@ -265,6 +278,16 @@ async fn types_versions_and_telemetry(db: PgPool) {
         .map(|p| p[1].as_f64().unwrap())
         .fold(0.0, f64::max);
     assert_eq!(top, 92.0);
+    let (_, r) = call(
+        &app,
+        Method::POST,
+        "/projects/sl/telemetry/query",
+        json!({ "field": "power_w", "agg": "max", "range": "24h", "devices": ["B-1"] }),
+    )
+    .await;
+    let points = r["groups"][0]["points"].as_array().unwrap();
+    assert!(!points.is_empty());
+    assert!(points.iter().all(|p| p[1] == 4.0), "{r}");
 
     // The type page shows the fleet's median now and devices per version.
     let (_, t) = call(
@@ -325,4 +348,87 @@ async fn types_versions_and_telemetry(db: PgPool) {
     )
     .await;
     assert_eq!(s, StatusCode::CONFLICT);
+}
+
+/// A device's backlog: it's told Floor has it only once it's stored, sending it twice changes
+/// nothing, and days-old readings redo their own device's rollups, not the whole fleet's.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_backlog_is_kept_once_and_rolled_up_for_its_device(db: PgPool) {
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "sl".into(),
+            name: "Street Lights".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let telemetry = Telemetry::new(db.clone());
+    let app = app(db.clone(), telemetry.clone());
+    let (s, body) = call(
+        &app,
+        Method::PUT,
+        "/projects/sl/device-types/controller-v3",
+        json!({ "source": V1 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let a = device(&db, 1, "A-1", "Gulberg").await;
+    let b = device(&db, 2, "B-1", "DHA").await;
+
+    // What B-1's rollup says two days ago isn't what its readings (none left) would give.
+    let now = OffsetDateTime::now_utc();
+    let old = (now.unix_timestamp() - 2 * 86_400) / 300 * 300;
+    sqlx::query(
+        "INSERT INTO telemetry.rollup_5m (project_id, device_id, field, bucket, n, sum, min, max)
+         SELECT project_id, id, 'lamp_w', to_timestamp($2), 5, 50, 10, 10
+         FROM devices.devices WHERE id = $1",
+    )
+    .bind(b)
+    .bind(old as f64)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let batch: Vec<Vec<u8>> = (0..3)
+        .map(|i| {
+            json!({ "ts": (old + i) * 1000, "lamp_w": 60.0 + i as f64 })
+                .to_string()
+                .into_bytes()
+        })
+        .collect();
+    for _ in 0..2 {
+        let sender = {
+            let (t, batch) = (telemetry.clone(), batch.clone());
+            tokio::spawn(async move { t.keep("sl", "A-1", batch, now).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!sender.is_finished(), "nothing is stored yet");
+        assert_eq!(telemetry.drain().await.unwrap(), 3);
+        assert!(sender.await.unwrap());
+    }
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM telemetry.points")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 3, "sent twice, kept once");
+
+    telemetry.roll_up().await.unwrap();
+    let rollup = |id: Uuid| {
+        let db = db.clone();
+        async move {
+            sqlx::query_as::<_, (i64, f64)>(
+                "SELECT n::int8, max FROM telemetry.rollup_5m
+                 WHERE device_id = $1 AND field = 'lamp_w' AND bucket = to_timestamp($2)",
+            )
+            .bind(id)
+            .bind(old as f64)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(rollup(a).await, (3, 62.0));
+    assert_eq!(rollup(b).await, (5, 10.0), "B-1 sent nothing: untouched");
 }
