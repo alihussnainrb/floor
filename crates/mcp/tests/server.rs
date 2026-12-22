@@ -1,0 +1,399 @@
+//! The MCP server as a client sees it, for a customer and for Floor's admin token, against a
+//! real Postgres (`DATABASE_URL`). Projects and sign-in are Floor's own API; what other parts of
+//! Floor answer (alerts, logs, devices…) is made up here, behind the same check of who's asking.
+
+use axum::body::Body;
+use axum::extract::Path;
+use axum::http::{Method, Request, StatusCode, header};
+use axum::routing::get;
+use axum::{Json, Router};
+use floor_core::{CoreState, MIGRATOR, SecretBox};
+use floor_identity::{AdminToken, IdentityState, require_operator};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-token-test-admin-token-0000";
+const PASSWORD: &str = "correct horse battery";
+
+fn device(n: u32) -> Value {
+    json!({
+        "id": format!("00000000-0000-0000-0000-{n:012}"),
+        "project": "sl",
+        "hardware_id": format!("SL-GW-{n:04}"),
+        "name": format!("Gateway {n}"),
+        "kind": "ESP32 gateway",
+        "status": "active",
+        "key_fingerprint": "ab:cd",
+        "labels": { "site": "Clifton" },
+        "claim_code_hint": null,
+        "claim_code_registered": false,
+        "firmware_version": if n < 30 { "1.4.1" } else { "1.4.2" },
+        "claimed_at": "2026-12-01T00:00:00Z",
+        "approved_at": "2026-12-01T00:00:00Z",
+        "approved_by": "admin token",
+        "last_token_at": null,
+        "token_count": 1,
+        "mqtt_topics": "sl/#",
+        "online": n >= 3,
+        "connected_at": null,
+        "last_seen_at": "2026-12-22T07:00:00Z",
+        "client_ip": null,
+        "health": null,
+        "health_at": null,
+        "type_version": null,
+        "org_id": null,
+        "org": null
+    })
+}
+
+/// Stand-ins for the parts of Floor's API the tools read.
+fn others() -> Router {
+    let of = |what: &'static str| {
+        get(move |Path(slug): Path<String>| async move { Json(json!([{ what: slug }])) })
+    };
+    let all = |what: &'static str| get(move || async move { Json(json!([{ what: "all" }])) });
+    Router::new()
+        .route("/projects/{slug}/alerts", of("alerts"))
+        .route("/projects/{slug}/queues", of("queues"))
+        .route("/projects/{slug}/releases", of("releases"))
+        .route("/projects/{slug}/deployments", of("deployments"))
+        .route("/alerts", all("alerts"))
+        .route("/queues", all("queues"))
+        .route("/releases", all("releases"))
+        .route("/deployments", all("deployments"))
+        .route(
+            "/projects/{slug}/logs",
+            get(|Path(slug): Path<String>| async move {
+                if slug == "quiet" {
+                    return Json(json!([]));
+                }
+                Json(json!([{
+                    "time": "2026-12-22T07:19:04.219328Z",
+                    "level": "error",
+                    "source": "floor-app-sl-api",
+                    "message": "GET /api/sites",
+                    "fields": { "status": "500", "unit": "floor-app@01a2.service" }
+                }]))
+            }),
+        )
+        .route(
+            "/projects/{slug}/devices",
+            get(|| async { Json((0..1000).map(device).collect::<Vec<_>>()) }),
+        )
+        .route(
+            "/projects/{slug}/devices/{hw}",
+            get(|| async { Json(device(7)) }),
+        )
+        .route(
+            "/projects/{slug}/devices/{hw}/config",
+            get(|| async { Json(json!({ "version": 3 })) }),
+        )
+}
+
+fn app(db: PgPool) -> Router {
+    let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        secrets.clone(),
+        "http://floor.test",
+    );
+    let v1 = floor_core::http::router(CoreState { db, secrets })
+        .merge(floor_identity::http::operator_router(identity.clone()))
+        .merge(others())
+        .layer(axum::middleware::from_fn_with_state(
+            identity.clone(),
+            require_operator,
+        ))
+        .merge(floor_identity::http::public_router(identity.clone()));
+    let api = Router::new().nest("/v1", v1);
+    floor_mcp::router(identity, api.clone(), vec!["floor.test".into()]).merge(api)
+}
+
+async fn api(app: &Router, method: Method, uri: &str, token: &str, body: Value) -> Value {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        status.is_success(),
+        "{uri}: {status} {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+}
+
+/// An MCP client's session.
+struct Client {
+    app: Router,
+    token: String,
+    session: Option<String>,
+}
+
+impl Client {
+    async fn connect(app: &Router, token: &str) -> Self {
+        let mut c = Self {
+            app: app.clone(),
+            token: token.to_owned(),
+            session: None,
+        };
+        let hello = json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "test", "version": "1" }
+        });
+        let r = c.request("initialize", hello).await;
+        assert_eq!(r["result"]["serverInfo"]["name"], "floor");
+        c.post(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+            .await;
+        c
+    }
+
+    async fn post(&mut self, body: Value) -> String {
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header(header::HOST, "floor.test")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.token));
+        if let Some(id) = &self.session {
+            req = req
+                .header("mcp-session-id", id)
+                .header("mcp-protocol-version", "2025-06-18");
+        }
+        let req = req.body(Body::from(body.to_string())).unwrap();
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        assert!(res.status().is_success(), "{}", res.status());
+        if let Some(id) = res.headers().get("mcp-session-id") {
+            self.session = Some(id.to_str().unwrap().to_owned());
+        }
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    async fn request(&mut self, method: &str, params: Value) -> Value {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let text = self.post(body).await;
+        text.lines()
+            .filter_map(|l| l.strip_prefix("data:"))
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| v["id"] == 1)
+            .unwrap_or_else(|| panic!("no answer in {text}"))
+    }
+
+    async fn tools(&mut self) -> Vec<String> {
+        let r = self.request("tools/list", json!({})).await;
+        r["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// The tool's text, and whether it said it failed.
+    async fn call(&mut self, tool: &str, args: Value) -> (String, bool) {
+        let r = self
+            .request("tools/call", json!({ "name": tool, "arguments": args }))
+            .await;
+        let result = &r["result"];
+        (
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{tool}: {r}"))
+                .to_owned(),
+            result["isError"] == true,
+        )
+    }
+
+    async fn ok(&mut self, tool: &str, args: Value) -> String {
+        let (text, failed) = self.call(tool, args).await;
+        assert!(!failed, "{tool}: {text}");
+        text
+    }
+}
+
+/// A customer whose team has the projects `sl` and `quiet`; `other` is someone else's. Their
+/// console session.
+async fn seed(app: &Router, db: &PgPool) -> String {
+    for slug in ["yarrel", "elsewhere"] {
+        api(
+            app,
+            Method::POST,
+            "/v1/orgs",
+            ADMIN,
+            json!({ "slug": slug, "name": slug }),
+        )
+        .await;
+    }
+    for (slug, org) in [
+        ("sl", "yarrel"),
+        ("quiet", "yarrel"),
+        ("other", "elsewhere"),
+    ] {
+        api(
+            app,
+            Method::POST,
+            "/v1/projects",
+            ADMIN,
+            json!({ "slug": slug, "name": slug, "hostnames": [] }),
+        )
+        .await;
+        sqlx::query(
+            "UPDATE core.projects SET org_id = (SELECT id FROM identity.orgs WHERE slug = $2)
+              WHERE slug = $1",
+        )
+        .bind(slug)
+        .bind(org)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    api(
+        app,
+        Method::POST,
+        "/v1/users",
+        ADMIN,
+        json!({ "email": "ayesha@example.com", "name": "Ayesha", "org": "yarrel", "password": PASSWORD }),
+    )
+    .await;
+    sqlx::query("UPDATE identity.users SET customer = true, team_role = 'owner'")
+        .execute(db)
+        .await
+        .unwrap();
+    let login = api(
+        app,
+        Method::POST,
+        "/v1/auth/login",
+        "",
+        json!({ "email": "ayesha@example.com", "password": PASSWORD }),
+    )
+    .await;
+    login["token"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_customer_reads_all_their_projects_or_one(db: PgPool) {
+    let app = app(db.clone());
+    let token = seed(&app, &db).await;
+    let mut c = Client::connect(&app, &token).await;
+
+    let tools = c.tools().await;
+    for theirs in ["alerts", "queues", "list_releases", "list_devices"] {
+        assert!(tools.iter().any(|t| t == theirs), "{theirs}");
+    }
+    assert!(
+        !tools
+            .iter()
+            .any(|t| t == "query_metrics" || t == "audit_log")
+    );
+
+    // Without a project, each of theirs in turn, and never someone else's.
+    for (tool, what) in [
+        ("alerts", "alerts"),
+        ("queues", "queues"),
+        ("list_releases", "releases"),
+        ("list_deployments", "deployments"),
+    ] {
+        let text = c.ok(tool, json!({})).await;
+        for slug in ["sl", "quiet"] {
+            let part = format!("## {slug}\n[{{\"{what}\":\"{slug}\"}}]");
+            assert!(text.contains(&part), "{tool}: {text}");
+        }
+        assert!(!text.contains("other"), "{tool}: {text}");
+
+        let one = c.ok(tool, json!({ "project": "sl" })).await;
+        assert_eq!(one, format!("[{{\"{what}\":\"sl\"}}]"));
+        let (text, failed) = c.call(tool, json!({ "project": "other" })).await;
+        assert!(failed && text.contains("404"), "{tool}: {text}");
+    }
+
+    // Logs come as lines.
+    let line = "2026-12-22T07:19:04.219Z error floor-app-sl-api: GET /api/sites status=500";
+    let one = c.ok("search_logs", json!({ "project": "sl" })).await;
+    assert_eq!(one.trim_end(), line);
+    let both = c.ok("search_logs", json!({ "minutes": 5 })).await;
+    assert!(both.contains(&format!("## sl\n{line}")), "{both}");
+    assert!(
+        both.contains("## quiet\nNo lines match in the last 5 minutes."),
+        "{both}"
+    );
+
+    // What they may not read says where theirs is.
+    let args = json!({ "method": "GET", "path": "/v1/alerts" });
+    let (text, failed) = c.call("call_api", args).await;
+    assert!(failed && text.contains("/v1/projects/{slug}/"), "{text}");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_large_fleet_is_counted_and_listed_briefly(db: PgPool) {
+    let app = app(db.clone());
+    let token = seed(&app, &db).await;
+    let mut c = Client::connect(&app, &token).await;
+
+    let text = c.ok("list_devices", json!({ "project": "sl" })).await;
+    assert!(text.len() < 20_000, "{}", text.len());
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["matching"], 1000);
+    assert_eq!(v["by_state"], json!({ "offline": 3, "online": 997 }));
+    assert_eq!(v["by_firmware"], json!({ "1.4.1": 30, "1.4.2": 970 }));
+    assert_eq!(v["devices"].as_array().unwrap().len(), 50);
+
+    let args = json!({ "project": "sl", "state": "offline" });
+    let v: Value = serde_json::from_str(&c.ok("list_devices", args).await).unwrap();
+    assert_eq!(v["devices"].as_array().unwrap().len(), 3);
+
+    let args = json!({ "project": "sl", "device": "SL-GW-0007" });
+    let v: Value = serde_json::from_str(&c.ok("get_device", args).await).unwrap();
+    assert_eq!(v["device"]["hardware_id"], "SL-GW-0007");
+    assert_eq!(v["config"]["version"], 3);
+
+    // The whole list through call_api is too long: it keeps whole devices, and says so.
+    let args = json!({ "method": "GET", "path": "/v1/projects/sl/devices" });
+    let text = c.ok("call_api", args).await;
+    let (list, note) = text.split_once('\n').unwrap();
+    let list: Vec<Value> = serde_json::from_str(list).unwrap();
+    assert!(
+        note.contains(&format!("the first {} of 1000", list.len())),
+        "{note}"
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn whoever_runs_floor_sees_all_of_it(db: PgPool) {
+    let app = app(db.clone());
+    seed(&app, &db).await;
+    let mut c = Client::connect(&app, ADMIN).await;
+    let tools = c.tools().await;
+    assert!(tools.iter().any(|t| t == "query_metrics"));
+    assert!(tools.iter().any(|t| t == "audit_log"));
+    assert_eq!(c.ok("alerts", json!({})).await, r#"[{"alerts":"all"}]"#);
+    assert_eq!(
+        c.ok("queues", json!({ "project": "sl" })).await,
+        r#"[{"queues":"sl"}]"#
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn without_a_token_it_says_where_to_sign_in(db: PgPool) {
+    let app = app(db);
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp")
+        .header(header::HOST, "floor.test")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let sign_in = res.headers()[header::WWW_AUTHENTICATE].to_str().unwrap();
+    assert!(sign_in.contains("http://floor.test/.well-known/oauth-protected-resource/mcp"));
+}

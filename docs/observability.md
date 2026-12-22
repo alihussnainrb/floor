@@ -145,7 +145,8 @@ PUT    /v1/alerts/rules/{name}           # create or change; the query is tried 
 DELETE /v1/alerts/rules/{name}
 POST   /v1/alerts/{id}/acknowledge
 POST   /v1/alerts/{id}/silence           {"minutes": 60}
-GET    /v1/projects/{slug}/alerts        # its alerts and the rules, without the recipients
+GET    /v1/projects/{slug}/alerts        # its alerts and the rules, without the recipients;
+                                         # `recent` lists the newest 50 of `recent_total`
 ```
 
 If Floor itself is down, nothing inside it can say so: point an outside uptime check at

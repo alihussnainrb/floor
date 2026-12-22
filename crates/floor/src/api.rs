@@ -4001,8 +4001,11 @@ pub struct Alert {
 pub struct AlertsOverview {
     /// Pending and firing, worst first.
     pub active: Vec<Alert>,
-    /// Resolved in the last 24 hours, newest first.
+    /// Resolved in the last 24 hours, the newest 50 first.
     pub recent: Vec<Alert>,
+    /// How many resolved in the last 24 hours in all.
+    #[serde(default)]
+    pub recent_total: i64,
     pub rules: Vec<AlertRule>,
     /// Who the ops messages go to, e.g. `SMS +92 333 5550188`, `email ops@example.com`.
     pub recipients: Vec<String>,

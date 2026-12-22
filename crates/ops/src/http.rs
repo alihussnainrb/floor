@@ -191,10 +191,7 @@ async fn project_alerts(
     Path(slug): Path<String>,
 ) -> Result<Json<AlertsOverview>> {
     floor_core::projects::id_for_slug(&s.db, &slug).await?;
-    let mut o = alerts::overview(&s).await?;
-    let theirs = |a: &Alert| a.labels.get("project") == Some(&slug);
-    o.active.retain(theirs);
-    o.recent.retain(theirs);
+    let mut o = alerts::overview(&s, Some(&slug)).await?;
     o.recipients.clear();
     o.notify_project = None;
     Ok(Json(o))
@@ -215,7 +212,7 @@ async fn metrics_range(
 }
 
 async fn alerts_overview(State(s): State<OpsState>) -> Result<Json<AlertsOverview>> {
-    Ok(Json(alerts::overview(&s).await?))
+    Ok(Json(alerts::overview(&s, None).await?))
 }
 
 async fn rule_put(
