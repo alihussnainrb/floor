@@ -118,6 +118,14 @@ async fn apply(
         .arg("-pubsub|channels")
         .arg("-pubsub|numpat")
         .arg("-pubsub|shardchannels")
+        // Functions and the script cache belong to the whole server, whatever keys they touch:
+        // a project could read, replace or drop another's. EVAL and EVALSHA stay, and they only
+        // reach the project's own keys.
+        .arg("-function")
+        .arg("-fcall")
+        .arg("-fcall_ro")
+        .arg("-script|flush")
+        .arg("-script|kill")
         .query_async::<()>(conn)
         .await
         .map_err(valkey_err)

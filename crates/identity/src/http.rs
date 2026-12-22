@@ -42,6 +42,8 @@ async fn sessions_only(
         // What roles grant, and the organisations accounts belong to.
         || path.ends_with("/roles")
         || path.starts_with("/orgs")
+        // Who's in a customer's team, and who owns it.
+        || path.starts_with("/team")
         // A passkey would be a way in that outlives the token.
         || path.starts_with("/auth/passkeys");
     if from_token
@@ -120,7 +122,7 @@ pub fn operator_router(state: IdentityState) -> Router {
         .merge(crate::signin::operator_routes())
         .layer(axum::middleware::from_fn(sessions_only))
         .with_state(state.clone())
-        .merge(crate::team::router(state.clone()))
+        .merge(crate::team::router(state.clone()).layer(axum::middleware::from_fn(sessions_only)))
         .merge(crate::cli_login::router(state.clone()))
         .merge(crate::ai_tools::router(state))
 }
@@ -256,7 +258,7 @@ async fn rotate_client_secret(
 
 /// The client's address as Floor's gateway saw it (it sets `X-Real-IP` itself), for
 /// throttling; none when floord is reached directly.
-pub(crate) fn client_address(headers: &HeaderMap) -> Option<String> {
+pub fn client_address(headers: &HeaderMap) -> Option<String> {
     headers
         .get("x-real-ip")
         .and_then(|v| v.to_str().ok())

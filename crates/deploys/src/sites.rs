@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
+use anyhow::Context as _;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -182,40 +183,32 @@ fn clean(path: &std::path::Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// Unpack a `.tar.gz` into (path, bytes), refusing anything that escapes the site.
-/// Unpack a site's `.tar.gz` into `dir` (on disk, not in memory: a site can be a gigabyte).
-/// Returns each file's path in the site and size.
+/// Unpack a site's `.tar.gz` into `dir` (on disk, not in memory: a site can be a gigabyte),
+/// refusing anything that escapes the site. Returns each file's path in the site and size.
 pub fn unpack(gz: &[u8], dir: &std::path::Path) -> Result<Vec<(String, u64)>> {
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(gz));
     let mut out = Vec::new();
     let mut total = 0u64;
-    let entries = archive
-        .entries()
-        .map_err(|e| Error::invalid(format!("that's not a .tar.gz: {e}")))?;
-    for entry in entries {
-        let mut entry = entry.map_err(|e| Error::invalid(format!("unreadable archive: {e}")))?;
+    floor::bundle::entries(flate2::read::GzDecoder::new(gz), |entry| {
         if !entry.header().entry_type().is_file() {
-            continue;
+            return Ok(());
         }
         let path = entry
             .path()
             .ok()
             .and_then(|p| clean(&p))
-            .ok_or_else(|| Error::invalid("the archive has a path outside the site"))?;
-        total += entry.size();
+            .context("it has a path outside the site")?;
+        let size = entry.size();
+        total = total.saturating_add(size);
         if total > MAX_UNPACKED || out.len() >= MAX_FILES {
-            return Err(Error::invalid(format!(
-                "a site is at most {MAX_FILES} files and 1 GB unpacked"
-            )));
+            anyhow::bail!("a site is at most {MAX_FILES} files and 1 GB unpacked");
         }
         // Files are numbered on disk: the site's own paths never become local paths.
-        let local = dir.join(out.len().to_string());
-        let mut file = std::fs::File::create(&local).map_err(|e| Error::Internal(e.into()))?;
-        let size = entry.size();
-        let written = std::io::copy(&mut (&mut entry).take(size), &mut file)
-            .map_err(|e| Error::invalid(format!("unreadable archive: {e}")))?;
+        let mut file = std::fs::File::create(dir.join(out.len().to_string()))?;
+        let written = std::io::copy(&mut entry.take(size), &mut file)?;
         out.push((path, written));
-    }
+        Ok(())
+    })
+    .map_err(|e| Error::invalid(format!("this isn't a good .tar.gz: {e:#}")))?;
     if out.is_empty() {
         return Err(Error::invalid("the archive has no files"));
     }
@@ -324,25 +317,6 @@ pub fn host_of(req: &Request) -> Option<String> {
     Some(host.to_ascii_lowercase())
 }
 
-fn decode(path: &str) -> String {
-    let b = path.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&path[i + 1..i + 3], 16)
-        {
-            out.push(v);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 async fn fetch(s: &DeploysState, site: &SiteRef, path: &str) -> Result<Option<Arc<Cached>>> {
     let key = format!("{}{path}", site.prefix);
     let cache_key = format!("{}/{key}", site.project);
@@ -384,7 +358,7 @@ pub async fn serve(State(s): State<DeploysState>, req: Request, next: Next) -> R
         )
             .into_response();
     }
-    let raw = decode(req.uri().path());
+    let raw = floor_core::net::percent_decode(req.uri().path());
     if raw.split('/').any(|seg| seg == "..") {
         return (StatusCode::BAD_REQUEST, "Bad path.").into_response();
     }

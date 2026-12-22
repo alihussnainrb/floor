@@ -119,6 +119,9 @@ fn now_unix() -> i64 {
     OffsetDateTime::now_utc().unix_timestamp()
 }
 
+/// The most of a provider's answer that's read. Real ones are a few hundred bytes.
+const MAX_ANSWER: usize = 256 * 1024;
+
 /// Reading a provider's answer: 2xx is taken, 429 and 5xx are worth another try, and so are 401
 /// and 403 (the credentials may be fixed meanwhile, and the backup may work); other 4xx are the
 /// message's own fault.
@@ -130,7 +133,8 @@ async fn answer(
     let res =
         res.map_err(|e| Failure::Transient(format!("couldn't reach {who}: {}", chain(&e))))?;
     let status = res.status();
-    let body = res.text().await.unwrap_or_default();
+    // The provider may be the project's own server.
+    let body = floor_core::net::text_up_to(res, MAX_ANSWER).await;
     let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
     if status.is_success() {
         return Ok(v);

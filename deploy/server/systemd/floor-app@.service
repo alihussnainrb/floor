@@ -11,6 +11,16 @@ After=network-online.target postgresql.service floord.service
 
 [Service]
 DynamicUser=yes
+# A user of its own for each instance. Without this line systemd names the user after the
+# template, one for all apps: they could read each other's variables and files, and stop each
+# other. A user's name has at most 31 characters, so an instance is the first 27 of its
+# deployment's id.
+User=app-%i
+# Only its own processes in /proc.
+ProtectProc=invisible
+# Apps' ports: floord allows it its own (SocketBindAllow). Ubuntu 24.04's systemd can't enforce
+# this; there the gateway alone makes sure that an app's requests reach no other app.
+SocketBindDeny=tcp:20000-29999
 EnvironmentFile=/var/lib/floor/apps/%i.env
 BindReadOnlyPaths=/var/lib/floor/apps/%i:/app
 # The engine's link, for framework backends (absent when floord runs no engine).

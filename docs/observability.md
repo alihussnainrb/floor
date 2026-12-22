@@ -42,8 +42,8 @@ GET /v1/projects/{slug}/logs/hits?…
     `container`, and any field of a JSON line, such as `project` or `request_id`. `value*`
     matches the start, and `field:*` matches any line that has the field;
   - `-term`: leaves out the lines a term matches.
-- **`project`** keeps one project's lines: floord's lines about it, and its apps' containers.
-  The console sets it on a project's pages.
+- **`project`** keeps one project's lines: floord's lines about it, and everything its own apps
+  print (each under the app's name). The console sets it on a project's pages.
 - **Reading is bounded.** A request reads at most 200,000 journal entries. The list reads newest
   first and stops once it has its lines. The counts read the whole range, so the console
   refreshes them less often for longer ranges.

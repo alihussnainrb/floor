@@ -1114,3 +1114,253 @@ async fn connect_pairs_a_person_and_a_device(db: PgPool) {
     let list: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(list.as_array().unwrap().len(), 1);
 }
+
+/// Someone in the team that `project` belongs to, with an access token of `scope`: their id and
+/// the token.
+async fn member(db: &PgPool, project: &str, scope: &str) -> (Uuid, String) {
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO identity.orgs (id, slug, name) VALUES ($1, $2, $2)")
+        .bind(org)
+        .bind(format!("team-{}", &org.simple().to_string()[20..]))
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO identity.users (id, email, name, org_id, customer, team_role, status)
+         VALUES ($1, $2, 'Maya', $3, true, 'owner', 'active')",
+    )
+    .bind(user)
+    .bind(format!("{user}@example.com"))
+    .bind(org)
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE core.projects SET org_id = $1 WHERE slug = $2")
+        .bind(org)
+        .bind(project)
+        .execute(db)
+        .await
+        .unwrap();
+    let token = floor_identity::access_tokens::create(
+        db,
+        user,
+        serde_json::from_value(json!({ "name": "laptop", "scope": scope })).unwrap(),
+    )
+    .await
+    .unwrap();
+    (user, token.secret)
+}
+
+/// A look-only access token listens over the WebSocket but doesn't publish, a customer's too.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn look_only_tokens_listen_but_do_not_publish(db: PgPool) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let (app, _) = app(&db);
+    let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = http.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(http, app).await.unwrap() });
+
+    for (slug, scope, may) in [("sl", "read", false), ("sac", "write", true)] {
+        project(&db, slug).await;
+        let (_, token) = member(&db, slug, scope).await;
+        let mut req =
+            format!("ws://127.0.0.1:{port}/v1/projects/{slug}/realtime/ws?channels=app:alerts")
+                .into_client_request()
+                .unwrap();
+        req.headers_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+        ws.send(Message::Text(
+            json!({ "publish": { "channel": "app:alerts", "data": { "n": 1 } } })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let (mut heard, mut refused) = (false, false);
+        while let Ok(Some(Ok(m))) =
+            tokio::time::timeout(Duration::from_millis(700), ws.next()).await
+        {
+            if let Message::Text(t) = m {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                heard |= v["channel"] == "app:alerts";
+                refused |= v["error"].is_string();
+            }
+        }
+        assert_eq!((heard, refused), (may, !may), "a {scope} token on {slug}");
+    }
+}
+
+/// The ring carries the ticket that opens a shell: only the device hears it. And an open
+/// session ends once its device is revoked, or its person may not open one any more.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn connect_rings_quietly_and_ends_with_access(db: PgPool) {
+    use futures_util::StreamExt;
+    use std::sync::{Arc, Mutex};
+
+    project(&db, "sl").await;
+    let id = device(&db, "sl", "GW-1").await;
+    let (user, token) = member(&db, "sl", "write").await;
+
+    let ident = identity(&db);
+    let mut state = RealtimeState::new(ident.clone());
+    state.connect = Arc::new(floor_realtime::connect::Sessions::rechecked_every(
+        Duration::from_millis(200),
+    ));
+    // What the broker carries, as the device would hear it.
+    let rings: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let mut hooks = floor_realtime::hooks(&state);
+    let floors = hooks.message.take().unwrap();
+    let seen = rings.clone();
+    hooks.message = Some(Arc::new(move |m: &floor_mqtt::Message| {
+        if m.topic == "sl/GW-1/connect/ring" {
+            seen.lock()
+                .unwrap()
+                .push(serde_json::from_slice(&m.payload).unwrap());
+        }
+        floors(m);
+    }));
+    let broker = floor_mqtt::Broker::new(
+        floor_mqtt::Config::default(),
+        Arc::new(floor_realtime::DeviceAuth(state.identity.clone())),
+        hooks,
+        Some(db.clone()),
+    );
+    broker.start().await.unwrap();
+    state.spawn_bridge(broker);
+
+    let app = Router::new().nest(
+        "/v1",
+        floor_realtime::connect::project_router(state.clone())
+            .layer(axum::middleware::from_fn_with_state(
+                ident,
+                floor_identity::require_project_caller,
+            ))
+            .merge(floor_realtime::connect::public_router(state.clone()))
+            .merge(floor_realtime::http::router(state)),
+    );
+    let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("ws://{}", http.local_addr().unwrap());
+    tokio::spawn({
+        let app = app.clone();
+        async move { axum::serve(http, app).await.unwrap() }
+    });
+
+    let req = Request::builder()
+        .uri("/v1/projects/sl/realtime/sse?channels=mqtt:sl/%23")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut everything = res.into_body();
+    assert_eq!(next_event(&mut everything).await["channel"], "_ready");
+
+    let open = async || {
+        let before = rings.lock().unwrap().len();
+        let mut started = (StatusCode::CONFLICT, Value::Null);
+        // The bridge takes a moment to come up, and then says who isn't connected.
+        for _ in 0..50 {
+            sqlx::query("UPDATE devices.devices SET online = true WHERE id = $1")
+                .bind(id)
+                .execute(&db)
+                .await
+                .unwrap();
+            started = post(
+                &app,
+                "/v1/projects/sl/devices/GW-1/connect",
+                &token,
+                json!({ "kind": "shell" }),
+            )
+            .await;
+            if started.0 == StatusCode::CREATED {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(started.0, StatusCode::CREATED, "{}", started.1);
+        let mut ring = None;
+        for _ in 0..50 {
+            ring = rings.lock().unwrap().get(before).cloned();
+            if ring.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let ring = ring.expect("a ring");
+        let (dev, _) = tokio_tungstenite::connect_async(format!(
+            "{base}/v1/connect/agent?session={}&ticket={}",
+            ring["session"].as_str().unwrap(),
+            ring["ticket"].as_str().unwrap()
+        ))
+        .await
+        .unwrap();
+        let (person, _) = tokio_tungstenite::connect_async(format!(
+            "{base}{}",
+            started.1["path"].as_str().unwrap()
+        ))
+        .await
+        .unwrap();
+        (dev, person)
+    };
+    let ended = async |why: &str| {
+        for _ in 0..50 {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM devices.connect_sessions WHERE end_reason = $1",
+            )
+            .bind(why)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            if n == 1 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    };
+
+    // Checked several times over, it stays open while nothing changes.
+    let (mut dev, person) = open().await;
+    assert!(
+        maybe_event(&mut everything).await.is_none(),
+        "nobody else hears the ring"
+    );
+    let quiet = tokio::time::timeout(Duration::from_millis(700), async {
+        while let Some(Ok(m)) = dev.next().await {
+            if m.is_close() {
+                break;
+            }
+        }
+    });
+    assert!(quiet.await.is_err(), "it ended early");
+
+    // The person leaves the team.
+    sqlx::query("UPDATE identity.users SET org_id = NULL WHERE id = $1")
+        .bind(user)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(ended("the person can't open sessions here any more").await);
+    drop((dev, person));
+
+    // Back again, and the device is revoked.
+    sqlx::query(
+        "UPDATE identity.users SET org_id = (SELECT org_id FROM core.projects WHERE slug = 'sl')
+          WHERE id = $1",
+    )
+    .bind(user)
+    .execute(&db)
+    .await
+    .unwrap();
+    let _open = open().await;
+    sqlx::query("UPDATE devices.devices SET status = 'revoked' WHERE id = $1")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(ended("the device was revoked").await);
+}

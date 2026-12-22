@@ -40,7 +40,7 @@ use crate::http::{KeyQuery, bearer, open};
 use crate::orgs::{self, OrgRow};
 use crate::send::{Kind, Message};
 use crate::sessions::{self, Client};
-use crate::users::{self, Ident, New, Row};
+use crate::users::{self, Address, Ident, New, Row};
 use crate::{AuthState, Project, flows};
 
 pub fn routes() -> Router<AuthState> {
@@ -482,6 +482,7 @@ pub async fn accept_by_token(
             return Err(Error::forbidden("this account is disabled"));
         }
         Some(u) => {
+            let u = users::confirm(&s.db, project.id, u.id, Address::Email).await?;
             if u.status == "invited" || u.password_hash.is_none() {
                 // Someone invited to the project too, or without a password yet: one may be set.
                 let hash = match given {
@@ -658,9 +659,6 @@ async fn delete_domain(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// A domain code's challenge: (id, code hash, tries).
-type DomainCodeRow = (Uuid, Option<Vec<u8>>, i32);
-
 /// Proves a domain: without `code`, sends one to `email` (an address at the domain); with it,
 /// checks it and marks the domain verified.
 async fn verify_domain(
@@ -725,28 +723,13 @@ async fn verify_domain(
         return Ok(Json(d));
     };
     let wrong = || Error::invalid("that code isn't right, or it has expired; ask for a new one");
-    let latest: Option<DomainCodeRow> = sqlx::query_as(
-        "SELECT id, code_hash, tries FROM auth.challenges
-          WHERE project_id = $1 AND destination = $2 AND purpose = 'domain'
-            AND used_at IS NULL AND expires_at > now()
-          ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(c.project.id)
-    .bind(&destination)
-    .fetch_optional(&s.db)
-    .await?;
-    let Some((challenge, Some(hash), tries)) = latest else {
+    let Some((challenge, _, hash)) =
+        flows::take_try(&s.db, c.project.id, &destination, "domain").await?
+    else {
         return Err(wrong());
     };
-    if tries >= flows::CODE_TRIES {
-        return Err(wrong());
-    }
     let given = flows::code_hash(c.project.id, &destination, code);
     if !bool::from(given.ct_eq(&hash)) {
-        sqlx::query("UPDATE auth.challenges SET tries = tries + 1 WHERE id = $1")
-            .bind(challenge)
-            .execute(&s.db)
-            .await?;
         return Err(wrong());
     }
     let used =

@@ -128,9 +128,9 @@ After CI passes on `main`, `.github/workflows/deploy.yml`:
 
 `floor-deploy` (in `/usr/local/sbin`) does the rest:
 - installs the new floord and console, restarts floord, and waits for `/readyz`;
-- **rolls back:** if floord doesn't come up within 60 s, the previous floord and console go back
-  and the deploy fails. Migrations that ran stay: the previous floord starts on them
-  (`floor_core::migrate`), so each one must leave the release before it working;
+- **rolls back:** if floord doesn't come up within 60 s, the previous floord, its units and the
+  console go back and the deploy fails. Migrations that ran stay: the previous floord starts on
+  them (`floor_core::migrate`), so each one must leave the release before it working;
 - runs the whole install again when `deploy/server/` changed since the last release, or when
   the workflow is run by hand with mode `full`;
 - keeps the last 5 releases in `/var/lib/floor-releases`, and `current` says which commit runs.
@@ -215,12 +215,15 @@ Product apps and framework backends run without containers: each deployment is a
 `floor-app@.service` (`deploy/server/systemd/`), which floord starts and stops. A polkit rule
 (`/etc/polkit-1/rules.d/50-floor-apps.rules`) lets the `floor` user manage those units and no
 others, so floord never needs root. The sandbox:
-- a throwaway user per app (`DynamicUser`), the system read-only, no home, a private `/tmp` in
+- a throwaway user per app (`DynamicUser`, `User=app-<deployment>`) that sees only its own
+  processes, the system read-only, no home, a private `/tmp` in
   memory (systemd 256+), no devices, no new privileges, a system-call filter;
 - a firewall (`/etc/floor/floor-apps.nft`, loaded by `floor-apps-firewall.service`): on this
   machine an app reaches only Postgres, Valkey and DNS, and never port 25 or the cloud's metadata
   service. If Postgres or Valkey listen on other ports, change them there and run
   `systemctl reload floor-apps-firewall`;
+- a port of its own from 20000 to 29999, which floord checks before the gateway sends requests
+  there ([deploys.md](deploys.md)): keep other services off those ports;
 - at most 10,000 log lines per 30 s;
 - the app's files read-only at `/app`, and its variables in a file only systemd reads;
 - `MemoryMax` (floor.toml's `memory_mb`), a CPU cap and 256 tasks;

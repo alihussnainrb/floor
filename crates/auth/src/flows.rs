@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::send::{Kind, Message};
 use crate::sessions::{self, Client};
-use crate::users::{self, Ident, New, Row};
+use crate::users::{self, Address, Ident, New, Row};
 use crate::{AuthState, Project};
 
 /// One-time links: `fal_` and 32 random bytes, in the URL's fragment (never sent to a server).
@@ -233,6 +233,14 @@ pub async fn sign_up(
         Some(p) => Some(check_password(s, &settings, p).await?),
         None => None,
     };
+    // Where the link goes, before anything is made (no account left behind by a refusal).
+    let base = match next {
+        Some("email") => Some(redirect(s, project, r.redirect_to.as_deref()).await?),
+        Some(_) if email.is_some() && m.email_code.send != CodeSend::Code => {
+            Some(redirect(s, project, r.redirect_to.as_deref()).await?)
+        }
+        _ => None,
+    };
     let user = users::insert(
         &s.db,
         project.id,
@@ -269,7 +277,6 @@ pub async fn sign_up(
         }),
         Some("email") => {
             let to = email.as_deref().unwrap_or_default();
-            let base = redirect(s, project, r.redirect_to.as_deref()).await?;
             let token = tokens::generate(LINK_PREFIX).map_err(Error::Internal)?;
             challenge(
                 s,
@@ -286,7 +293,7 @@ pub async fn sign_up(
                 },
             )
             .await?;
-            let url = link(&base, "confirm", &token);
+            let url = link(base.as_deref().unwrap_or_default(), "confirm", &token);
             crate::send::send(
                 s,
                 project,
@@ -647,8 +654,31 @@ pub async fn send_code(
     Ok(())
 }
 
-/// A sign-in code's challenge: id, user, code hash, tries.
-type CodeRow = (Uuid, Option<Uuid>, Option<Vec<u8>>, i32);
+/// The newest live code sent to `destination` for `purpose` (its id, user and hash), with one of
+/// its tries used up. Counted before the code is compared, so guesses that arrive together don't
+/// share a try.
+pub(crate) async fn take_try(
+    db: &sqlx::PgPool,
+    project: Uuid,
+    destination: &str,
+    purpose: &str,
+) -> Result<Option<(Uuid, Option<Uuid>, Vec<u8>)>> {
+    Ok(sqlx::query_as(
+        "UPDATE auth.challenges SET tries = tries + 1
+          WHERE id = (SELECT id FROM auth.challenges
+                       WHERE project_id = $1 AND destination = $2 AND purpose = $3
+                         AND used_at IS NULL AND expires_at > now() AND code_hash IS NOT NULL
+                       ORDER BY created_at DESC LIMIT 1)
+            AND used_at IS NULL AND tries < $4
+         RETURNING id, user_id, code_hash",
+    )
+    .bind(project)
+    .bind(destination)
+    .bind(purpose)
+    .bind(CODE_TRIES)
+    .fetch_optional(db)
+    .await?)
+}
 
 pub async fn verify(
     s: &AuthState,
@@ -665,16 +695,21 @@ pub async fn verify(
             Some(u) => users::by_id(&s.db, project.id, u).await?,
             None => new_from_code(s, project, &settings, Some(&destination), None).await?,
         };
-        sqlx::query("UPDATE auth.users SET email_confirmed_at = coalesce(email_confirmed_at, now()) WHERE id = $1")
+        // A confirm link goes out with its sign-up, so whoever opens it chose the password.
+        let (user, method) = if purpose == "confirm" {
+            sqlx::query(
+                "UPDATE auth.users SET email_confirmed_at = coalesce(email_confirmed_at, now())
+                  WHERE id = $1",
+            )
             .bind(user.id)
             .execute(&s.db)
             .await?;
-        let method = if purpose == "confirm" {
-            "email_password"
+            let user = users::by_id(&s.db, project.id, user.id).await?;
+            (user, "email_password")
         } else {
-            "email_code"
+            let user = users::confirm(&s.db, project.id, user.id, Address::Email).await?;
+            (user, "email_code")
         };
-        let user = users::by_id(&s.db, project.id, user.id).await?;
         return sessions::issue(s, project, &user, method, client).await;
     }
     let code = r
@@ -698,28 +733,11 @@ pub async fn verify(
         }));
     }
     let wrong = || Error::invalid("that code isn't right, or it has expired; ask for a new one");
-    let latest: Option<CodeRow> = sqlx::query_as(
-        "SELECT id, user_id, code_hash, tries FROM auth.challenges
-          WHERE project_id = $1 AND destination = $2 AND purpose = 'sign_in'
-            AND used_at IS NULL AND expires_at > now() AND code_hash IS NOT NULL
-          ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(project.id)
-    .bind(&destination)
-    .fetch_optional(&s.db)
-    .await?;
-    let Some((id, user, Some(hash), tries)) = latest else {
+    let Some((id, user, hash)) = take_try(&s.db, project.id, &destination, "sign_in").await? else {
         return Err(wrong());
     };
-    if tries >= CODE_TRIES {
-        return Err(wrong());
-    }
     let given = code_hash(project.id, &destination, code);
     if !bool::from(given.ct_eq(&hash)) {
-        sqlx::query("UPDATE auth.challenges SET tries = tries + 1 WHERE id = $1")
-            .bind(id)
-            .execute(&s.db)
-            .await?;
         crate::event(
             &s.db,
             project.id,
@@ -750,18 +768,12 @@ pub async fn verify(
             new_from_code(s, project, &settings, e, p).await?
         }
     };
-    let confirm = if is_email {
-        "email_confirmed_at"
+    let address = if is_email {
+        Address::Email
     } else {
-        "phone_confirmed_at"
+        Address::Phone
     };
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE auth.users SET {confirm} = coalesce({confirm}, now()) WHERE id = $1"
-    )))
-    .bind(user.id)
-    .execute(&s.db)
-    .await?;
-    let user = users::by_id(&s.db, project.id, user.id).await?;
+    let user = users::confirm(&s.db, project.id, user.id, address).await?;
     sessions::issue(s, project, &user, method, client).await
 }
 

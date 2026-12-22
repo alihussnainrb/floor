@@ -731,7 +731,8 @@ fn short(s: &str, max: usize) -> String {
     }
 }
 
-/// An API path the assistant may use: under /v1, and not the assistant itself.
+/// An API path the assistant may use: under /v1, not the assistant itself, and not one that
+/// answers with a secret value.
 fn api_path(path: &str) -> std::result::Result<(), String> {
     if !path.starts_with("/v1/")
         || path.contains("..")
@@ -739,6 +740,15 @@ fn api_path(path: &str) -> std::result::Result<(), String> {
         || path.starts_with("/v1/assistant")
     {
         return Err("path is a Floor API path under /v1/, e.g. /v1/projects".into());
+    }
+    // It works with the person's own session, and what it reads is kept in the conversation and
+    // sent to the model: a secret value must not get there.
+    if auth::hands_out_secrets(path.split('?').next().unwrap_or(path)) {
+        return Err(
+            "that answers with a secret value, which you can't read: tell them where it is in \
+             the console"
+                .into(),
+        );
     }
     Ok(())
 }
@@ -1102,6 +1112,30 @@ impl Assistant {
 
     fn backend(&self) -> Result<Backend> {
         self.config.backend().map_err(Error::invalid)
+    }
+
+    /// Refuses a customer who asked their questions for today, in new conversations or in ones
+    /// they went on with.
+    async fn questions_left(&self, p: &Principal) -> Result<()> {
+        let Principal::Member { user_id, .. } = p else {
+            return Ok(());
+        };
+        let asked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM assistant.messages m \
+               JOIN assistant.conversations c ON c.id = m.conversation_id \
+              WHERE c.user_id = $1 AND m.role = 'user' AND m.at > now() - interval '1 day' \
+                AND m.content::text LIKE $2",
+        )
+        .bind(user_id)
+        .bind(format!("%{CONTEXT}%"))
+        .fetch_one(&self.db)
+        .await?;
+        if asked >= CUSTOMER_QUESTIONS_PER_DAY {
+            return Err(Error::TooManyRequests(format!(
+                "that's {CUSTOMER_QUESTIONS_PER_DAY} questions today; ask again tomorrow"
+            )));
+        }
+        Ok(())
     }
 
     /// The conversation's project, if the caller owns it.
@@ -1812,23 +1846,7 @@ async fn start(
     s.backend()?;
     check_question(&body.message)?;
     let ui = body.ui_tools.map(keep_ui_tools).transpose()?;
-    if let Principal::Member { user_id, .. } = &p {
-        let asked: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM assistant.messages m \
-               JOIN assistant.conversations c ON c.id = m.conversation_id \
-              WHERE c.user_id = $1 AND m.role = 'user' AND m.at > now() - interval '1 day' \
-                AND m.content::text LIKE $2",
-        )
-        .bind(user_id)
-        .bind(format!("%{CONTEXT}%"))
-        .fetch_one(&s.db)
-        .await?;
-        if asked >= CUSTOMER_QUESTIONS_PER_DAY {
-            return Err(Error::TooManyRequests(format!(
-                "that's {CUSTOMER_QUESTIONS_PER_DAY} questions today; ask again tomorrow"
-            )));
-        }
-    }
+    s.questions_left(&p).await?;
     let project = body.project.filter(|p| !p.is_empty());
     let id = Uuid::now_v7();
     let title = short(body.message.trim().lines().next().unwrap_or(""), 60);
@@ -1868,6 +1886,7 @@ async fn ask(
     check_question(&body.message)?;
     let ui = body.ui_tools.map(keep_ui_tools).transpose()?;
     let (_, project) = s.owned(id, owner(&p)).await?;
+    s.questions_left(&p).await?;
     let busy = s.take(id)?;
     if let Some(ui) = &ui {
         s.set_ui_tools(id, ui).await?;
@@ -2034,6 +2053,27 @@ mod tests {
 
     fn input(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn secret_values_stay_out_of_the_conversation() {
+        for path in [
+            "/v1/projects/sl/database/connection",
+            "/v1/projects/sl/cache/connection?x=1",
+            "/v1/projects/sl/deploy-targets/site/build-env",
+        ] {
+            let read = read_request("read_api", &input(json!({ "path": path })));
+            assert!(read.err().is_some_and(|e| e.contains("secret")), "{path}");
+        }
+        assert!(
+            read_request(
+                "read_api",
+                &input(json!({ "path": "/v1/projects/sl/secrets" }))
+            )
+            .is_ok()
+        );
+        assert!(api_path("/v1/projects/sl/database/rotate-password").is_err());
+        assert!(api_path("/v1/projects/sl/database").is_ok());
     }
 
     #[test]
