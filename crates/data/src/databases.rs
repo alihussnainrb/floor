@@ -31,7 +31,9 @@ pub const EXTENSIONS: &[(&str, &str)] = &[
 ];
 
 const DEFAULT_CONNECTION_LIMIT: i32 = 20;
-const MAX_CONNECTION_LIMIT: i32 = 500;
+/// Half of what the server takes in all (`max_connections` in `deploy/server`): one project
+/// must not be able to use them up for the others and floord.
+const MAX_CONNECTION_LIMIT: i32 = 100;
 /// AEAD context for the sealed password (secret names are UPPER_SNAKE, so this can't clash).
 const SEAL_NAME: &str = "data:database";
 

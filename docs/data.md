@@ -14,7 +14,7 @@ project `sl`, Floor creates:
 
 - a database named `sl`, owned by
 - a login role `sl_app` with no superuser, `CREATEDB`, `CREATEROLE`, replication or RLS bypass,
-  limited to 20 connections by default.
+  limited to 20 connections by default (100 at most).
 
 Every database Floor creates refuses connections from other roles, and so does Floor's own
 database, so `sl_app` can do anything inside `sl` and nothing outside it. Floor installs
@@ -71,7 +71,9 @@ What the key pattern can't stop:
 - **Key names show through `SCAN`.** It names no key, so `SCAN` without `MATCH` lists every
   project's key names (not their values).
 - **Some commands are refused instead.** `RANDOMKEY` and `PUBSUB CHANNELS`/`NUMPAT` are refused
-  for the same reason.
+  for the same reason. So are functions (`FUNCTION`, `FCALL`) and `SCRIPT FLUSH`/`KILL`, because
+  every project shares them. Lua scripts (`EVAL`, `EVALSHA`, `SCRIPT LOAD`) work, on the
+  project's own keys.
 - **Real isolation means a separate Valkey.** Keep secrets out of key names. A project that needs
   more isolation than this gets its own Valkey.
 
