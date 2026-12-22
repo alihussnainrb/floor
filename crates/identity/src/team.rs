@@ -313,11 +313,17 @@ struct SetRole {
 }
 
 /// Owners left in the team if `id` stopped being one.
+/// The team's owners besides this person. Locks the team for the rest of the transaction: two
+/// owners removing each other at once must not leave it with none.
 async fn owners_without(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org_id: Uuid,
     id: Uuid,
 ) -> Result<i64> {
+    sqlx::query("SELECT 1 FROM identity.orgs WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(org_id)
+        .execute(&mut **tx)
+        .await?;
     Ok(sqlx::query_scalar(
         "SELECT count(*) FROM identity.users
           WHERE org_id = $1 AND customer AND team_role = 'owner' AND status = 'active' AND id <> $2",

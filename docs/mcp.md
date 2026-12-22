@@ -38,10 +38,10 @@ floor tokens create "Claude Code on my laptop" --scope read --days 90
 
 The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
 
-- **`read`** tokens may only `GET` and `HEAD`. Reading database and cache passwords counts as
-  a write.
-- **`write`** tokens may do whatever their operator can, except manage people: users, invites,
-  access tokens and sign-in clients need a signed-in operator.
+- **`read`** tokens may only `GET` and `HEAD`. Reading a secret value (database and cache
+  passwords, a build's variables) counts as a write.
+- **`write`** tokens may do whatever their operator can, except manage people: users, teams,
+  invites, access tokens and sign-in clients need someone signed in.
 - **Areas:** a token can be limited to some parts of Floor, each read or write. In the console,
   pick what it's for (Publish CLI releases, Deploy from a script, Look only,
   Everything) or Custom; from the CLI, `--area`:

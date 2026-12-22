@@ -23,6 +23,11 @@ fn app(db: PgPool) -> Router {
     let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN), secrets.clone(), ISSUER);
     let v1 = floor_core::http::router(CoreState { db, secrets })
         .merge(floor_identity::http::operator_router(identity.clone()))
+        // Stands in for the deploys module's: a build's variables, secret ones too.
+        .route(
+            "/projects/{slug}/build-env",
+            axum::routing::get(|| async { "{}" }),
+        )
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
             require_operator,
@@ -329,6 +334,15 @@ async fn access_tokens_reach_only_their_areas_and_projects(db: PgPool) {
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+
+    // A build's variables are secret values: looking isn't enough.
+    let build_env = "/v1/projects/sl/build-env";
+    for (scope, status) in [("read", StatusCode::FORBIDDEN), ("write", StatusCode::OK)] {
+        let r = make(json!({ "name": scope, "areas": { "deploys": scope } })).await;
+        let token = r.json["secret"].as_str().unwrap().to_owned();
+        let r = call(&app, Method::GET, build_env, Some(&token), Value::Null).await;
+        assert_eq!(r.status, status, "{scope}: {}", r.json);
+    }
 
     // No areas at all, an area Floor doesn't have, or a project it doesn't: refused.
     for body in [
@@ -660,6 +674,23 @@ async fn ai_tools_allow_page_scopes_the_token(db: PgPool) {
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+
+    // What the allow page says it never does, however much it was allowed: read secret values
+    // or delete a project. The person can, in the console.
+    let build_env = "/v1/projects/cta/build-env";
+    let r = call(&app, Method::GET, build_env, Some(&token), Value::Null).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+    let r = call(
+        &app,
+        Method::DELETE,
+        "/v1/projects/cta",
+        Some(&token),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+    let r = call(&app, Method::GET, build_env, Some(&session), Value::Null).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
 
     // Listed under AI tools; the token itself can't manage AI tools.
     let r = call(&app, Method::GET, "/v1/ai-tools", Some(&token), Value::Null).await;
