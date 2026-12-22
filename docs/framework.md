@@ -314,7 +314,7 @@ pub async fn telemetry(cx: Cx, batch: MqttBatch<Reading>) -> Result<()> {
 | `upload_url(Upload::new(key, size).content_type(t))`, `download_url(key, expires)`, `delete_blob(key)` | the project's blob storage, through signed URLs the caller uses directly |
 | `device_info(hw)` | one of the project's devices: online, last seen, health, firmware |
 | `set_device_config(hw, set, &remove)` | its desired config, saved and published retained |
-| `chat(Chat::new(prompt).system(s))`, `ocr(jpeg)` | Floor's AI module: the project's model key, limits and usage log; its OCR service |
+| `chat(Chat::new(prompt).system(s))` | Floor's AI module: the project's model key, limits and usage log |
 | `devices(status)`, `approve_device(hw, fingerprint)`, `revoke_device(hw)`, `claim_codes(ClaimCodes::new(n))` | the project's device registry, as the console's Fleet pages use it |
 | `cameras()`, `open_lease(&cams, viewer)`, `renew_lease(id)`, `end_lease(id)` | camera viewer leases: a WHEP token and URLs for the player (never pinned) |
 | `grant(Access::new(email, role))`, `grant(Access::remove(email))` | a person's role in this project, inviting them when Floor doesn't know them (never an operator) |
@@ -609,8 +609,7 @@ async fn a_known_plate_opens_the_gate() {
 - **The fake Floor:**
   - `sign_in(&["guard"])` gives a token it vouches for;
   - it answers KV, commands, publishes, jobs, messages, blob URLs and device config;
-  - `add_device(hw, health)`, `answer_chat(text)` and `set_ocr_text(text)` set what
-    `device_info`, `chat` and `ocr` get;
+  - `add_device(hw, health)` and `answer_chat(text)` set what `device_info` and `chat` get;
   - it records every call, which `calls()`, `commands()`, `published()` and `sent()` return.
 - **Triggers:** `mqtt`, `mqtt_batch(filter, &[(topic, json)])`, `tick`, `cron`, `job` and
   `device` run a trigger's handler and return what its ack would say.

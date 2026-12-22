@@ -126,6 +126,20 @@ impl Prices {
         }
     }
 
+    /// The bill under a team's spend limit: usage past the limit is shown, never charged.
+    pub fn bill_within(
+        &self,
+        used: &HashMap<String, i64>,
+        paid: bool,
+        limit_cents: Option<i64>,
+    ) -> Bill {
+        let mut b = self.bill(used, paid);
+        if let Some(l) = limit_cents {
+            b.total_cents = b.base_cents + b.usage_cents.min(l);
+        }
+        b
+    }
+
     /// Free's caps reached or near: meter, used, limit.
     pub fn caps(&self, used: &HashMap<String, i64>) -> Vec<CapUse> {
         self.free
@@ -156,6 +170,7 @@ pub struct Bill {
     pub base_cents: i64,
     /// Usage past the allowances: what counts toward the spend limit.
     pub usage_cents: i64,
+    /// What the team pays: the base, and usage up to its spend limit.
     pub total_cents: i64,
     pub lines: Vec<BillLine>,
 }

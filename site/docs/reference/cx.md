@@ -628,19 +628,6 @@ let a = cx
     .await?;
 ```
 
-### `cx.ocr`
-
-```rust
-pub async fn ocr(&self, image: impl Into<Vec<u8>>) -> Result<Ocr>
-```
-
-The text in a JPEG or PNG, through Floor's OCR service.
-
-```rust
-let read = cx.ocr(jpeg).await?;
-let plate = read.lines.iter().max_by(|a, b| a.confidence.total_cmp(&b.confidence));
-```
-
 ## Types
 
 These live in `floor::services`. `Notification`, `Upload` and `Chat` are also at the crate root
@@ -913,29 +900,5 @@ pub struct ChatAnswer {
     /// The model that answered.
     pub model: String,
     pub stop_reason: Option<String>,
-}
-```
-
-### `Ocr`
-
-```rust
-pub struct Ocr {
-    /// Lines joined with newlines.
-    pub text: String,
-    pub lines: Vec<OcrLine>,
-}
-```
-
-Text found in an image.
-
-### `OcrLine`
-
-```rust
-pub struct OcrLine {
-    pub text: String,
-    pub confidence: f32,
-    /// `[x0, y0, x1, y1]` in pixels.
-    #[serde(rename = "box")]
-    pub bbox: [u32; 4],
 }
 ```

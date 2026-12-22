@@ -314,7 +314,6 @@ It answers every call a handler makes through `Cx`:
 | `download_url`, `download_url_as` | a URL on `blob.test`; `t.calls()` shows the `filename` asked for |
 | `set_device_config` | merges `set`, removes `remove`, returns the config |
 | `chat` | the next `answer_chat` text, from model `fake` |
-| `ocr` | the `set_ocr_text` text, with no lines |
 | `media().info`, `media().get` | the files `add_media` added; not found for any other id |
 
 ### `t.set_secret`
@@ -411,14 +410,6 @@ t.event("message.received", json!({ "from": "+923001234567", "type": "document",
     .await
     .unwrap();
 ```
-
-### `t.set_ocr_text`
-
-```rust
-pub fn set_ocr_text(&self, text: &str)
-```
-
-What `cx.ocr` finds in any image.
 
 ## What the handlers asked
 

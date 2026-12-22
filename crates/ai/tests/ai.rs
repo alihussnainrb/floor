@@ -1,5 +1,5 @@
 //! The AI gateway against a real Postgres (`DATABASE_URL`) and fake providers: an Anthropic
-//! Messages endpoint, an OpenAI-compatible one and the OCR worker, each recording what Floor sent.
+//! Messages endpoint and an OpenAI-compatible one, each recording what Floor sent.
 
 use std::sync::{Arc, Mutex};
 
@@ -79,25 +79,6 @@ async fn chat_completions(
     )
 }
 
-async fn ocr(
-    State(f): State<Arc<Fake>>,
-    h: HeaderMap,
-    body: Bytes,
-) -> (StatusCode, axum::Json<Value>) {
-    f.seen
-        .lock()
-        .unwrap()
-        .push((h, json!({ "bytes": body.len() })));
-    (
-        StatusCode::OK,
-        axum::Json(json!({
-            "width": 420, "height": 130, "ms": 12, "text": "LEB 1234",
-            "lines": [{"text": "LEB", "confidence": 0.99, "box": [41, 39, 174, 89]},
-                      {"text": "1234", "confidence": 1.0, "box": [162, 39, 330, 89]}]
-        })),
-    )
-}
-
 async fn serve(router: Router) -> String {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -140,7 +121,7 @@ async fn chat(app: &Router, body: Value) -> (StatusCode, Value) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn chat_ocr_limits_and_usage(db: PgPool) {
+async fn chat_limits_and_usage(db: PgPool) {
     floor_core::projects::create(
         &db,
         CreateProject {
@@ -153,7 +134,6 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
     .unwrap();
     let anthropic = Arc::new(Fake::default());
     let openai = Arc::new(Fake::default());
-    let worker = Arc::new(Fake::default());
     let a_url = serve(
         Router::new()
             .route("/v1/messages", post(messages))
@@ -166,13 +146,6 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
             .with_state(openai.clone()),
     )
     .await;
-    let w_url = serve(
-        Router::new()
-            .route("/ocr", post(ocr))
-            .with_state(worker.clone()),
-    )
-    .await;
-
     let secrets = SecretBox::from_base64(KEY).unwrap();
     let config = AiConfig {
         anthropic: Provider {
@@ -183,8 +156,6 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
             api_key: None,
             base_url: format!("{o_url}/v1"),
         },
-        ocr_url: Some(w_url),
-        ocr_token: Some("worker-secret".into()),
         ..AiConfig::default()
     };
     let ai = AiState::new(db.clone(), secrets.clone(), config).unwrap();
@@ -354,23 +325,6 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
         assert_eq!(body["messages"][0]["role"], "system");
     }
 
-    // OCR goes to the worker with its token.
-    let (status, o) = call(
-        &app,
-        Method::POST,
-        "/v1/projects/sl/ai/ocr",
-        Body::from(vec![0x89u8, b'P', b'N', b'G']),
-        "image/png",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{o}");
-    assert_eq!(o["text"], "LEB 1234");
-    assert_eq!(o["lines"][1]["box"], json!([162, 39, 330, 89]));
-    assert_eq!(
-        worker.seen.lock().unwrap()[0].0["authorization"],
-        "Bearer worker-secret"
-    );
-
     // Usage, then limits.
     let (_, u) = call(
         &app,
@@ -380,18 +334,17 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
         "application/json",
     )
     .await;
-    // Recorded: two Claude answers, the 429, the anthropic/kimi-k2 answer, the
-    // OpenAI-compatible answer and the image. Requests refused before reaching a provider (bad
+    // Recorded: two Claude answers, the 429, the anthropic/kimi-k2 answer and
+    // the OpenAI-compatible answer. Requests refused before reaching a provider (bad
     // model, role, no key) aren't usage.
-    assert_eq!(u["requests"], 6, "{u}");
+    assert_eq!(u["requests"], 5, "{u}");
     assert_eq!(u["failed"], 1, "{u}");
-    assert_eq!(u["images"], 1);
     assert_eq!(u["month_tokens"], 42 + 11 + 42 + 11 + 42 + 11 + 7 + 2);
     let (status, l) = call(
         &app,
         Method::PUT,
         "/v1/ai/limits/sl",
-        Body::from(json!({"monthly_tokens": 100, "monthly_images": 1}).to_string()),
+        Body::from(json!({"monthly_tokens": 100}).to_string()),
         "application/json",
     )
     .await;
@@ -408,15 +361,6 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
             .unwrap()
             .contains("token limit")
     );
-    let (status, _) = call(
-        &app,
-        Method::POST,
-        "/v1/projects/sl/ai/ocr",
-        Body::from(vec![1u8]),
-        "image/png",
-    )
-    .await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 
     let (_, ov) = call(
         &app,
@@ -428,5 +372,5 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
     .await;
     assert_eq!(ov["providers"], json!(["anthropic"]));
     assert_eq!(ov["default_model"], "claude-opus-5-5");
-    assert_eq!(ov["requests_24h"], 6);
+    assert_eq!(ov["requests_24h"], 5);
 }

@@ -252,21 +252,6 @@ export interface ChatResponse {
   ms: number
 }
 
-export interface OcrLine {
-  text: string
-  confidence: number
-  /** `[x0, y0, x1, y1]` in the image's pixels. */
-  box: [number, number, number, number]
-}
-
-export interface OcrResult {
-  width: number
-  height: number
-  lines: OcrLine[]
-  text: string
-  ms: number
-}
-
 // --- Media -----------------------------------------------------------------------------------
 
 export interface LeaseCamera {

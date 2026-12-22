@@ -66,7 +66,6 @@ pub struct FakeFloor {
     /// Every call fails as if Floor were down (`t.floor_unreachable`).
     unreachable: std::sync::atomic::AtomicBool,
     answers: Mutex<std::collections::VecDeque<String>>,
-    ocr_text: Mutex<String>,
     /// Files that came in with messages (`add_media`), by id: (info JSON, bytes).
     media: Mutex<HashMap<String, (serde_json::Value, Vec<u8>)>>,
     next: AtomicU64,
@@ -427,12 +426,7 @@ impl FloorApi for FakeFloor {
                 }
                 None => Err("not_found: no such file in this project".into()),
             },
-            Call::AiOcr { .. } => {
-                let text = self.ocr_text.lock().unwrap().clone();
-                Ok(Reply::Json(
-                    serde_json::json!({ "text": text, "lines": [] }).to_string(),
-                ))
-            }
+            Call::AiOcr { .. } => Err("invalid: Floor no longer reads text in images (OCR)".into()),
             Call::DeviceList { status } => {
                 let devices = self.devices.lock().unwrap();
                 let mut list: Vec<_> = devices
@@ -1268,11 +1262,6 @@ impl TestApp {
             .unwrap()
             .insert(id.clone(), (info, bytes.to_vec()));
         id
-    }
-
-    /// What `cx.ocr` finds in any image.
-    pub fn set_ocr_text(&self, text: &str) {
-        *self.floor.ocr_text.lock().unwrap() = text.to_owned();
     }
 
     /// The messages the backend sent through `cx.notify`.

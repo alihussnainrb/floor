@@ -447,14 +447,7 @@ impl FloorServices {
                 let req: ChatRequest = input(&json, "the chat request")?;
                 json_reply(&ai.chat(project, req, &actor(who)).await.map_err(msg)?)
             }
-            Call::AiOcr { image } => {
-                let ai = self.ai.as_ref().ok_or("AI isn't available")?;
-                json_reply(
-                    &ai.ocr(project, image.into(), &actor(who))
-                        .await
-                        .map_err(msg)?,
-                )
-            }
+            Call::AiOcr { .. } => Err("invalid: Floor no longer reads text in images (OCR)".into()),
             Call::DeviceList { status } => {
                 if let Some(s) = &status
                     && !["pending", "active", "revoked"].contains(&s.as_str())
