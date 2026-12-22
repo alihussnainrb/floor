@@ -32,6 +32,9 @@ function readToken(): string | null {
   return h.get('token')
 }
 
+/** Where the company from their request waits for the team step (it outlives a reload). */
+const COMPANY = 'floor.onboard.company'
+
 const STEPS = ['Sign-in', 'Your team', 'First project'] as const
 
 /**
@@ -50,7 +53,11 @@ export function Onboard() {
     if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname)
     if (started.current || !linkToken) return
     started.current = true
-    api.onboardRedeem(linkToken, true).then(
+    // The company they gave when they asked is their team's likely name. The link says it only
+    // until it's used.
+    const redeem = () => api.onboardRedeem(linkToken, true)
+    const about = api.onboardInfo(linkToken).then((i) => i.company && sessionStorage.setItem(COMPANY, i.company))
+    about.then(redeem, redeem).then(
       (res) => {
         signIn(res.token, true)
         setRedeemed(true)
@@ -152,7 +159,7 @@ function Shell({ children, email, step }: { children: React.ReactNode; email?: s
                   aria-hidden="true"
                   className={cn(
                     'flex size-6 items-center justify-center rounded-full text-[12px]',
-                    done ? 'bg-primary text-primary-foreground' : on ? 'bg-heading text-white' : 'border border-border bg-card',
+                    done ? 'bg-primary text-primary-foreground' : on ? 'bg-heading text-background' : 'border border-border bg-card',
                   )}
                 >
                   {done ? <CheckIcon className="size-3.5" /> : i + 1}
@@ -287,7 +294,7 @@ function SignInStep({ email, heading, onDone }: { email: string; heading?: strin
 
 function TeamStep({ name: yourName, onDone }: { name: string; onDone: () => void }) {
   const qc = useQueryClient()
-  const [name, setName] = useState('')
+  const [name, setName] = useState(() => sessionStorage.getItem(COMPANY) ?? '')
   const [slug, setSlug] = useState<string | null>(null)
   const [you, setYou] = useState(yourName)
   const [touched, setTouched] = useState(false)
@@ -308,6 +315,7 @@ function TeamStep({ name: yourName, onDone }: { name: string; onDone: () => void
     setError(null)
     try {
       await api.createTeam({ name: name.trim(), slug: shown, your_name: you.trim() })
+      sessionStorage.removeItem(COMPANY)
       await qc.invalidateQueries({ queryKey: keys.me })
       onDone()
     } catch (err) {
