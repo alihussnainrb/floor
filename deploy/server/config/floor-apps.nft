@@ -10,6 +10,9 @@
 # - It may not send mail to port 25 (spam from Floor's address); providers' 465/587 are fine.
 # - It may not reach link-local addresses: the cloud's metadata service hands out the
 #   machine's credentials.
+# - An app's own port answers on loopback, where the gateway asks, and nowhere else. Many apps
+#   listen on every address, and would answer another app at the machine's own address, or
+#   anyone at all on a server without a firewall in front.
 # Change the ports here if Postgres or Valkey listen elsewhere.
 
 table inet floor_apps
@@ -19,6 +22,12 @@ table inet floor_apps {
     chain output {
         type filter hook output priority filter; policy accept;
         meta skuid 61184-65519 jump app
+    }
+
+    chain input {
+        type filter hook input priority filter; policy accept;
+        ip daddr != 127.0.0.0/8 tcp dport 20000-29999 counter reject with tcp reset
+        ip6 daddr != ::1 tcp dport 20000-29999 counter reject with tcp reset
     }
 
     chain app {
