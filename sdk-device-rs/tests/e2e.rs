@@ -567,19 +567,26 @@ async fn connect_answers_a_ring_with_a_shell() {
     use tokio_tungstenite::tungstenite::Message;
 
     let floor = Floor::from_env();
-    // A person: only people may open sessions (not admin or AI tokens).
-    let email = format!("connect-e2e-{}@example.com", std::process::id());
-    let _ = floor
+    // A person on the project's team: only people may open sessions (not admin or AI tokens).
+    let org = floor.get("").await["org"].clone();
+    let email = format!("{}@example.com", hardware_id("PERSON").to_lowercase());
+    let made = floor
         .http
         .post(format!("{}/v1/users", floor.url))
         .bearer_auth(&floor.token)
         .json(
-            &json!({ "email": email, "name": "Connect E2E", "org": "floor", "operator": true,
+            &json!({ "email": email, "name": "Connect E2E", "org": org, "team_role": "owner",
                        "password": "correct horse battery staple" }),
         )
         .send()
         .await
         .unwrap();
+    let status = made.status();
+    assert!(
+        status.is_success(),
+        "making a person: {status} {}",
+        made.text().await.unwrap()
+    );
     let login: Value = floor
         .http
         .post(format!("{}/v1/auth/login", floor.url))

@@ -90,11 +90,11 @@ for _ in $(seq 20); do
   points=$(api -X POST "$URL/v1/projects/$P/telemetry/query" \
     -d "$(jq -n --arg hw "$HW" '{field: "temp_c", agg: "count", devices: [$hw], range: "1h"}')" |
     jq '[.groups[].points[]? | .[1] // .value // 0] | add // 0')
-  # 2 live, then 3 kept offline and sent from the outbox.
-  [ "$points" != null ] && [ "${points%.*}" -ge 5 ] && break
+  # 2 live, 3 kept offline and sent from the outbox, then 1 more through the outbox.
+  [ "$points" != null ] && [ "${points%.*}" -ge 6 ] && break
   sleep 0.5
 done
 echo "telemetry: temp_c count $points"
-[ "$points" != null ] && [ "${points%.*}" -ge 5 ] || { echo "Floor should have stored 5 readings (3 sent from the outbox)"; exit 1; }
+[ "$points" != null ] && [ "${points%.*}" -eq 6 ] || { echo "Floor should have stored 6 readings, each once (4 sent from the outbox)"; exit 1; }
 
 printf '\nC SDK end-to-end: ok\n'
