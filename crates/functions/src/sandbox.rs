@@ -5,7 +5,7 @@
 //! The network is the sandbox's own: it can reach the internet, nothing can reach it, and the
 //! server's loopback isn't there. Whatever Floor offers comes through the sockets.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -43,9 +43,14 @@ fn system() -> impl Iterator<Item = &'static str> {
     SYSTEM.into_iter().filter(|p| Path::new(p).is_dir())
 }
 
-/// Makes the root every sandbox starts from, at `root`: empty folders to mount on, and the few
-/// files in `/etc` that programs look for.
-pub(crate) fn make_root(root: &Path, dns: &[IpAddr]) -> std::io::Result<()> {
+/// Makes the root a sandbox starts from, at `root`: empty folders to mount on, and the few files
+/// in `/etc` that programs look for. Names are looked up at `dns`, after `names`; with neither
+/// there are none.
+pub(crate) fn make_root(
+    root: &Path,
+    dns: &[IpAddr],
+    names: &[(String, Ipv4Addr)],
+) -> std::io::Result<()> {
     let folder = |p: &str| std::fs::create_dir_all(root.join(p.trim_start_matches('/')));
     for p in ["proc", "dev", "tmp", "etc", BUN, APP, SOCKETS] {
         folder(p)?;
@@ -62,7 +67,11 @@ pub(crate) fn make_root(root: &Path, dns: &[IpAddr]) -> std::io::Result<()> {
     let file = |p: &str, text: &str| std::fs::write(root.join(p), text);
     file("etc/passwd", "root:x:0:0:function:/tmp:/bin/false\n")?;
     file("etc/group", "root:x:0:\n")?;
-    file("etc/hosts", "127.0.0.1 localhost\n::1 localhost\n")?;
+    let names: String = names.iter().map(|(n, a)| format!("{a} {n}\n")).collect();
+    file(
+        "etc/hosts",
+        &format!("127.0.0.1 localhost\n::1 localhost\n{names}"),
+    )?;
     file("etc/nsswitch.conf", "hosts: files dns\n")?;
     let servers: String = dns.iter().map(|a| format!("nameserver {a}\n")).collect();
     file(

@@ -154,6 +154,7 @@ fn quick() -> Times {
         stuck_after: Duration::from_millis(300),
         not_live_idle: Duration::from_millis(200),
         make_room_after: Duration::from_millis(100),
+        fresh_addresses: Duration::from_secs(3600),
     }
 }
 

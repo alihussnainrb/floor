@@ -36,6 +36,8 @@ pub enum Why {
     MadeRoom,
     /// Its variables changed.
     Restarted,
+    /// The addresses it may connect to are old.
+    Refreshed,
     /// It stopped answering.
     Stuck,
     /// It ended by itself.
@@ -50,6 +52,7 @@ impl Why {
             Why::Idle => "idle",
             Why::MadeRoom => "made_room",
             Why::Restarted => "restarted",
+            Why::Refreshed => "refreshed",
             Why::Stuck => "stuck",
             Why::Ended => "ended",
             Why::Shutdown => "shutdown",
@@ -361,7 +364,11 @@ pub(crate) async fn supervise(
 ) -> Why {
     let socket = own.dir.sockets().join(LISTEN);
     let mut stuck = std::pin::pin!(stuck(&socket, times));
+    let since = Instant::now();
     let why = loop {
+        if child.knows_addresses() && since.elapsed() >= times.fresh_addresses {
+            r.close(Why::Refreshed);
+        }
         let look = match r.next(idle().unwrap_or(times.not_live_idle)) {
             Next::Stop(why) => break why,
             // Its version may stop being the live one meanwhile.

@@ -720,10 +720,20 @@ async fn a_unit_keeps_to_its_limits(db: PgPool) {
         .await
         .unwrap_or_else(|e| panic!("{e}\n{}", f.story()));
 
+    // It knows the hosts it may reach, by the addresses it may reach, and no others: not by
+    // asking a name server either, which could take a secret along.
+    let start = Instant::now();
+    assert_eq!(ask(&i.at, "/reach", "github.com 443").await, "ok");
+    let r = ask(&i.at, "/reach", "registry.npmjs.org 443").await;
+    assert!(r.starts_with("no E"), "{r}");
+    println!("tried two hosts in {:.0?}", start.elapsed());
     // systemd limits addresses with cgroup v2 only, which every server Floor supports has.
     if Path::new("/sys/fs/cgroup/cgroup.controllers").exists() {
-        assert_eq!(ask(&i.at, "/reach", "github.com 443").await, "ok");
-        let r = ask(&i.at, "/reach", "registry.npmjs.org 443").await;
+        let mut other = tokio::net::lookup_host("registry.npmjs.org:443")
+            .await
+            .unwrap();
+        let other = other.find(std::net::SocketAddr::is_ipv4).unwrap().ip();
+        let r = ask(&i.at, "/reach", &format!("{other} 443")).await;
         assert!(r.starts_with("no "), "{r}");
     } else {
         println!("no cgroup v2 here: where it connects isn't tried");

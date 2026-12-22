@@ -17,6 +17,7 @@
 
 mod instance;
 mod logs;
+mod outbound;
 mod requests;
 mod runner;
 mod sandbox;
@@ -502,10 +503,14 @@ impl Pool {
         metrics::counter!("floor_functions_stops_total",
             "project" => v.project.clone(), "why" => why.name())
         .increment(1);
-        if matches!(why, Why::Idle | Why::MadeRoom | Why::Restarted) {
+        if matches!(
+            why,
+            Why::Idle | Why::MadeRoom | Why::Restarted | Why::Refreshed
+        ) {
             log.floor(match why {
                 Why::Idle => "Stopped: it had nothing to do",
                 Why::MadeRoom => "Stopped to make room for another project's",
+                Why::Refreshed => "Stopped: the next one looks up its outbound hosts again",
                 _ => "Stopped: the next one has the new variables",
             });
         }
@@ -714,5 +719,5 @@ fn clean(config: &Config) -> std::io::Result<()> {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
-    sandbox::make_root(&config.root(), &sandbox::servers_name_servers())
+    sandbox::make_root(&config.root(), &sandbox::servers_name_servers(), &[])
 }
