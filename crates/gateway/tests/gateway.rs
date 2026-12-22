@@ -181,6 +181,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     config.http = Some(ports.http);
     config.https = Some(ports.https);
     config.mqtts = Some(ports.mqtts);
+    config.server_hostname = Some("floor.test".into());
     config.mqtt_upstream = Some(broker);
     config.media_upstream = Some(mediamtx().await);
     config.upstream_timeout = Duration::from_secs(5);
@@ -390,7 +391,8 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     .await;
     assert_eq!(r["healthy"], json!([]));
 
-    // MQTTS: TLS for mqtt.test reaches the broker; another hostname's TLS is cut.
+    // MQTTS: TLS for mqtt.test and for floord's own hostname reaches the broker; another
+    // hostname's TLS is cut.
     let chain: String = sqlx::query_scalar(
         "SELECT chain_pem FROM gateway.certificates WHERE hostname = 'mqtt.test'",
     )
@@ -411,6 +413,15 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
             .await
             .unwrap();
     assert!(mqtts(ports.mqtts, "sl.test", &sl_chain).await.is_err());
+    let floor_chain: String = sqlx::query_scalar(
+        "SELECT chain_pem FROM gateway.certificates WHERE hostname = 'floor.test'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    mqtts(ports.mqtts, "floor.test", &floor_chain)
+        .await
+        .unwrap();
 
     // The access log and overview.
     let (_, recent) = call(

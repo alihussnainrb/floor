@@ -12,6 +12,7 @@ import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { api, errorMessage } from '@/lib/api'
 import { PROJECT_COLORS, projectColor } from '@/lib/colors'
+import { projectAddress } from '@/lib/hosts'
 import { paths } from '@/lib/paths'
 import { useCreateProject, useGithubBranches, useGithubRepositories, useLinkRepo, useFloorTeam } from '@/lib/queries'
 import { cn, timeZoneName } from '@/lib/utils'
@@ -31,9 +32,11 @@ function suggestSlug(name: string) {
 
 function Sets({ slug, repo }: { slug: string; repo: string }) {
   const s = slug || '<short name>'
+  const address = projectAddress(s)
   return (
     <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2 p-0 text-[14px]">
       {[
+        ...(address ? [['An address, with its certificate', address]] : []),
         ['Device sign-in and topics', `${s}:<hardware id> on ${s}/…`],
         ['A home for its files', `${s}/`],
         ['Key-value and queues', s],

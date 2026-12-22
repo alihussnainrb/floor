@@ -4054,6 +4054,10 @@ pub struct ConsoleConfig {
     pub admin_url: Option<String>,
     /// Floor's own hosted service (`[server] hosted`): early access is shown only there.
     pub hosted: bool,
+    /// Where projects get addresses of their own, `<project>.<domain>`
+    /// (`deploys.projects_domain`); none: they start without one.
+    #[serde(default)]
+    pub projects_domain: Option<String>,
 }
 
 // --- feature requests -----------------------------------------------------------------------

@@ -601,6 +601,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             .smtp_url
             .as_ref()
             .and_then(|u| settings::listen_addr(u.expose())),
+        projects_domain: projects_domain.as_ref().map(|d| d.as_str().to_owned()),
         metrics_days: cfg.observability.metrics_days,
         media: cfg.media.is_some().then(|| media.clone()),
         ai: ai.clone(),

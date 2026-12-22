@@ -80,6 +80,10 @@ impl ProjectsDomain {
             .is_some_and(|(_, parent)| parent.contains('.') && at_or_under(&self.0, parent))
     }
 
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// Where the project `slug` answers.
     pub fn address(&self, slug: &str) -> String {
         format!("{slug}.{}", self.0)

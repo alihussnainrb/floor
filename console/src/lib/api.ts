@@ -1774,6 +1774,8 @@ export interface ConsoleConfig {
   admin_url: string | null
   /** Floor's own hosted service: early access is shown only there. */
   hosted: boolean
+  /** Where projects get addresses of their own, `<project>.<domain>`; none: they start without one. */
+  projects_domain?: string | null
 }
 
 /** A feature request from the landing page, as the admin panel triages it. */

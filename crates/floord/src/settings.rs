@@ -28,6 +28,8 @@ pub struct SettingsState {
     /// that they answer rather than only that they are configured.
     pub blob_addr: Option<String>,
     pub email_addr: Option<String>,
+    /// Where projects get addresses of their own.
+    pub projects_domain: Option<String>,
     /// Days of metrics kept.
     pub metrics_days: i32,
     pub media: Option<floor_media::MediaState>,
@@ -55,6 +57,7 @@ async fn console_config(State(s): State<SettingsState>) -> Json<floor::api::Cons
         public_url: s.public_url.clone(),
         admin_url: s.admin_url.clone(),
         hosted: s.identity.hosted,
+        projects_domain: s.projects_domain.clone(),
     })
 }
 

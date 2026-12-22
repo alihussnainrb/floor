@@ -149,7 +149,9 @@ Devices connect to `mqtt.example.com:8883`, check the certificate as usual (Let'
 every trust store, ESP-IDF's bundle included), and sign in to floord's broker with their Floor
 device token ([mqtt.md](mqtt.md)).
 
-- **Hostname check.** The gateway only accepts TLS for hostnames with an `mqtt` route.
+- **Hostname check.** The gateway accepts TLS only for floord's own hostname
+  (`server.public_url`'s, where the device SDKs connect unless told otherwise) and for hostnames
+  with an `mqtt` route. A project's hostname is neither until it has such a route.
 - **Broker connection.** It connects to `mqtt_upstream` and passes the bytes both ways.
 - **Device addresses.** `mqtt_proxy_protocol` (on by default) sends a PROXY v2 header, so the
   broker sees each device's real address. The broker believes the header only from this
