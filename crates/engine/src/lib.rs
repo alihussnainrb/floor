@@ -165,6 +165,8 @@ struct Pending {
 
 struct Conn {
     tx: mpsc::Sender<ToBackend>,
+    /// Ends the link.
+    close: Arc<tokio::sync::Notify>,
     name: String,
     pid: u32,
     deployment: Option<String>,
@@ -646,6 +648,7 @@ impl EngineState {
         pid: u32,
         specs: Vec<Spec>,
         tx: mpsc::Sender<ToBackend>,
+        close: Arc<tokio::sync::Notify>,
     ) -> u64 {
         let id = self.inner.next_conn.fetch_add(1, Ordering::Relaxed);
         let mut projects = self.inner.projects.lock().expect("engine lock");
@@ -654,6 +657,7 @@ impl EngineState {
             id,
             Conn {
                 tx,
+                close,
                 name,
                 pid,
                 deployment: who.deployment.clone(),
@@ -972,6 +976,26 @@ impl EngineState {
             }
         }
         self.pump(project, slot);
+    }
+
+    /// A deleted project: ends its backends' links (they're refused when they come back) and
+    /// lets go of what waits for them.
+    pub fn forget_project(&self, project: &str) {
+        let mut projects = self.inner.projects.lock().expect("engine lock");
+        // The slot itself stays: tasks that listen for this project go by it, and would be
+        // started a second time if its team used the name again.
+        let Some(slot) = projects.get_mut(project) else {
+            return;
+        };
+        slot.specs.clear();
+        slot.parked.clear();
+        slot.ticks.clear();
+        slot.batches.clear();
+        slot.live = None;
+        for c in slot.conns.values_mut() {
+            c.inflight.clear();
+            c.close.notify_one();
+        }
     }
 
     fn run_ticks(&self) {

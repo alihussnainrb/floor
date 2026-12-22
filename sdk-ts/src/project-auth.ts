@@ -29,7 +29,10 @@ export interface AuthUser {
   org?: string | null
   role?: string | null
   status: 'invited' | 'active' | 'disabled'
+  /** They showed the email is theirs, by a code or a link sent there. */
   email_confirmed: boolean
+  /** The same for the phone number: one only typed at sign-up doesn't sign anyone in. */
+  phone_confirmed: boolean
   has_password: boolean
   created_at: string
   last_sign_in_at?: string | null
@@ -299,16 +302,33 @@ export class FloorAuth {
     return this.signedIn(await this.call('POST', '/token', { grant_type: 'password', ...o }))
   }
 
-  /** Sends a code (or a link, as the project chose) to an email or a phone. */
+  /**
+   * Sends a code (or a link, as the project chose) to an email or a phone. Signed in, a code to
+   * the phone number given at sign-up confirms it (`verifyCode`), once the email is confirmed.
+   */
   async sendCode(
     to: { email: string } | { phone: string },
     o: { createUser?: boolean; redirectTo?: string } = {},
   ): Promise<void> {
-    await this.call('POST', '/code', { ...to, create_user: o.createUser ?? false, redirect_to: o.redirectTo })
+    await this.call(
+      'POST',
+      '/code',
+      { ...to, create_user: o.createUser ?? false, redirect_to: o.redirectTo },
+      await this.tokenIfSignedIn(),
+    )
   }
 
   async verifyCode(o: ({ email: string } | { phone: string }) & { code: string }): Promise<AuthSession> {
-    return this.signedIn(await this.call('POST', '/verify', o))
+    return this.signedIn(await this.call('POST', '/verify', o, await this.tokenIfSignedIn()))
+  }
+
+  /** For the calls that work signed out too: a session that can't be refreshed doesn't stop them. */
+  private async tokenIfSignedIn(): Promise<string | undefined> {
+    try {
+      return (await this.accessToken()) ?? undefined
+    } catch {
+      return undefined
+    }
   }
 
   /** A link from an email, read from the URL (`#type=…&token=…`); `null` when there's none. */

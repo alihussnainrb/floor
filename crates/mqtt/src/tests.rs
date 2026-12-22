@@ -227,6 +227,45 @@ async fn retained_and_cleared() {
 }
 
 #[tokio::test]
+async fn a_deleted_projects_devices_and_messages_go() {
+    let (b, port, _) = broker().await;
+    // `sl-2` starts like `sl` and isn't it.
+    for topic in ["sl/GW-1/config", "sl/GW-9/config", "sl-2/GW-1/config"] {
+        b.publish(topic, Bytes::from_static(b"v1"), 1, true)
+            .await
+            .unwrap();
+    }
+    let mut o = MqttOptions::new("gw1", "127.0.0.1", port);
+    o.set_credentials("sl:GW-1", "ok");
+    o.set_clean_session(false);
+    o.set_last_will(LastWill::new(
+        "sl/GW-1/status",
+        "offline",
+        QoS::AtLeastOnce,
+        true,
+    ));
+    let (gw, mut el) = AsyncClient::new(o, 8);
+    connect(&mut el).await.unwrap();
+    gw.subscribe("sl/GW-1/#", QoS::AtLeastOnce).await.unwrap();
+    let _ = received(&mut el, Duration::from_millis(200)).await;
+    let (_other, mut other) = client(port, "gw1", "sl-2:GW-1", "ok");
+    connect(&mut other).await.unwrap();
+
+    b.forget_project("sl").await.unwrap();
+
+    assert_eq!(b.connected_usernames(), ["sl-2:GW-1"]);
+    let st = b.inner.state.lock().unwrap();
+    assert_eq!(
+        st.retained.keys().collect::<Vec<_>>(),
+        ["sl-2/GW-1/config"],
+        "the will it left goes too"
+    );
+    assert!(st.sessions.keys().all(|k| k.starts_with("sl-2:")));
+    assert_eq!(st.subs.len(), 0);
+    assert_eq!(st.retained_bytes, "sl-2/GW-1/config".len() + 2);
+}
+
+#[tokio::test]
 async fn will_presence_and_takeover() {
     let (b, port, heard) = broker().await;
     let (watcher, mut wel) = client(port, "ops", "floor-test", "ok");
@@ -458,16 +497,28 @@ fn retained_limits_spare_floord() {
     let mut st = State::default();
     let b = |s: &'static str| Bytes::from_static(s.as_bytes());
     // A client keeps up to its share, and may replace its own.
-    assert!(st.keep_retained(&cfg, "sl/A/1", b("x"), 1, Some("sl:A")));
-    assert!(st.keep_retained(&cfg, "sl/A/2", b("x"), 1, Some("sl:A")));
-    assert!(!st.keep_retained(&cfg, "sl/A/3", b("x"), 1, Some("sl:A")));
-    assert!(st.keep_retained(&cfg, "sl/A/1", b("yy"), 1, Some("sl:A")));
+    assert!(st.keep_retained(&cfg, "sl/A/1", b("x"), 1, Keeper::Client("sl:A")));
+    assert!(st.keep_retained(&cfg, "sl/A/2", b("x"), 1, Keeper::Client("sl:A")));
+    assert!(!st.keep_retained(&cfg, "sl/A/3", b("x"), 1, Keeper::Client("sl:A")));
+    assert!(st.keep_retained(&cfg, "sl/A/1", b("yy"), 1, Keeper::Client("sl:A")));
     // Nobody may pass the byte budget...
-    assert!(!st.keep_retained(&cfg, "sl/B/1", Bytes::from(vec![0u8; 60]), 1, Some("sl:B")));
+    assert!(!st.keep_retained(
+        &cfg,
+        "sl/B/1",
+        Bytes::from(vec![0u8; 60]),
+        1,
+        Keeper::Client("sl:B")
+    ));
     // ...except floord, which also passes the count.
-    assert!(st.keep_retained(&cfg, "sl/B/cfg", Bytes::from(vec![0u8; 60]), 1, None));
-    assert!(st.keep_retained(&cfg, "sl/C/cfg", b("z"), 1, None));
-    assert!(st.keep_retained(&cfg, "sl/D/cfg", b("z"), 1, None));
+    assert!(st.keep_retained(
+        &cfg,
+        "sl/B/cfg",
+        Bytes::from(vec![0u8; 60]),
+        1,
+        Keeper::Floor
+    ));
+    assert!(st.keep_retained(&cfg, "sl/C/cfg", b("z"), 1, Keeper::Floor));
+    assert!(st.keep_retained(&cfg, "sl/D/cfg", b("z"), 1, Keeper::Floor));
     assert_eq!(st.retained.len(), 5);
     // Clearing gives the share back.
     st.forget_retained("sl/A/1");
@@ -480,12 +531,46 @@ fn retained_limits_spare_floord() {
     assert_eq!(st.retained_bytes, total);
 }
 
+/// One project can't keep so much that another has no room left.
+#[test]
+fn a_project_keeps_its_part_of_the_retained_messages() {
+    let cfg = Config {
+        max_retained: 100,
+        max_retained_bytes: 1000,
+        max_retained_per_project: 3,
+        max_retained_bytes_per_project: 100,
+        ..Config::default()
+    };
+    let mut st = State::default();
+    let kept = |st: &mut State, topic: &str, bytes: usize, keeper: Keeper| {
+        st.keep_retained(&cfg, topic, Bytes::from(vec![1; bytes]), 1, keeper)
+    };
+    // The backend and the devices of a project share its part.
+    assert!(kept(&mut st, "sl/A/1", 1, Keeper::Backend));
+    assert!(kept(&mut st, "sl/A/2", 1, Keeper::Client("sl:A")));
+    assert!(kept(&mut st, "sl/B/1", 1, Keeper::Client("sl:B")));
+    assert!(!kept(&mut st, "sl/A/3", 1, Keeper::Backend));
+    assert!(!kept(&mut st, "sl/C/1", 1, Keeper::Client("sl:C")));
+    // One it has may be replaced, within the bytes; another project isn't touched.
+    assert!(kept(&mut st, "sl/A/1", 60, Keeper::Backend));
+    assert!(!kept(&mut st, "sl/A/2", 60, Keeper::Client("sl:A")));
+    assert!(kept(&mut st, "slow/A/1", 60, Keeper::Backend));
+    // Floor's own go through, and count.
+    assert!(kept(&mut st, "sl/C/config", 60, Keeper::Floor));
+    assert_eq!(st.retained_in["sl"].0, 4);
+    for t in ["sl/A/1", "sl/A/2", "sl/B/1", "sl/C/config"] {
+        st.forget_retained(t);
+    }
+    assert!(!st.retained_in.contains_key("sl"));
+    assert_eq!(st.retained_in["slow"], (1, "slow/A/1".len() + 60));
+}
+
 #[test]
 fn retained_found_by_the_filters_prefix() {
     let cfg = Config::default();
     let mut st = State::default();
     for t in ["sl/A/cfg", "sl/A/x/y", "sl/AB/cfg", "sl/B/cfg", "other"] {
-        st.keep_retained(&cfg, t, Bytes::from_static(b"1"), 1, None);
+        st.keep_retained(&cfg, t, Bytes::from_static(b"1"), 1, Keeper::Floor);
     }
     let topics = |f: &str| {
         st.retained_for(f)

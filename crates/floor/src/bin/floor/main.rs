@@ -246,7 +246,7 @@ enum ProjectsCmd {
     },
     Delete {
         slug: String,
-        /// Required: deleting a project deletes its secrets too.
+        /// Required: its files, releases, devices and secrets are deleted too, for good.
         #[arg(long)]
         yes: bool,
     },
@@ -619,7 +619,10 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
         }
         ProjectsCmd::Delete { slug, yes } => {
             if !yes {
-                bail!("deleting {slug:?} also deletes its secrets; re-run with --yes");
+                bail!(
+                    "deleting {slug:?} also deletes its files, releases, devices and secrets, for good; \
+                     re-run with --yes"
+                );
             }
             client.delete_project(&slug).await?;
             println!("Deleted project {slug}");

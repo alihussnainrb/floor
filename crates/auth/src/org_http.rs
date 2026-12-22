@@ -40,7 +40,7 @@ use crate::http::{KeyQuery, bearer, open};
 use crate::orgs::{self, OrgRow};
 use crate::send::{Kind, Message};
 use crate::sessions::{self, Client};
-use crate::users::{self, Address, Ident, New, Row};
+use crate::users::{self, Address, Ident, New, Password, Row};
 use crate::{AuthState, Project, flows};
 
 pub fn routes() -> Router<AuthState> {
@@ -482,7 +482,8 @@ pub async fn accept_by_token(
             return Err(Error::forbidden("this account is disabled"));
         }
         Some(u) => {
-            let u = users::confirm(&s.db, project.id, u.id, Address::Email).await?;
+            let u =
+                flows::proven(s, project, &settings, u.id, Address::Email, Password::Drop).await?;
             if u.status == "invited" || u.password_hash.is_none() {
                 // Someone invited to the project too, or without a password yet: one may be set.
                 let hash = match given {
@@ -547,12 +548,6 @@ pub async fn accept_by_token(
             u
         }
     };
-    sqlx::query(
-        "UPDATE auth.users SET email_confirmed_at = coalesce(email_confirmed_at, now()) WHERE id = $1",
-    )
-    .bind(user.id)
-    .execute(&s.db)
-    .await?;
     let user = users::by_id(&s.db, project.id, user.id).await?;
     let membership = orgs::accept(&s.db, project.id, &settings.orgs, id, &user).await?;
     // The new session starts in the organization they just joined.
@@ -724,7 +719,7 @@ async fn verify_domain(
     };
     let wrong = || Error::invalid("that code isn't right, or it has expired; ask for a new one");
     let Some((challenge, _, hash)) =
-        flows::take_try(&s.db, c.project.id, &destination, "domain").await?
+        flows::take_try(&s.db, c.project.id, &destination, "domain", None).await?
     else {
         return Err(wrong());
     };
