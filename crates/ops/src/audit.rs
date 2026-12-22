@@ -25,7 +25,6 @@ fn skip(route: &str) -> bool {
     route.ends_with("/renew")
         || route.contains("/invoke")
         || route.ends_with("/ai/chat")
-        || route.ends_with("/ocr")
         || route.ends_with("/messages")
         || route.ends_with("/auth/refresh")
         || route.starts_with("/v1/devices/token")

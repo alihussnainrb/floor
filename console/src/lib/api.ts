@@ -1885,6 +1885,7 @@ export interface Bill {
   base_cents: number
   /** Usage past the allowances: what counts toward the spend limit. */
   usage_cents: number
+  /** What the team pays: the base, and usage up to its spend limit. */
   total_cents: number
   lines: BillLine[]
 }
@@ -1910,7 +1911,8 @@ export interface Standing {
   past_due_since: string | null
   cancel_at: string | null
   caps: CapUse[]
-  projects: { slug: string; name: string; used: Record<string, number> }[]
+  /** `deleted`: gone since, but its usage this period is still on the bill. */
+  projects: { slug: string; name: string; used: Record<string, number>; deleted: boolean }[]
 }
 
 export interface TeamUsage extends Standing {
@@ -1942,6 +1944,11 @@ export interface Receipt {
   period_end: string | null
 }
 
+export interface PaddleSetup {
+  environment: 'sandbox' | 'production'
+  client_token: string
+}
+
 export interface TeamBilling extends Standing {
   currency: string
   base_cents: number
@@ -1949,7 +1956,10 @@ export interface TeamBilling extends Standing {
   paid_since: string | null
   card: { brand: string | null; last4: string; expires: string | null } | null
   receipts: Receipt[]
-  checkout: { environment: 'sandbox' | 'production'; client_token: string; price_id: string; email: string; custom_data: Record<string, unknown> } | null
+  /** Whether a Paddle subscription pays for it: Floor can give a team Paid, with no bill. */
+  billed: boolean
+  /** What Paddle.js loads with; null while Paddle isn't set up. */
+  checkout: (PaddleSetup & { email: string }) | null
   owners: string[]
   prices: Prices
 }
@@ -2080,7 +2090,9 @@ export const api = {
   teamUsage: () => request<TeamUsage>('GET', '/v1/team/usage'),
   teamBilling: () => request<TeamBilling>('GET', '/v1/team/billing'),
   setSpendLimit: (limit_cents: number | null) => request<{ limit_cents: number | null }>('PUT', '/v1/team/billing/spend-limit', { limit_cents }),
-  changeCard: () => request<{ transaction_id: string; environment: 'sandbox' | 'production'; client_token: string }>('POST', '/v1/team/billing/card'),
+  /** The transaction to go Paid with: the same one until it's paid. */
+  checkout: () => request<PaddleSetup & { transaction_id: string }>('POST', '/v1/team/billing/checkout'),
+  changeCard: () => request<PaddleSetup & { transaction_id: string }>('POST', '/v1/team/billing/card'),
   moveToFree: () => request<{ cancel_at: number | null }>('POST', '/v1/team/billing/move-to-free'),
   receiptUrl: (id: string) => request<{ url: string }>('GET', `/v1/team/billing/receipts/${enc(id)}`),
   keepPaid: () => request<{ ok: boolean }>('POST', '/v1/team/billing/keep-paid'),

@@ -19,7 +19,7 @@ Both cover the same project APIs:
 | Realtime | `floor.realtime.publish / subscribe` (SSE, reconnects) | `project.realtime()` (SSE stream) |
 | Messages and push | `floor.messages`, `floor.push` | `project.messages()` |
 | Device config and commands | `floor.devices` | `project.devices()` |
-| AI chat and OCR | `floor.ai` | `project.ai()` |
+| AI chat | `floor.ai` | `project.ai()` |
 | Camera leases, snapshots | `floor.media` | `project.media()` |
 | Service tokens | `serviceToken()` | `ServiceToken` |
 | Browser sign-in (OIDC + PKCE) | `FloorSignIn` | — |

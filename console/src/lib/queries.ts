@@ -356,6 +356,11 @@ function useBillingMutation<V, R>(fn: (vars: V) => Promise<R>) {
 export const useSetSpendLimit = () => useBillingMutation(api.setSpendLimit)
 export const useMoveToFree = () => useBillingMutation(() => api.moveToFree())
 export const useKeepPaid = () => useBillingMutation(() => api.keepPaid())
+/** Opened once a visit; floord answers with the same transaction until it's paid. */
+export function useCheckout(enabled: boolean) {
+  return useQuery({ queryKey: ['team-checkout'], queryFn: api.checkout, enabled, retry: false, staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false })
+}
+
 export const useChangeCard = () => useMutation({ mutationFn: () => api.changeCard() })
 
 export function useAdminBilling(enabled = true) {
