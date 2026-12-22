@@ -108,6 +108,20 @@ describe('Floor Auth', () => {
     expect(f.seen.at(-1)).toMatchObject({ path: '/logout', body: { scope: 'all' }, auth: 'Bearer access-4' })
     expect(await auth.session()).toBeNull()
   })
+
+  test('signed in, a code for a phone number says who asks for it', async () => {
+    const f = fake((path) => (path === '/code' ? json({ sent: true }) : json(session(3))))
+    const storage = memory()
+    const auth = createAuth({ url: 'https://floor.test', project: 'sac', key: 'k', storage, fetch: f.fetch })
+    await auth.sendCode({ phone: '+923001234567' })
+    expect(f.seen.at(-1)!.auth).toBeFalsy()
+    await auth.verifyCode({ phone: '+923001234567', code: '482913' })
+    expect(f.seen.at(-1)!.auth).toBeFalsy()
+    await auth.sendCode({ phone: '+923001234567' })
+    expect(f.seen.at(-1)!.auth).toBe('Bearer access-3')
+    await auth.verifyCode({ phone: '+923001234567', code: '482913' })
+    expect(f.seen.at(-1)!.auth).toBe('Bearer access-3')
+  })
 })
 
 describe('Floor Auth organizations', () => {

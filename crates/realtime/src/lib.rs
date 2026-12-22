@@ -38,6 +38,8 @@ pub struct RealtimeState {
     pub(crate) config_publish: Arc<tokio::sync::Mutex<()>>,
     /// Floor Connect sessions not over yet.
     pub connect: Arc<connect::Sessions>,
+    /// How often an open stream asks again who is listening.
+    recheck: std::time::Duration,
 }
 
 /// Called with (project, hardware id, payload) for each `ota/status` message.
@@ -54,12 +56,19 @@ impl RealtimeState {
             bridge: Arc::default(),
             config_publish: Arc::default(),
             connect: Arc::default(),
+            recheck: http::RECHECK,
             data: None,
             telemetry: None,
             webhooks: None,
             ota: Arc::default(),
             room: Arc::default(),
         }
+    }
+
+    /// Asks open streams who is listening this often, instead of once a minute (tests).
+    pub fn rechecked_every(mut self, every: std::time::Duration) -> Self {
+        self.recheck = every;
+        self
     }
 
     /// Hand devices' `ota/status` messages to `handler` (set once, after the releases module

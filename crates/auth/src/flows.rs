@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::send::{Kind, Message};
 use crate::sessions::{self, Client};
-use crate::users::{self, Address, Ident, New, Row};
+use crate::users::{self, Address, Ident, New, Password, Row};
 use crate::{AuthState, Project};
 
 /// One-time links: `fal_` and 32 random bytes, in the URL's fragment (never sent to a server).
@@ -318,6 +318,7 @@ pub async fn sign_up(
             send_code(
                 s,
                 project,
+                None,
                 SendCode {
                     email,
                     phone,
@@ -401,11 +402,16 @@ pub async fn password_sign_in(
     let failed = user.as_ref().filter(|_| !ok).map(|u| u.id);
     let Some(user) = user.filter(|_| ok) else {
         if let Some(id) = failed {
+            // Once a lock is over the count starts again: one wrong password must not lock the
+            // account for another round.
             sqlx::query(
-                "UPDATE auth.users SET failed_attempts = failed_attempts + 1,
-                        locked_until = CASE WHEN failed_attempts + 1 >= $2
+                "UPDATE auth.users u SET failed_attempts = n.tries,
+                        locked_until = CASE WHEN n.tries >= $2
                                             THEN now() + make_interval(mins => $3) END
-                  WHERE id = $1",
+                   FROM (SELECT id, CASE WHEN locked_until <= now() THEN 1
+                                         ELSE failed_attempts + 1 END AS tries
+                           FROM auth.users WHERE id = $1 FOR UPDATE) n
+                  WHERE u.id = n.id",
             )
             .bind(id)
             .bind(MAX_WRONG_PASSWORDS)
@@ -518,9 +524,10 @@ pub async fn reset(
     let user = user.ok_or_else(|| Error::invalid("this link has no account"))?;
     let hash = check_password(s, &settings, &r.password).await?;
     use_link(s, link).await?;
+    proven(s, project, &settings, user, Address::Email, Password::Drop).await?;
     sqlx::query(
-        "UPDATE auth.users SET password_hash = $2, email_confirmed_at = coalesce(email_confirmed_at, now()),
-                failed_attempts = 0, locked_until = NULL, updated_at = now() WHERE id = $1",
+        "UPDATE auth.users SET password_hash = $2, failed_attempts = 0, locked_until = NULL,
+                updated_at = now() WHERE id = $1",
     )
     .bind(user)
     .bind(hash)
@@ -542,9 +549,12 @@ pub async fn reset(
 
 // --- codes and links ----------------------------------------------------------------------------
 
+/// `me` is who asks, when they're signed in: a code to a phone number of theirs that isn't
+/// confirmed yet confirms it.
 pub async fn send_code(
     s: &AuthState,
     project: &Project,
+    me: Option<&(Row, Uuid)>,
     r: SendCode,
     client: &Client,
 ) -> Result<()> {
@@ -567,17 +577,24 @@ pub async fn send_code(
         }
         (None, None) => return Err(Error::invalid("give an email or a phone number")),
     };
+    let ident = match ident {
+        Ident::Email(_) => Ident::Email(&destination),
+        _ => Ident::Phone(&destination),
+    };
+    let mine = match ident {
+        Ident::Phone(p) => confirming(me, p)?,
+        _ => None,
+    };
     s.limits.take(
         &format!("{}:{destination}", project.id),
         crate::limits::CODES_PER_HOUR,
         std::time::Duration::from_secs(3600),
         "codes",
     )?;
-    let ident = match ident {
-        Ident::Email(_) => Ident::Email(&destination),
-        _ => Ident::Phone(&destination),
+    let user = match mine {
+        Some(me) => Some(me.clone()),
+        None => users::find(&s.db, project.id, ident).await?,
     };
-    let user = users::find(&s.db, project.id, ident).await?;
     // No account: a code only if this may make one (else the same answer, and nothing sent).
     let (user_id, name) = match &user {
         Some(u) if u.status == "disabled" => return Ok(()),
@@ -610,7 +627,7 @@ pub async fn send_code(
         project,
         NewChallenge {
             user: user_id,
-            purpose: "sign_in",
+            purpose: if mine.is_some() { "confirm" } else { "sign_in" },
             channel: if channel == Channel::Email {
                 "email"
             } else {
@@ -655,19 +672,21 @@ pub async fn send_code(
 }
 
 /// The newest live code sent to `destination` for `purpose` (its id, user and hash), with one of
-/// its tries used up. Counted before the code is compared, so guesses that arrive together don't
+/// its tries used up; with `asked_by`, the newest that account asked for. Counted before the code is compared, so guesses that arrive together don't
 /// share a try.
 pub(crate) async fn take_try(
     db: &sqlx::PgPool,
     project: Uuid,
     destination: &str,
     purpose: &str,
+    asked_by: Option<Uuid>,
 ) -> Result<Option<(Uuid, Option<Uuid>, Vec<u8>)>> {
     Ok(sqlx::query_as(
         "UPDATE auth.challenges SET tries = tries + 1
           WHERE id = (SELECT id FROM auth.challenges
                        WHERE project_id = $1 AND destination = $2 AND purpose = $3
                          AND used_at IS NULL AND expires_at > now() AND code_hash IS NOT NULL
+                         AND ($5::uuid IS NULL OR user_id = $5)
                        ORDER BY created_at DESC LIMIT 1)
             AND used_at IS NULL AND tries < $4
          RETURNING id, user_id, code_hash",
@@ -676,13 +695,16 @@ pub(crate) async fn take_try(
     .bind(destination)
     .bind(purpose)
     .bind(CODE_TRIES)
+    .bind(asked_by)
     .fetch_optional(db)
     .await?)
 }
 
+/// `me` as in [`send_code`].
 pub async fn verify(
     s: &AuthState,
     project: &Project,
+    me: Option<&(Row, Uuid)>,
     r: VerifyCode,
     client: &Client,
 ) -> Result<AuthSession> {
@@ -692,24 +714,20 @@ pub async fn verify(
         let (user, destination, purpose) =
             take_link(s, project, token, &["sign_in", "confirm"]).await?;
         let user = match user {
-            Some(u) => users::by_id(&s.db, project.id, u).await?,
-            None => new_from_code(s, project, &settings, Some(&destination), None).await?,
+            Some(u) => u,
+            None => {
+                new_from_code(s, project, &settings, Some(&destination), None)
+                    .await?
+                    .id
+            }
         };
         // A confirm link goes out with its sign-up, so whoever opens it chose the password.
-        let (user, method) = if purpose == "confirm" {
-            sqlx::query(
-                "UPDATE auth.users SET email_confirmed_at = coalesce(email_confirmed_at, now())
-                  WHERE id = $1",
-            )
-            .bind(user.id)
-            .execute(&s.db)
-            .await?;
-            let user = users::by_id(&s.db, project.id, user.id).await?;
-            (user, "email_password")
+        let (password, method) = if purpose == "confirm" {
+            (Password::Keep, "email_password")
         } else {
-            let user = users::confirm(&s.db, project.id, user.id, Address::Email).await?;
-            (user, "email_code")
+            (Password::Drop, "email_code")
         };
+        let user = proven(s, project, &settings, user, Address::Email, password).await?;
         return sessions::issue(s, project, &user, method, client).await;
     }
     let code = r
@@ -733,7 +751,19 @@ pub async fn verify(
         }));
     }
     let wrong = || Error::invalid("that code isn't right, or it has expired; ask for a new one");
-    let Some((id, user, hash)) = take_try(&s.db, project.id, &destination, "sign_in").await? else {
+    let mine = if is_email {
+        None
+    } else {
+        confirming(me, &destination)?
+    };
+    // Several accounts may claim one number: a code confirms it for the one that asked.
+    let (purpose, asked_by) = match mine {
+        Some(me) => ("confirm", Some(me.id)),
+        None => ("sign_in", None),
+    };
+    let Some((id, user, hash)) =
+        take_try(&s.db, project.id, &destination, purpose, asked_by).await?
+    else {
         return Err(wrong());
     };
     let given = code_hash(project.id, &destination, code);
@@ -773,8 +803,43 @@ pub async fn verify(
     } else {
         Address::Phone
     };
-    let user = users::confirm(&s.db, project.id, user.id, address).await?;
+    let user = proven(s, project, &settings, user.id, address, Password::Drop).await?;
     sessions::issue(s, project, &user, method, client).await
+}
+
+/// [`users::confirm`], and into the organization a backend granted the address, if it did.
+pub(crate) async fn proven(
+    s: &AuthState,
+    project: &Project,
+    settings: &AuthSettings,
+    user: Uuid,
+    address: Address,
+    password: Password,
+) -> Result<Row> {
+    let (row, org) = users::confirm(&s.db, project.id, user, address, password).await?;
+    if let Some(org) = org
+        && let Err(e) =
+            crate::orgs::place(&s.db, project.id, &settings.orgs, &org, user, "backend").await
+    {
+        // Their sign-in doesn't fail over it.
+        tracing::warn!(project = %project.slug, %org, error = %e, "a granted organization failed");
+    }
+    Ok(row)
+}
+
+/// A signed-in person's own phone number, given beside their email at sign-up: a code to it makes
+/// it theirs. The email comes first. Otherwise whoever signed up with somebody else's could keep
+/// a way in that its owner doesn't see.
+fn confirming<'a>(me: Option<&'a (Row, Uuid)>, phone: &str) -> Result<Option<&'a Row>> {
+    let Some((me, _)) = me.filter(|(me, _)| me.claims_phone(phone)) else {
+        return Ok(None);
+    };
+    if me.email_confirmed_at.is_none() {
+        return Err(Error::invalid(
+            "confirm your email address first: sign in with a code or link sent there",
+        ));
+    }
+    Ok(Some(me))
 }
 
 /// The account a code for someone new makes, when sign-ups allow it.
@@ -869,29 +934,15 @@ pub async fn create(
             invite_url: None,
         });
     }
-    let base = base.unwrap_or_default();
-    let token = tokens::generate(LINK_PREFIX).map_err(Error::Internal)?;
-    let (channel, destination) = match (&email, &phone) {
-        (Some(e), _) => ("email", e.clone()),
-        (None, Some(p)) => ("sms", p.clone()),
-        (None, None) => ("none", user.username.clone().unwrap_or_default()),
-    };
-    challenge(
+    let (channel, destination, url) = invite_link(
         s,
         project,
-        NewChallenge {
-            user: Some(user.id),
-            purpose: "invite",
-            channel,
-            destination: &destination,
-            code: None,
-            link_token: Some(&token),
-            lasts: Duration::days(settings.invite_days.into()),
-            by: actor,
-        },
+        &settings,
+        &user,
+        &base.unwrap_or_default(),
+        actor,
     )
     .await?;
-    let url = link(&base, "invite", &token);
     if r.send_invite && channel != "none" {
         crate::send::send(
             s,
@@ -918,6 +969,39 @@ pub async fn create(
     })
 }
 
+/// An invite link for an account, and where it goes: (channel, destination, link).
+pub(crate) async fn invite_link(
+    s: &AuthState,
+    project: &Project,
+    settings: &AuthSettings,
+    user: &Row,
+    base: &str,
+    actor: &str,
+) -> Result<(&'static str, String, String)> {
+    let token = tokens::generate(LINK_PREFIX).map_err(Error::Internal)?;
+    let (channel, destination) = match (&user.email, &user.phone) {
+        (Some(e), _) => ("email", e.clone()),
+        (None, Some(p)) => ("sms", p.clone()),
+        (None, None) => ("none", user.username.clone().unwrap_or_default()),
+    };
+    challenge(
+        s,
+        project,
+        NewChallenge {
+            user: Some(user.id),
+            purpose: "invite",
+            channel,
+            destination: &destination,
+            code: None,
+            link_token: Some(&token),
+            lasts: Duration::days(settings.invite_days.into()),
+            by: actor,
+        },
+    )
+    .await?;
+    Ok((channel, destination, link(base, "invite", &token)))
+}
+
 pub async fn accept_invite(
     s: &AuthState,
     project: &Project,
@@ -935,25 +1019,43 @@ pub async fn accept_invite(
     let m = &settings.methods;
     let needs_password = (m.email_password.on && user.email.is_some())
         || (m.username_password.on && user.username.is_some());
+    // They signed up before, or someone did with their address (`backend::grant`). A password
+    // from then isn't known to be theirs.
+    let claimed = user.claims_email();
     let hash = match r.password.as_deref().filter(|p| !p.is_empty()) {
         Some(p) => Some(check_password(s, &settings, p).await?),
-        None if needs_password && user.password_hash.is_none() => {
+        None if needs_password && (claimed || user.password_hash.is_none()) => {
             return Err(Error::invalid("choose a password"));
         }
         None => None,
     };
     let name = r.name.as_deref().map(users::name).transpose()?;
     use_link(s, link).await?;
+    if claimed {
+        proven(
+            s,
+            project,
+            &settings,
+            user.id,
+            Address::Email,
+            Password::Drop,
+        )
+        .await?;
+    }
     sqlx::query(
         "UPDATE auth.users SET status = 'active', password_hash = coalesce($2, password_hash),
                 name = coalesce($3, name),
                 email_confirmed_at = CASE WHEN email IS NOT NULL THEN coalesce(email_confirmed_at, now()) END,
+                phone_confirmed_at = CASE WHEN email IS NULL AND phone IS NOT NULL
+                                          THEN coalesce(phone_confirmed_at, now())
+                                          ELSE phone_confirmed_at END,
                 updated_at = now()
-          WHERE id = $1 AND status = 'invited'",
+          WHERE id = $1 AND (status = 'invited' OR (status = 'active' AND $4))",
     )
     .bind(user.id)
     .bind(hash)
     .bind(name)
+    .bind(claimed || user.password_hash.is_none())
     .execute(&s.db)
     .await?;
     crate::event(

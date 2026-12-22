@@ -19,7 +19,9 @@ project `sl`, Floor creates:
 Every database Floor creates refuses connections from other roles, and so does Floor's own
 database, so `sl_app` can do anything inside `sl` and nothing outside it. Floor installs
 extensions on request (it runs `CREATE EXTENSION` as the admin role): `timescaledb`, `postgis`,
-`vector`, `pg_trgm`, `pgcrypto`, `citext`, `btree_gist`. Extensions are only ever added.
+`vector`, `pg_trgm`, `pgcrypto`, `citext`, `btree_gist`. Extensions are only ever added. A function
+or operator in `public` that has a built-in's name has to go first: an extension's setup script
+could run it as the admin.
 
 ```bash
 floor db create sl --ext timescaledb --ext postgis
@@ -53,7 +55,9 @@ never as a superuser.
 | `GET/POST sql/queries`, `PUT/DELETE sql/queries/{id}` | Saved queries, shared by the project (names unique, 500 at most). |
 
 Limits: 30 s statement timeout, 10 s lock timeout, the first 1,000 rows (the rest are counted),
-values cut at 10,000 characters, 3 writes waiting per project, 16 runs at once across Floor.
+values cut at 10,000 characters, 3 writes waiting and 3 statements at once per project (32 and 16
+across Floor). An answer of more than 32 MB is cut off: a read keeps the rows it had (`more: true`),
+a write fails and changes nothing.
 Transaction control and session statements (`BEGIN`, `COMMIT`, `SET`, `COPY`, `VACUUM`, `LISTEN`…)
 are refused, and Postgres itself refuses more than one statement. Every run, explain, commit and
 rollback is written to `data.sql_runs` and to the audit log (`sql.read`, `sql.write`, `sql.explain`).
@@ -240,7 +244,7 @@ floor blob rm sl firmware/3.0.10.bin
 floor blob rules sl --rule photos/=90 --rule snapshots/=30
 ```
 
-Deleting a project does not delete its files; remove them first if they must go.
+Deleting a project deletes its files too, within a minute ([architecture](architecture.md#deleting-a-project)).
 
 ## Fetching credentials from a product backend
 

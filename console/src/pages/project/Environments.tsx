@@ -397,7 +397,7 @@ export function Environments() {
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}
         title={`Delete ${deleting ? envName(deleting.environment) : ''}?`}
-        description="Its devices stop signing in, and its addresses, secrets and deploys go. Delete its database and cache first. Production isn't touched. This can't be undone."
+        description="Its apps stop, its devices are signed out, and its files, addresses, secrets and deploys are deleted. Delete its database and cache first. Production isn't touched. This can't be undone."
         confirmLabel="Delete the environment"
         typeToConfirm={deleting?.slug}
         onConfirm={() => (deleting ? remove.mutateAsync(deleting.slug) : Promise.resolve())}

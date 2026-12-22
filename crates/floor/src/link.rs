@@ -467,6 +467,9 @@ pub struct User {
     pub org_role: Option<String>,
     /// What that role allows there (`feature:action`, and Floor's `sys:…`).
     pub org_permissions: Vec<String>,
+    /// They showed that `email` is theirs. A project can let people sign up without that, and
+    /// then `email` is only what they typed: don't give rights by it.
+    pub email_verified: bool,
 }
 
 /// [`User`]'s fields in order: the first [`USER_REQUIRED`] are in every floord's users.
@@ -482,6 +485,7 @@ const USER_FIELDS: &[&str] = &[
     "org_id",
     "org_role",
     "org_permissions",
+    "email_verified",
 ];
 const USER_REQUIRED: usize = 8;
 
@@ -507,6 +511,8 @@ struct UserByName {
     org_role: Option<String>,
     #[serde(default)]
     org_permissions: Vec<String>,
+    #[serde(default)]
+    email_verified: bool,
 }
 
 impl<'de> Deserialize<'de> for User {
@@ -545,6 +551,7 @@ impl<'de> Deserialize<'de> for User {
                     org_id: later!(),
                     org_role: later!(),
                     org_permissions: later!(),
+                    email_verified: later!(),
                 })
             }
 
@@ -562,6 +569,7 @@ impl<'de> Deserialize<'de> for User {
                     org_id: u.org_id,
                     org_role: u.org_role,
                     org_permissions: u.org_permissions,
+                    email_verified: u.email_verified,
                 })
             }
         }
@@ -1095,6 +1103,7 @@ mod tests {
             org_id: Some("0193".into()),
             org_role: Some("admin".into()),
             org_permissions: vec!["sys:members:manage".into(), "gates:open".into()],
+            email_verified: true,
         };
         // A new floord's reply, read by an older backend: the extra fields are ignored.
         let bytes = postcard::to_allocvec(&ToBackend::Reply {
@@ -1130,6 +1139,7 @@ mod tests {
         assert_eq!(u.name.as_deref(), Some("Ayesha"));
         assert_eq!(u.org_id, None);
         assert!(u.org_permissions.is_empty());
+        assert!(!u.email_verified);
 
         // Same version both ways, and JSON by name.
         let bytes = postcard::to_allocvec(&new).unwrap();

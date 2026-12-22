@@ -374,7 +374,7 @@ async fn access_tokens_reach_only_their_areas_and_projects(db: PgPool) {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn ai_tools_register_and_sign_in_customers_only(db: PgPool) {
     let app = app(db.clone());
-    seed(&app, &db).await;
+    let session = seed(&app, &db).await;
 
     // Discovery: the MCP resource points at Floor as its authorization server.
     let r = call(
@@ -442,8 +442,7 @@ async fn ai_tools_register_and_sign_in_customers_only(db: PgPool) {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(r.location.is_empty(), "{}", r.location);
 
-    // Always Floor's own page (no openid scope needed): the console's allow page, whose
-    // request the older sign-in page can still answer.
+    // Always Floor's own page (no openid scope needed): the console's allow page.
     let r = call(
         &app,
         Method::GET,
@@ -470,23 +469,52 @@ async fn ai_tools_register_and_sign_in_customers_only(db: PgPool) {
     assert_eq!(r.json["client_name"], "Claude Code");
     assert_eq!(r.json["scope"], "floor:read");
 
-    // A product user can't sign an AI tool in; a customer can.
-    let login = |email: &'static str| {
+    // The products' sign-in page can't answer it: a password alone lets no tool in.
+    let r = call(
+        &app,
+        Method::POST,
+        &format!("/v1/oidc/requests/{request}/login"),
+        None,
+        json!({ "email": "ayesha@example.com", "password": PASSWORD, "remember": false }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.json);
+
+    // A product user can't let an AI tool in; a customer can.
+    let allow = |session: Option<String>| {
         let (app, request) = (app.clone(), request.clone());
         async move {
             call(
                 &app,
                 Method::POST,
-                &format!("/v1/oidc/requests/{request}/login"),
-                None,
-                json!({ "email": email, "password": PASSWORD, "remember": false }),
+                &format!("/v1/ai-tools/requests/{request}/allow"),
+                session.as_deref(),
+                json!({ "projects": null, "access": "read", "days": 30 }),
             )
             .await
         }
     };
-    let r = login("bilal@cta.example.pk").await;
+    let r = allow(None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.json);
+    let bilal: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM identity.users WHERE email LIKE 'bilal%'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    let bilal = floor_identity::sessions::create(
+        &mut conn,
+        bilal,
+        floor_identity::sessions::Kind::Console,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let r = allow(Some(bilal.token)).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
-    let r = login("ayesha@example.com").await;
+    let r = allow(Some(session.clone())).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
     let redirect = r.json["redirect"].as_str().unwrap().to_owned();
     let code = redirect

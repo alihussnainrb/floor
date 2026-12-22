@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **Removed:** `floor.ai.ocr`, `OcrResult` and `OcrLine`. Floor no longer reads text in images.
+- **New:** a phone number given at sign-up beside an email signs nobody in until it's confirmed.
+  Signed in, `sendCode({ phone })` and `verifyCode` confirm it, once the email is. Users carry
+  `phone_confirmed`, and access tokens `email_verified` and `phone_number_verified`.
 - **New:** organizations on `FloorAuth` (when the project turns them on): `orgs`, `createOrg`,
   `getOrg`, `updateOrg`, `deleteOrg`, `setActiveOrg` (a new access token, the refresh token
   kept), `activeOrg` and `has({ permission | role })` from the token, `needsOrg`, `members`,

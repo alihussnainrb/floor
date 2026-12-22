@@ -121,10 +121,8 @@ let token = t.sign_in_as(floor::User {
     kind: "service".into(),
     org: Some("test-org".into()),
     roles: vec!["reports".into()],
-    device: None,
-    email: None,
-    name: None,
     expires_at: i64::MAX / 2,
+    ..Default::default()
 });
 ```
 

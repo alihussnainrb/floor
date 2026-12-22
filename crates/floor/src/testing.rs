@@ -881,6 +881,7 @@ impl TestApp {
             roles: roles.iter().map(|r| (*r).to_owned()).collect(),
             device: None,
             email: Some(format!("user{n}@test")),
+            email_verified: true,
             name: Some(format!("User {n}")),
             expires_at: i64::MAX / 2,
             ..User::default()
@@ -896,6 +897,7 @@ impl TestApp {
             kind: "user".into(),
             org: Some(org.into()),
             email: Some(format!("user{n}@test")),
+            email_verified: true,
             name: Some(format!("User {n}")),
             expires_at: i64::MAX / 2,
             org_id: Some(format!("00000000-0000-0000-0001-{n:012}")),

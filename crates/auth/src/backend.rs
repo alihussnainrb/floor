@@ -27,12 +27,17 @@ pub struct Grant {
 /// What a grant did. `user` is `None` when it took a role from someone the project doesn't have.
 pub struct Granted {
     pub user: Option<AuthUser>,
-    /// The invite link, when the grant made the account. Floor doesn't send it: the backend does.
+    /// The invite link, when the grant made the account or theirs has yet to be confirmed. Floor
+    /// doesn't send it: the backend does.
     pub invite_url: Option<String>,
 }
 
 /// Gives one of the project's users `role` (or none, which also ends their sessions); makes the
 /// account and an invite link when the project doesn't have them yet.
+///
+/// Someone who signed up with the address and never confirmed it is treated like someone new:
+/// anyone can type somebody else's address. They get the role with the first proof that it's
+/// theirs, and the invite link is one.
 pub async fn grant(s: &AuthState, slug: &str, g: Grant, actor: &str) -> Result<Granted> {
     let p = crate::project(&s.db, slug).await?;
     let email = users::email(&g.email)?;
@@ -40,8 +45,21 @@ pub async fn grant(s: &AuthState, slug: &str, g: Grant, actor: &str) -> Result<G
         users::check_role(&s.db, p.id, role).await?;
     }
     let settings = crate::settings::get(&s.db, p.id).await?;
-    let org = g.org.clone();
-    let done: Result<Granted> = match users::find(&s.db, p.id, Ident::Email(&email)).await? {
+    let account = users::find(&s.db, p.id, Ident::Email(&email)).await?;
+    let claimed = account.as_ref().filter(|u| u.claims_email());
+    if let (Some(u), Some(role)) = (claimed, &g.role) {
+        let org = g.org.as_deref().map(users::org).transpose()?;
+        let base = crate::flows::redirect(s, &p, None).await?;
+        users::grant_when_proven(&s.db, u.id, role, org.as_deref()).await?;
+        let (_, _, url) = crate::flows::invite_link(s, &p, &settings, u, &base, actor).await?;
+        crate::event(&s.db, p.id, Some(u.id), "invited", actor, None).await;
+        return Ok(Granted {
+            user: Some(u.full()),
+            invite_url: Some(url),
+        });
+    }
+    let org = g.org.clone().filter(|_| claimed.is_none());
+    let done: Result<Granted> = match account {
         Some(u) => {
             let user = crate::admin::update(
                 s,
