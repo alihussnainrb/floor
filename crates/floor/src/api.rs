@@ -3787,25 +3787,6 @@ pub struct ChatResponse {
     pub ms: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OcrLine {
-    pub text: String,
-    pub confidence: f32,
-    /// `[x0, y0, x1, y1]` in the image's pixels.
-    #[serde(rename = "box")]
-    pub bbox: [u32; 4],
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OcrResult {
-    pub width: u32,
-    pub height: u32,
-    pub lines: Vec<OcrLine>,
-    /// Boxes on one row joined with spaces, rows with newlines.
-    pub text: String,
-    pub ms: i64,
-}
-
 /// A project's AI use over a period.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiUsage {
@@ -3814,12 +3795,10 @@ pub struct AiUsage {
     pub failed: i64,
     pub input_tokens: i64,
     pub output_tokens: i64,
-    pub images: i64,
-    /// Per model (`ocr` for images).
+    /// Per model.
     pub models: Vec<ModelUsage>,
     /// This calendar month (UTC), against the limits.
     pub month_tokens: i64,
-    pub month_images: i64,
     pub limits: AiLimits,
 }
 
@@ -3836,19 +3815,14 @@ pub struct ModelUsage {
 pub struct AiLimits {
     #[serde(default)]
     pub monthly_tokens: Option<i64>,
-    #[serde(default)]
-    pub monthly_images: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiOverview {
     pub providers: Vec<String>,
     pub default_model: String,
-    /// The OCR worker answered its health check.
-    pub ocr: bool,
     pub requests_24h: i64,
     pub tokens_24h: i64,
-    pub images_24h: i64,
 }
 
 // --- ops: audit log, logs, metrics, alerts, settings --------------------------------------

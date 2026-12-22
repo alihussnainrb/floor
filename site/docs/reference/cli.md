@@ -222,10 +222,9 @@ See [Messages](/docs/services/messages).
 
 | Command | |
 |---|---|
-| `floor ai status` | Providers, the default model, the OCR service and the last day's totals. |
+| `floor ai status` | Providers, the default model and the last day's totals. |
 | `floor ai ask <project> <prompt> [--model <m>] [--system <s>] [--max-tokens <n>]` | Ask a model once, as the project. |
-| `floor ai ocr` | Read the text in an image. |
 | `floor ai usage <project> [--days <n>]` | What a project used and its limits. |
-| `floor ai limits <project> [--tokens <n>] [--images <n>]` | Set a project's monthly limits. |
+| `floor ai limits <project> [--tokens <n>]` | Set a project's monthly token limit. |
 
 See [AI](/docs/services/ai).
