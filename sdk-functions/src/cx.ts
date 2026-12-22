@@ -4,8 +4,17 @@ import { allows } from './access.js'
 import { forbidden, tooManyRequests, unauthorized } from './errors.js'
 import type { Channel } from './define.js'
 
-/** Tagged-template SQL on the project's Postgres: ``await cx.db`select * from t where id = ${id}` ``. */
-export type Db = <T = Record<string, unknown>>(strings: TemplateStringsArray, ...values: unknown[]) => Promise<T[]>
+/** Tagged-template SQL: ``await cx.db`select * from t where id = ${id}` ``. Values are bound, never pasted in. */
+export type Sql = <T = Record<string, unknown>>(strings: TemplateStringsArray, ...values: unknown[]) => Promise<T[]>
+
+/** The project's Postgres. */
+export interface Db extends Sql {
+  /**
+   * One transaction: committed when `run` is done, rolled back when it throws. Everything in it
+   * goes through `tx`, not `cx.db`, which is another connection.
+   */
+  begin<T>(run: (tx: Sql) => Promise<T>): Promise<T>
+}
 
 /** What an event handler knows about the event it was given. */
 export interface EventInfo {

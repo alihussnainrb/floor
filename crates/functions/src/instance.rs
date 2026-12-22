@@ -21,6 +21,8 @@ pub(crate) const BINDINGS: &str = "bindings.sock";
 /// How long one health check may take. An instance that's only slow isn't stuck
 /// ([`Times::stuck_after`]).
 const CHECK_WITHIN: Duration = Duration::from_secs(5);
+/// How often a starting instance's folder of sockets is looked into.
+const LOOK_EVERY: Duration = Duration::from_millis(50);
 /// How long a replaced instance may go on with what it has: the longest job, and a little.
 const DRAIN_WITHIN: Duration = Duration::from_secs(300);
 
@@ -215,8 +217,9 @@ impl Dir {
         let me = Self(at);
         let sockets = me.sockets();
         std::fs::create_dir(&sockets)?;
-        // The instance, another user on a server, makes its socket here.
-        std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(0o777))?;
+        // The instance, another user on a server, makes its socket here; it can't take away
+        // Floor's (the sticky bit).
+        std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(0o1777))?;
         Ok(me)
     }
 }
@@ -224,6 +227,8 @@ impl Dir {
 impl Drop for Dir {
     fn drop(&mut self) {
         use std::os::unix::fs::PermissionsExt as _;
+        // The variables first: what an instance left in its folder may be in the way of the rest.
+        let _ = std::fs::remove_file(self.0.join(crate::runner::CONFIG));
         let _ = std::fs::set_permissions(self.sockets(), std::fs::Permissions::from_mode(0o700));
         if let Err(e) = std::fs::remove_dir_all(&self.0) {
             tracing::warn!(folder = %self.0.display(), error = %e, "removing an instance's folder failed");
@@ -231,13 +236,17 @@ impl Drop for Dir {
     }
 }
 
-/// Only sockets Floor knows of may be in the folder: it's on the server's side, and a function
+/// Only the sockets Floor knows of may be in the folder: it's on the server's side, and a function
 /// could fill its memory with files there.
 fn only_sockets(folder: &Path) -> Result<(), String> {
+    use std::os::unix::fs::FileTypeExt as _;
+
     let known = [LISTEN, BINDINGS, crate::sockets::POSTGRES];
     let entries = std::fs::read_dir(folder).map_err(|e| format!("its folder of sockets: {e}"))?;
     for e in entries.flatten() {
-        if !known.iter().any(|k| e.file_name() == *k) {
+        // (Not what a link points to.)
+        let socket = e.file_type().is_ok_and(|t| t.is_socket());
+        if !socket || !known.iter().any(|k| e.file_name() == *k) {
             return Err(format!(
                 "it wrote {:?} in {}, which is for Floor's sockets: use /tmp",
                 e.file_name().to_string_lossy(),
@@ -284,32 +293,39 @@ pub(crate) async fn ready(child: &mut Child, dir: &Dir, times: &Times) -> Result
 
     let folder = dir.sockets();
     let socket = folder.join(LISTEN);
-    let until = Instant::now() + times.ready_within;
-    let mut wait = Duration::from_millis(4);
-    loop {
-        only_sockets(&folder)?;
-        let left = until.saturating_duration_since(Instant::now());
-        let asked = tokio::select! {
-            ended = child.wait() => {
-                // What it printed last is still on its way.
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                return Err(format!("it {} before it was ready", ended.why));
+    let mut why = "it doesn't listen on FLOOR_LISTEN".to_owned();
+    let serves = async {
+        let mut wait = Duration::from_millis(4);
+        while let Err(e) = healthy(&socket).await {
+            why = e;
+            tokio::time::sleep(wait).await;
+            wait = (wait * 3 / 2).min(LOOK_EVERY);
+        }
+    };
+    let watched = async {
+        tokio::pin!(serves);
+        loop {
+            only_sockets(&folder)?;
+            tokio::select! {
+                ended = child.wait() => {
+                    // What it printed last is still on its way.
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    return Err(format!("it {} before it was ready", ended.why));
+                }
+                () = &mut serves => return Ok(()),
+                () = tokio::time::sleep(LOOK_EVERY) => {}
             }
-            r = tokio::time::timeout(left, healthy(&socket)) => r,
-        };
-        let why = match asked {
-            Ok(Ok(())) => break,
-            Ok(Err(why)) => why,
-            Err(_) => "GET /_floor/health doesn't answer".into(),
-        };
-        if left.is_zero() {
+        }
+    };
+    let ready = tokio::time::timeout(times.ready_within, watched).await;
+    match ready {
+        Ok(r) => r?,
+        Err(_) => {
             return Err(format!(
                 "it wasn't ready within {:.0?}: {why}",
                 times.ready_within
             ));
         }
-        tokio::time::sleep(wait.min(left)).await;
-        wait = (wait * 3 / 2).min(Duration::from_millis(50));
     }
     // Its socket is there: nothing more is written here, by it or by us.
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))

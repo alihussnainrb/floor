@@ -39,8 +39,9 @@ function bunDb(): Db {
   if (!sharedDb) {
     const url = process.env.DATABASE_URL
     if (!url) throw new Error('DATABASE_URL is not set')
-    // Bun's built-in Postgres driver: tagged templates, parameters bound, a small pool.
-    sharedDb = new SQL(url) as unknown as Db
+    // Bun's built-in Postgres driver: tagged templates, parameters bound. A few connections,
+    // closed when they're quiet: the server's are shared by every project on it.
+    sharedDb = new SQL(url, { max: 8, idleTimeout: 20 }) as unknown as Db
   }
   return sharedDb
 }
@@ -305,7 +306,7 @@ export class FloorApp {
       return await this.deliverInner(c)
     } catch (e) {
       // 4xx: Floor doesn't retry. Anything else (500, 502 from a failed call): it does.
-      return errorResponse(e, `event ${c.req.param('name')}`)
+      return eventErrorResponse(e, c.req.param('name') ?? '')
     }
   }
 
@@ -444,6 +445,18 @@ function errorResponse(err: unknown, where: string): Response {
   }
   console.error(`[floor] ${where}:`, err)
   return Response.json({ error: { code: 'internal', message: 'internal error' } }, { status: 500 })
+}
+
+/**
+ * An event's failure, with its reason: the answer goes to Floor alone (the event was signed), which
+ * shows it to the project's team next to the event.
+ */
+function eventErrorResponse(err: unknown, name: string): Response {
+  const answer = errorResponse(err, `event ${name}`)
+  if (answer.status < 500 || err instanceof HttpError) return answer
+  const code = err instanceof FloorCallError ? err.code : 'internal'
+  const message = (err instanceof Error ? err.message : String(err)).slice(0, 500)
+  return Response.json({ error: { code, message } }, { status: answer.status })
 }
 
 interface WireMqtt {

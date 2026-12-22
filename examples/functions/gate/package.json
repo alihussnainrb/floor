@@ -1,0 +1,17 @@
+{
+  "name": "gate",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "floor-functions build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@usefloor/functions": "file:../../../sdk-functions",
+    "hono": "^4.6.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.14",
+    "typescript": "~7.0.2"
+  }
+}

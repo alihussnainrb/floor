@@ -190,6 +190,7 @@ impl Http {
             )),
             Ok(Err(_)) => Answer::Failed("the connection dropped before an answer".into()),
             Ok(Ok((status, body))) => {
+                let body = reason(body);
                 if status.is_success() {
                     Answer::Done
                 } else if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
@@ -200,6 +201,15 @@ impl Http {
             }
         }
     }
+}
+
+/// What a failure's answer says: the message of the framework's `{ "error": { code, message } }`,
+/// or the answer as it is.
+fn reason(body: String) -> String {
+    let said: Option<String> = serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|v| v["error"]["message"].as_str().map(str::to_owned));
+    said.unwrap_or(body)
 }
 
 /// The answer's first [`MAX_ANSWER`] bytes as text; the rest is left unread.
@@ -236,6 +246,15 @@ mod tests {
             sign(&["whsec_test".into()], 1_700_000_000, &event("evt_1")),
             "t=1700000000,v1=c5609865e695abb940b1e010f2cc5a19e97ba4cc98a4b79acb83c7bfcb616816"
         );
+    }
+
+    #[test]
+    fn a_failure_is_told_by_its_message() {
+        let of = |s: &str| reason(s.to_owned());
+        let body = r#"{"error":{"code":"bad_event","message":"lane 9 doesn't exist"}}"#;
+        assert_eq!(of(body), "lane 9 doesn't exist");
+        assert_eq!(of("gone wrong"), "gone wrong");
+        assert_eq!(of(r#"{"ok":false}"#), r#"{"ok":false}"#);
     }
 
     #[test]

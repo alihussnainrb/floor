@@ -28,7 +28,12 @@ rustix = { workspace = true, features = ["process"] }
 axum.workspace = true
 base64.workspace = true
 floor = { workspace = true, features = ["link"] }
+floor-data.workspace = true
+floor-identity.workspace = true
+floor-jobs.workspace = true
+floor-mqtt.workspace = true
 floor-realtime.workspace = true
+rumqttc.workspace = true
 sqlx.workspace = true
 tokio = { workspace = true, features = ["fs", "sync", "signal"] }
 

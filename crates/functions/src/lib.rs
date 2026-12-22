@@ -73,6 +73,12 @@ impl Config {
     pub(crate) fn root(&self) -> PathBuf {
         self.run_dir.join("root")
     }
+
+    /// Where `runsc` keeps what it knows of its sandboxes, when floord runs it. One for all of
+    /// them: as root it mounts something in it that stays.
+    pub(crate) fn state(&self) -> PathBuf {
+        self.run_dir.join("state")
+    }
 }
 
 /// What an instance of a version is made of.
@@ -695,6 +701,15 @@ fn clean(config: &Config) -> std::io::Result<()> {
             .is_some_and(|n| n.parse::<u32>().is_ok());
         if number && e.file_type().is_ok_and(|t| t.is_dir()) {
             drop(Dir(e.path()));
+        }
+    }
+    if matches!(config.runner, Runner::Gvisor(_)) {
+        let state = config.state();
+        std::fs::create_dir_all(&state)?;
+        // A sandbox of an earlier floord would be in the way of a new one with its number.
+        for e in std::fs::read_dir(&state)?.flatten() {
+            let _ = std::fs::remove_file(e.path());
+            let _ = std::fs::remove_dir_all(e.path());
         }
     }
     sandbox::make_root(&config.root(), &sandbox::servers_name_servers())

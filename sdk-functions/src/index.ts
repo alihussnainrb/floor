@@ -16,7 +16,7 @@ export type {
   RouteOptions,
 } from './define.js'
 export { Cx } from './cx.js'
-export type { Db, EventInfo, Lock, RateLimit } from './cx.js'
+export type { Db, EventInfo, Lock, RateLimit, Sql } from './cx.js'
 export type { Access, Caller, Permissions } from './access.js'
 export type { Bindings } from './bindings.js'
 export { HttpBindings } from './bindings.js'

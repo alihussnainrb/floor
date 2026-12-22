@@ -17,8 +17,11 @@ use crate::sandbox::{self, Parts};
 const TEMPLATE: &str = "/etc/systemd/system/floor-fn@.service";
 /// What gVisor itself needs, on top of the function's own memory.
 const SANDBOX_MB: u32 = 96;
+/// The bundle's config, by the name `runsc` looks for. It has the function's variables.
+pub(crate) const CONFIG: &str = "config.json";
 /// What functions can't reach: this server, its network and its cloud's metadata.
-const PRIVATE: [&str; 11] = [
+const PRIVATE: [&str; 12] = [
+    "0.0.0.0/8",
     "127.0.0.0/8",
     "10.0.0.0/8",
     "172.16.0.0/12",
@@ -26,7 +29,7 @@ const PRIVATE: [&str; 11] = [
     "100.64.0.0/10",
     "169.254.0.0/16",
     "224.0.0.0/4",
-    "::1/128",
+    "::/127",
     "fc00::/7",
     "fe80::/10",
     "ff00::/8",
@@ -184,8 +187,7 @@ impl Child {
                 })
             }
             Runner::Gvisor(g) => {
-                let state = l.dir.join("state");
-                std::fs::create_dir(&state)?;
+                let state = config.state();
                 let parts = Parts {
                     root: &config.root(),
                     app: l.app,
@@ -198,7 +200,7 @@ impl Child {
                     &l.env,
                     l.memory_mb,
                 );
-                write_private(&l.dir.join("config.json"), &spec.to_string())?;
+                write_private(&l.dir.join(CONFIG), &spec.to_string())?;
                 let mut c = clean(&g.runsc);
                 c.args(sandbox::base_flags(&state))
                     .args(sandbox::run_flags(g.passt.as_ref()))
@@ -234,7 +236,7 @@ impl Child {
                     &l.env,
                     l.memory_mb,
                 );
-                write_private(&l.dir.join("config.json"), &spec.to_string())?;
+                write_private(&l.dir.join(CONFIG), &spec.to_string())?;
                 std::os::unix::fs::symlink(l.app, l.dir.join("app"))?;
                 std::os::unix::fs::symlink(config.root(), l.dir.join("root"))?;
                 // The unit's output goes here (StandardOutput=file:, which connects to a socket).
@@ -262,8 +264,15 @@ impl Child {
                 match &l.outbound {
                     Some(hosts) => {
                         set.push("IPAddressDeny=any".into());
-                        allow.extend(addresses(hosts).await);
+                        let (may, left_out) = public_only(addresses(hosts).await);
+                        allow.extend(may);
                         log.floor(&format!("Outbound only to {}", hosts.join(", ")));
+                        if !left_out.is_empty() {
+                            log.floor(&format!(
+                                "Not to {}: functions don't reach private addresses",
+                                left_out.join(", ")
+                            ));
+                        }
                     }
                     None => set.push(format!("IPAddressDeny={}", PRIVATE.join(" "))),
                 }
@@ -395,6 +404,44 @@ pub(crate) async fn stop_left_units() {
     }
 }
 
+/// An address or network, as a range of addresses. IPv4 written as IPv6 is IPv4.
+fn range(net: &str) -> Option<(bool, u128, u128)> {
+    use std::net::IpAddr;
+    let (a, bits) = net
+        .split_once('/')
+        .map_or((net, None), |(a, b)| (a, Some(b)));
+    let (a, mapped) = match a.parse::<IpAddr>().ok()? {
+        IpAddr::V6(a) => a
+            .to_ipv4_mapped()
+            .map_or((IpAddr::V6(a), 0), |a| (IpAddr::V4(a), 96)),
+        a => (a, 0),
+    };
+    let (v4, n, width) = match a {
+        IpAddr::V4(a) => (true, u128::from(a.to_bits()), 32),
+        IpAddr::V6(a) => (false, a.to_bits(), 128),
+    };
+    let bits = match bits {
+        // `::ffff:0:0/90` is wider than IPv4: all of it.
+        Some(b) => b.parse::<u32>().ok()?.saturating_sub(mapped).min(width),
+        None => width,
+    };
+    let rest = 1_u128
+        .checked_shl(width - bits)
+        .map_or(u128::MAX, |n| n - 1);
+    Some((v4, n & !rest, n | rest))
+}
+
+/// Splits an outbound list into what functions may reach and what has private addresses in it:
+/// systemd's `IPAddressAllow` goes over every `IPAddressDeny`.
+fn public_only(all: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let private: Vec<_> = PRIVATE.iter().filter_map(|n| range(n)).collect();
+    all.into_iter().partition(|net| {
+        range(net).is_some_and(|(v4, from, to)| {
+            private.iter().all(|p| p.0 != v4 || to < p.1 || from > p.2)
+        })
+    })
+}
+
 /// The addresses of an outbound list's hosts, as they resolve now.
 async fn addresses(hosts: &[String]) -> Vec<String> {
     let mut all = Vec::new();
@@ -490,5 +537,44 @@ impl Default for Times {
             not_live_idle: Duration::from_secs(5),
             make_room_after: Duration::from_secs(5),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_outbound_list_opens_nothing_private() {
+        let v = |a: &[&str]| a.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let (may, left_out) = public_only(v(&[
+            "93.184.215.14",
+            "2606:2800:21f::/48",
+            "8.8.8.0/24",
+            "9.0.0.0/8",
+            // Private, in every way of writing it.
+            "127.0.0.1",
+            "10.0.0.0/8",
+            "10.1.2.3",
+            "172.16.0.0/11",
+            "0.0.0.0/0",
+            "169.254.169.254",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.0/104",
+            "::1",
+            "::/0",
+            "fd00:ec2::254",
+            "nonsense",
+        ]));
+        assert_eq!(
+            may,
+            [
+                "93.184.215.14",
+                "2606:2800:21f::/48",
+                "8.8.8.0/24",
+                "9.0.0.0/8"
+            ]
+        );
+        assert_eq!(left_out.len(), 12);
     }
 }

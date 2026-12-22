@@ -45,6 +45,11 @@ async fn stand_in() {
         "litters" => {
             std::fs::write(socket.with_file_name("notes.txt"), "x").unwrap();
         }
+        // By a name that's allowed, but no socket, and it never gets as far as serving.
+        "hides" => {
+            std::fs::write(&socket, "x").unwrap();
+            std::future::pending().await
+        }
         _ => {}
     }
     let frozen = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -392,6 +397,9 @@ async fn it_must_serve_in_time_and_leave_the_sockets_folder_alone() {
         .err()
         .unwrap();
     assert!(e.contains(r#"it wrote "notes.txt" in /run/floor"#), "{e}");
+    w.mode("hides");
+    let e = w.pool.get(&w.live("hides", "v1", 60)).await.err().unwrap();
+    assert!(e.contains(r#"it wrote "fn.sock" in /run/floor"#), "{e}");
 }
 
 #[tokio::test]

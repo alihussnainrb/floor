@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use time::OffsetDateTime;
 
-/// Lines kept per project.
+/// Lines kept per project, and their bytes.
 const KEEP: usize = 1_000;
+const KEEP_BYTES: usize = 256 * 1024;
 /// Lines taken in one go; the rest of that time's are counted and let go.
 const BURST: u32 = 10_000;
 const PER: Duration = Duration::from_secs(30);
@@ -25,6 +26,7 @@ pub struct Line {
 
 struct Kept {
     lines: VecDeque<Line>,
+    bytes: usize,
     since: Instant,
     taken: u32,
 }
@@ -40,6 +42,7 @@ impl Log {
             project: project.to_owned(),
             kept: Mutex::new(Kept {
                 lines: VecDeque::new(),
+                bytes: 0,
                 since: Instant::now(),
                 taken: 0,
             }),
@@ -47,8 +50,11 @@ impl Log {
     }
 
     fn keep(k: &mut Kept, from: &'static str, text: String) {
-        if k.lines.len() >= KEEP {
-            k.lines.pop_front();
+        k.bytes += text.len();
+        while (k.lines.len() >= KEEP || k.bytes > KEEP_BYTES)
+            && let Some(l) = k.lines.pop_front()
+        {
+            k.bytes -= l.text.len();
         }
         k.lines.push_back(Line {
             at: OffsetDateTime::now_utc(),
@@ -76,7 +82,9 @@ impl Log {
         if k.taken > BURST {
             return;
         }
-        tracing::info!(target: "function", project = %self.project, "{text}");
+        // Not in floord's own log, unless it's asked for: the journal takes so many lines from a
+        // service, and one project's functions would silence everyone else's, and floord.
+        tracing::debug!(target: "function", project = %self.project, "{text}");
         Self::keep(&mut k, "function", text.to_owned());
     }
 
@@ -131,5 +139,15 @@ mod tests {
         let last = l.printed_since(start).unwrap();
         assert_eq!(last.lines().count(), 10);
         assert!(last.ends_with(&format!("line {}", BURST - 1)));
+    }
+
+    #[test]
+    fn long_lines_dont_fill_the_memory() {
+        let l = Log::new("gate");
+        for _ in 0..100 {
+            l.printed(&"x".repeat(8 * 1024));
+        }
+        let lines = l.lines();
+        assert_eq!(lines.len(), KEEP_BYTES / (8 * 1024));
     }
 }
