@@ -1162,11 +1162,15 @@ pub async fn download_to_file(
 /// Delete every object under `prefix` (relative to the project). Returns how many.
 pub async fn delete_prefix(s: &DataState, slug: &str, prefix: &str) -> Result<usize> {
     let st = store(s)?;
-    let full = full_key(slug, prefix)?;
+    delete_under(st, &full_key(slug, prefix)?).await
+}
+
+/// Delete every object whose key starts with `prefix`. Returns how many.
+async fn delete_under(st: &Store, prefix: &str) -> Result<usize> {
     let mut token: Option<String> = None;
     let mut n = 0;
     loop {
-        let page = st.list(&full, token.as_deref(), 1000).await?;
+        let page = st.list(prefix, token.as_deref(), 1000).await?;
         let keys: Vec<String> = page.contents.iter().map(|o| o.key.clone()).collect();
         n += keys.len();
         if !keys.is_empty() {
@@ -1177,6 +1181,33 @@ pub async fn delete_prefix(s: &DataState, slug: &str, prefix: &str) -> Result<us
             None => break,
         }
     }
+    Ok(n)
+}
+
+/// A deleted project: abort its unfinished `uploads` (id, key), whose parts take room without
+/// being listed, and delete every file it had. Returns how many files went.
+pub async fn forget_project(
+    s: &DataState,
+    slug: &str,
+    uploads: &[(String, String)],
+) -> Result<usize> {
+    let Some(st) = s.blob.as_ref() else {
+        return Ok(0);
+    };
+    // With an empty one this would be the whole bucket.
+    floor_core::validate::slug(slug)?;
+    for (upload_id, key) in uploads {
+        let key = format!("{slug}/{key}");
+        let url = AbortMultipartUpload::new(&st.bucket, Some(&st.creds), &key, upload_id)
+            .sign(SERVER_SIGN);
+        match st.send(st.http.delete(url)).await {
+            Ok(_) | Err(Error::NotFound(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let n = delete_under(st, &format!("{slug}/")).await?;
+    let mut usage = st.usage.write().expect("usage lock");
+    usage.by_prefix.remove(slug);
     Ok(n)
 }
 

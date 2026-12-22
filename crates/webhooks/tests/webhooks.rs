@@ -486,3 +486,51 @@ async fn a_long_answer_is_cut_short(db: PgPool) {
     let sent = sent.load(std::sync::atomic::Ordering::Relaxed);
     assert!(sent < 32 * 1024 * 1024, "{sent} bytes were taken");
 }
+
+/// A project with many endpoints takes its part of the deliveries under way, not all of them.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_project_leaves_room_for_the_others(db: PgPool) {
+    let (app, hooks) = setup(&db).await;
+    let (url, _rx) = receiver().await;
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "cta".into(),
+            name: "City Traffic".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    for (project, endpoints) in [("sl", 6), ("cta", 1)] {
+        for n in 0..endpoints {
+            let (status, r) = call(
+                &app,
+                Method::POST,
+                &format!("/v1/projects/{project}/webhooks"),
+                json!({ "url": format!("{url}?n={n}") }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{r}");
+        }
+    }
+    for project in ["sl", "cta"] {
+        for _ in 0..4 {
+            hooks.emit(project, "device.command", json!({})).await;
+        }
+    }
+    // 24 of sl's are due and 4 of cta's: 16 and 4 go.
+    assert_eq!(run_due(&hooks).await.unwrap(), 20);
+    // What's under way counts.
+    sqlx::query(
+        "UPDATE webhooks.deliveries SET status = 'delivering'
+          WHERE id IN (SELECT d.id FROM webhooks.deliveries d
+                         JOIN webhooks.endpoints e ON e.id = d.endpoint_id
+                         JOIN core.projects p ON p.id = e.project_id
+                        WHERE p.slug = 'sl' AND d.status = 'delivered' LIMIT 13)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert!(run_due(&hooks).await.unwrap() <= 3);
+}

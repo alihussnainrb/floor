@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import type * as React from 'react'
-import { useSearchParams } from 'react-router'
+import { Navigate, useSearchParams } from 'react-router'
 
 import { AuthLayout, PasswordInput } from '@/components/AuthLayout'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
@@ -56,15 +56,13 @@ export function ProductSignIn() {
   }
 
   const project = info.data
-  const agent = project?.platform ?? false
-  const can = project?.scope === 'floor:read' ? 'read' : 'read and change'
+  // An AI tool's request is answered in the console, by someone signed in there.
+  if (project?.platform) return <Navigate to={`/ai/allow?request=${encodeURIComponent(requestId)}`} replace />
   return (
     <AuthLayout
-      features={agent}
+      features={false}
       badge={
-        agent ? (
-          'Floor'
-        ) : project ? (
+        project ? (
           <>
             <ProjectAvatar slug={project.project_slug} size="sm" />
             {project.project_name}
@@ -73,17 +71,9 @@ export function ProductSignIn() {
           'Floor'
         )
       }
-      headline={agent ? 'Let an AI tool work with Floor.' : 'One account for every product you use.'}
-      body={
-        agent
-          ? 'Sign in with your operator account to let an AI tool use Floor as you. It gets an access token you can revoke at any time in Settings.'
-          : 'Sign in once with your Floor account and use it across every product you have access to.'
-      }
-      footer={
-        agent
-          ? 'Secured by Floor · only platform operators can sign AI tools in'
-          : 'Secured by Floor · single sign-on for your products'
-      }
+      headline="One account for every product you use."
+      body="Sign in once with your Floor account and use it across every product you have access to."
+      footer="Secured by Floor · single sign-on for your products"
     >
       <div className="flex w-full max-w-[400px] flex-col gap-[18px]">
         {!requestId || info.error ? (
@@ -103,20 +93,11 @@ export function ProductSignIn() {
           <form onSubmit={submit} className="flex flex-col gap-[18px]" noValidate>
             <div className="flex flex-col gap-1.5">
               <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">
-                {agent ? `Sign in to Floor for ${info.data.client_name}` : `Sign in to ${info.data.project_name}`}
+                Sign in to {info.data.project_name}
               </h1>
               <p className="m-0 text-subtle">
-                {agent
-                  ? `This AI tool calls itself “${info.data.client_name}”. It will be able to ${can} Floor as you for 30 days.`
-                  : `Use your Floor account. You'll go back to ${info.data.return_host} after signing in.`}
+                Use your Floor account. You&apos;ll go back to {info.data.return_host} after signing in.
               </p>
-              {agent ? (
-                <div className="mt-1 rounded-lg border border-warning-border bg-warning-bg px-3 py-2.5 text-[14px] text-warning-ink">
-                  <strong>Only continue if you started this</strong> from Claude Code, Codex or
-                  another tool on your machine. Your sign-in goes back to{' '}
-                  <span className="font-mono break-all">{info.data.return_to || info.data.return_host}</span>.
-                </div>
-              ) : null}
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ps-email">Email</Label>
@@ -151,21 +132,17 @@ export function ProductSignIn() {
                 {error}
               </p>
             ) : null}
-            {agent ? null : (
-              <div className="flex items-center gap-2.5 text-foreground">
-                <Checkbox id="ps-remember" checked={remember} onCheckedChange={(c) => setRemember(c === true)} />
-                <label htmlFor="ps-remember" className="cursor-pointer">
-                  Keep me signed in on this device
-                </label>
-              </div>
-            )}
+            <div className="flex items-center gap-2.5 text-foreground">
+              <Checkbox id="ps-remember" checked={remember} onCheckedChange={(c) => setRemember(c === true)} />
+              <label htmlFor="ps-remember" className="cursor-pointer">
+                Keep me signed in on this device
+              </label>
+            </div>
             <Button type="submit" size="lg" disabled={busy}>
               {busy ? 'Signing in…' : 'Sign in'}
             </Button>
             <p className="m-0 border-t border-divider pt-4 text-[14px] text-muted-foreground">
-              {agent
-                ? `${info.data.client_name} never sees your password, only the access token.`
-                : `${info.data.project_name} never sees your password.`}
+              {info.data.project_name} never sees your password.
             </p>
           </form>
         )}

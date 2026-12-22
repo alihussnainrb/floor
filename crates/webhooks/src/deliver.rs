@@ -18,6 +18,8 @@ use crate::{WebhooksState, endpoints, matches};
 const BACKOFF: [u64; 7] = [30, 120, 600, 1800, 7200, 21_600, 54_000];
 pub const MAX_ATTEMPTS: i32 = 8;
 const BATCH: i64 = 32;
+/// Deliveries of one project under way at once, of the 64 there is room for.
+const PER_PROJECT: i64 = 16;
 /// How much of an endpoint's answer is read (bytes) and kept (characters).
 const READ_RESPONSE: usize = 8 * 1024;
 const KEEP_RESPONSE: usize = 2048;
@@ -211,20 +213,27 @@ async fn attempt(s: &WebhooksState, j: Job) -> Result<()> {
     Ok(())
 }
 
-/// Claim up to `limit` due deliveries. An endpoint gets at most 4 in flight, so one that
-/// never answers can't take every slot.
+/// Claim up to `limit` due deliveries. An endpoint gets at most 4 in flight and a project
+/// [`PER_PROJECT`], so endpoints that never answer can't take every slot.
 async fn claim(s: &WebhooksState, limit: i64) -> Result<Vec<Job>> {
     Ok(sqlx::query_as(
-        "WITH ranked AS (
-            SELECT d.id, d.next_attempt_at,
-                   row_number() OVER (PARTITION BY d.endpoint_id ORDER BY d.next_attempt_at) AS n,
-                   (SELECT count(*) FROM webhooks.deliveries x
-                     WHERE x.endpoint_id = d.endpoint_id AND x.status = 'delivering') AS busy
-              FROM webhooks.deliveries d
+        "WITH busy AS (
+            SELECT x.endpoint_id, e.project_id, count(*) AS n
+              FROM webhooks.deliveries x JOIN webhooks.endpoints e ON e.id = x.endpoint_id
+             WHERE x.status = 'delivering' GROUP BY 1, 2
+         ), waiting AS (
+            SELECT d.id, d.next_attempt_at, d.endpoint_id, e.project_id,
+                   row_number() OVER (PARTITION BY d.endpoint_id ORDER BY d.next_attempt_at) AS n
+              FROM webhooks.deliveries d JOIN webhooks.endpoints e ON e.id = d.endpoint_id
              WHERE d.status IN ('pending', 'retrying') AND d.next_attempt_at <= now()
+         ), ranked AS (
+            SELECT w.id, w.next_attempt_at, w.project_id,
+                   row_number() OVER (PARTITION BY w.project_id ORDER BY w.next_attempt_at) AS n
+              FROM waiting w
+             WHERE w.n + coalesce((SELECT b.n FROM busy b WHERE b.endpoint_id = w.endpoint_id), 0) <= 4
          ), due AS (
             SELECT d.id FROM webhooks.deliveries d JOIN ranked r ON r.id = d.id
-             WHERE r.busy + r.n <= 4
+             WHERE r.n + coalesce((SELECT sum(b.n) FROM busy b WHERE b.project_id = r.project_id), 0) <= $2
              ORDER BY r.next_attempt_at LIMIT $1
              FOR UPDATE OF d SKIP LOCKED
          ), claimed AS (
@@ -241,6 +250,7 @@ async fn claim(s: &WebhooksState, limit: i64) -> Result<Vec<Job>> {
          JOIN core.projects p ON p.id = ev.project_id",
     )
     .bind(limit)
+    .bind(PER_PROJECT)
     .fetch_all(&s.db)
     .await?)
 }

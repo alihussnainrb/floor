@@ -21,6 +21,18 @@ fn project_dir(s: &DeploysState, slug: &str) -> PathBuf {
     s.config.releases_dir.join(slug)
 }
 
+/// A deleted project's releases go.
+pub(crate) async fn forget(s: &DeploysState, slug: &str) -> Result<()> {
+    // With an empty one this would be everyone's.
+    floor_core::validate::slug(slug)?;
+    match tokio::fs::remove_dir_all(project_dir(s, slug)).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::Internal(
+            anyhow::Error::from(e).context("removing a project's releases"),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// A release's file name: `sac-1.4.2+3f2c1ab` → `sac-1.4.2+3f2c1ab.floor`, refusing anything
 /// that isn't a plain name.
 fn file_name(release: &str) -> Result<String> {

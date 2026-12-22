@@ -769,7 +769,8 @@ export function SqlEditor() {
               )}
               {result.truncated ? (
                 <p className="m-0 border-t border-divider px-4 py-2 text-[12.5px] text-muted-foreground">
-                  Showing the first 1,000 of {result.row_count.toLocaleString('en-GB')} rows. Add a LIMIT or a WHERE to see others.
+                  Showing the first {result.rows.length.toLocaleString('en-GB')} of {result.more ? 'more than ' : ''}
+                  {result.row_count.toLocaleString('en-GB')} rows. Add a LIMIT or a WHERE to see others.
                 </p>
               ) : null}
             </div>

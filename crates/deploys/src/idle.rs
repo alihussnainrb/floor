@@ -40,6 +40,14 @@ pub struct Idle {
     apps: RwLock<HashMap<Uuid, Arc<App>>>,
 }
 
+impl Idle {
+    /// Apps of a deleted project: no request or trigger wakes them any more.
+    pub(crate) fn forget(&self, ids: &[Uuid]) {
+        let mut apps = self.apps.write().expect("idle lock");
+        apps.retain(|id, _| !ids.contains(id));
+    }
+}
+
 type Waking = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
 impl Idle {
