@@ -133,12 +133,61 @@ pub mod url_lite {
     }
 }
 
+/// At most `max` bytes of a response, as text, and the rest is dropped. For answers from
+/// addresses projects choose: read whole, one could be made to fill floord's memory.
+pub async fn text_up_to(mut res: reqwest::Response, max: usize) -> String {
+    let mut body = Vec::new();
+    while body.len() < max {
+        match res.chunk().await {
+            Ok(Some(chunk)) => {
+                let room = max - body.len();
+                body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            }
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+/// `Gateway%20down` → `Gateway down`. Anything that isn't `%` and two hex digits stays as it is.
+pub fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let hex = |at: usize| b.get(at).and_then(|c| (*c as char).to_digit(16));
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let (Some(high), Some(low)) = (hex(i + 1), hex(i + 2))
+        {
+            out.push((high * 16 + low) as u8);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn percent_decoding() {
+        for (from, to) in [
+            ("Gateway%20down", "Gateway down"),
+            ("/%C3%A9.html", "/é.html"),
+            // Not two hex digits, even where the next bytes are half of a character.
+            ("/%aé", "/%aé"),
+            ("100% %+1 %2", "100% %+1 %2"),
+        ] {
+            assert_eq!(percent_decode(from), to);
+        }
     }
 
     #[test]

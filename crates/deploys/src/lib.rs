@@ -15,6 +15,7 @@ pub mod github;
 pub mod http;
 pub mod idle;
 pub mod oidc;
+mod ports;
 pub mod quotas;
 pub mod repos;
 pub mod routing;
@@ -95,6 +96,8 @@ pub struct DeploysState {
     pub(crate) link: Option<Link>,
     /// Apps that stop when idle and start on their next request or trigger.
     pub(crate) idle: Arc<idle::Idle>,
+    /// Each app's port, and who may answer on it.
+    pub(crate) ports: Arc<ports::Ports>,
     /// Hostname → the site deployment serving it.
     sites: Arc<RwLock<HashMap<String, sites::SiteRef>>>,
     cache: Arc<sites::Cache>,
@@ -160,6 +163,7 @@ impl DeploysState {
             runner,
             link: None,
             idle: Arc::default(),
+            ports: Arc::default(),
             sites: Arc::default(),
             cache: Arc::new(sites::Cache::new(64 * 1024 * 1024)),
             // No redirects: an app's health check answering `302 Location: <internal address>`

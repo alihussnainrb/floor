@@ -270,6 +270,9 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
 
 fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
     s.bridge.messages.fetch_add(1, Ordering::Relaxed);
+    if crate::connect::is_ring(topic) {
+        return;
+    }
     let mut levels = topic.splitn(3, '/');
     let (Some(project), Some(hw)) = (levels.next(), levels.next()) else {
         return;
@@ -473,6 +476,7 @@ pub fn spawn(s: RealtimeState, broker: Broker) {
             floor_jobs::platform::run(&pruner.identity.db, "devices.history", "hourly", async {
                 let events = presence::prune(&pruner.identity.db).await?;
                 let commands = control::prune(&pruner.identity.db).await?;
+                crate::connect::close_forgotten(&pruner).await?;
                 Ok((events + commands > 0).then(|| {
                     format!(
                         "{events} presence events and {commands} commands over 30 days old removed"
