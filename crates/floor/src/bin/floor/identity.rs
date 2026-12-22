@@ -83,8 +83,8 @@ pub enum OrgsCmd {
 pub enum RolesCmd {
     /// List the roles a project defines.
     List { project: String },
-    /// Replace a project's roles. Each as role or role=description. Removing a role removes it
-    /// from every user who holds it.
+    /// Replace a project's roles. Each as role or role=description. A role the project's
+    /// users hold can't be removed: give them another first.
     Set {
         project: String,
         #[arg(required = true, value_parser = parse_role_def)]

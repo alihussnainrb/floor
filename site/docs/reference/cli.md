@@ -128,7 +128,7 @@ id-token: write`), and the branch decides the environment. See [Deploy](/docs/sh
 | `floor invite --email <email> --name <name> [--org <slug>] [--role <project:role>]…` | Invite someone: makes their account and prints a link to set a password. |
 | `floor orgs list \| create <slug> --name <name> \| delete <slug>` | Organizations: customers, and the team that runs Floor. |
 | `floor roles list` | The roles each project defines. |
-| `floor roles set <project> <role[=description]>…` | Replace a project's roles. Removing a role removes it from everyone who holds it. |
+| `floor roles set <project> <role[=description]>…` | Replace a project's roles. A role its users hold can't be removed: give them another first. |
 | `floor clients list <project>` | A project's sign-in clients: OIDC apps and service accounts. |
 | `floor clients create <project> <client-id> --name <name> --kind …` | Register one. A service client's secret is printed once. |
 | `floor clients rotate-secret <project> <client-id>` | Replace a service client's secret; the old one stops at once. |

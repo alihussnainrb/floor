@@ -14,7 +14,7 @@ floor roles set sac "admin=Runs the site and its lanes" "guard=Works the gates" 
 floor roles list sac
 ```
 
-`roles set` replaces the whole list; removing a role removes it from everyone who holds it. A user holds one role in the project, or none.
+`roles set` replaces the whole list. A role that users hold, or that new sign-ups get, can't be removed: give them another first. A user holds one role in the project, or none.
 
 ## 2. Turn on the ways people sign in
 

@@ -140,8 +140,8 @@ export function ProjectRoles({ project, saved, titled }: { project: Project; sav
         </form>
         {removed.length > 0 ? (
           <p className="m-0 rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-[14px] text-warning-ink">
-            Saving removes {removed.map((r) => r.role).join(', ')} from everyone who holds{' '}
-            {removed.length === 1 ? 'it' : 'them'}.
+            Saving removes {removed.map((r) => r.role).join(', ')}. That's refused while the project's users hold{' '}
+            {removed.length === 1 ? 'it' : 'one of them'}: give them another role first.
           </p>
         ) : null}
         {set.error ? (
