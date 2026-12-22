@@ -524,14 +524,6 @@ impl Cx {
         self.call_json(Call::AiChat { json }).await
     }
 
-    /// The text in a JPEG or PNG, through Floor's OCR service.
-    pub async fn ocr(&self, image: impl Into<Vec<u8>>) -> Result<crate::services::Ocr> {
-        self.call_json(Call::AiOcr {
-            image: image.into(),
-        })
-        .await
-    }
-
     /// The project's devices; `status` is `pending`, `active` or `revoked`, or `None` for all.
     pub async fn devices(&self, status: Option<&str>) -> Result<Vec<crate::services::DeviceInfo>> {
         self.call_json(Call::DeviceList {

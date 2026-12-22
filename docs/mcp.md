@@ -55,7 +55,7 @@ The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
   | `deploys` | deployments, bundles, build-env, repos, deploy-variables, backends |
   | `data` | database, cache, kv, blobs, queues, jobs, cron, secrets, webhooks, realtime, ingest |
   | `devices` | devices, claim-codes, releases, signing-keys, media, mqtt |
-  | `messages` | messages, messaging (providers), email, templates, ai, ocr |
+  | `messages` | messages, messaging (providers), email, templates, ai |
   | `watch` | logs, metrics, alerts, audit |
   | `platform` | everything else: projects, settings, gateway, backups, users |
 

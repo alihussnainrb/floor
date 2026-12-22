@@ -234,6 +234,10 @@ pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
             environments.join(", ")
         )));
     }
+    // What it used up to now, written while Floor still knows whose it was.
+    if let Err(e) = crate::meter::flush(db).await {
+        tracing::warn!(error = %e, "usage counts not written before a project was deleted");
+    }
     // Its files, retained MQTT messages, logs and backend tokens go by the slug, so the slug
     // stays with the team that had it.
     let done = sqlx::query(

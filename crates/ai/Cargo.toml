@@ -1,6 +1,6 @@
 [package]
 name = "floor-ai"
-description = "Floor AI module: an LLM gateway on Rig and OCR through the floor-ai worker, with usage and limits"
+description = "Floor AI module: an LLM gateway on Rig, with usage and limits"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,6 @@ floor-identity.workspace = true
 
 anyhow.workspace = true
 axum.workspace = true
-bytes.workspace = true
 metrics.workspace = true
 reqwest.workspace = true
 rig-core = { version = "0.46.0", default-features = false, features = ["reqwest", "rustls"] }

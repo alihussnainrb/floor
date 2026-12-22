@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Input, Label } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { type BillLine, type Standing, errorMessage } from '@/lib/api'
+import { type PaddleSetup, type BillLine, type Standing, errorMessage } from '@/lib/api'
 import { useSetSpendLimit } from '@/lib/queries'
 import { cn, formatBytes } from '@/lib/utils'
 
@@ -169,7 +169,7 @@ export function StandingCallout({ s, owner, onLimit }: { s: Standing; owner: boo
   if (full.length)
     return (
       <Callout tone="danger" title={`${list(full.map((c) => c.label))} reached Free's ${full.length === 1 ? 'cap' : 'caps'}`}>
-        {stoppedWhat(full.map((c) => c.meter))} until {day(s.period_end)}
+        {stoppedWhat(full.map((c) => c.meter))} until {full.every((c) => LEVELS.includes(c.meter)) ? 'you use less' : day(s.period_end)}
         {s.plan === 'paid'
           ? ', or until the payment goes through.'
           : owner
@@ -181,7 +181,7 @@ export function StandingCallout({ s, owner, onLimit }: { s: Standing; owner: boo
   if (close.length && s.state === 'free')
     return (
       <Callout tone="warning" title={`${list(close.map((c) => c.label))} ${close.length === 1 ? 'is' : 'are'} past 80% of Free's cap`}>
-        At the cap, that stops until {day(s.period_end)}.{owner ? ' Paid has far bigger allowances.' : ''}
+        At the cap, that stops{close.every((c) => LEVELS.includes(c.meter)) ? '' : ` until ${day(s.period_end)}`}.{owner ? ' Paid has far bigger allowances.' : ''}
       </Callout>
     )
   if (s.state === 'past_due')
@@ -219,6 +219,9 @@ function list(xs: string[]) {
   if (xs.length <= 1) return xs.join('')
   return `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`
 }
+
+/** Caps on what there is now, not on what a period adds up to: using less lifts them. */
+const LEVELS = ['active_devices', 'database_bytes', 'file_bytes']
 
 const STOPS: Record<string, string> = {
   function_calls: 'functions don’t run',
@@ -357,7 +360,7 @@ let listeners: ((e: PaddleEventData) => void)[] = []
  * Paddle.js, loaded once from Paddle's CDN. Card details only ever go into Paddle's own frame:
  * Floor never sees them.
  */
-export function usePaddle(setup: { client_token: string; environment: 'sandbox' | 'production' } | null | undefined, onEvent?: (e: PaddleEventData) => void) {
+export function usePaddle(setup: PaddleSetup | null | undefined, onEvent?: (e: PaddleEventData) => void) {
   const [paddle, setPaddle] = useState<Paddle | undefined>()
   const handler = useRef(onEvent)
   useEffect(() => {

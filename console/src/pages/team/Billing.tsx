@@ -1,39 +1,59 @@
 // A team's Billing (design: "Round 10 · Billing and payments", R10-TeamBilling and
 // R10-TeamGoPaid). Owners only, on Floor's hosted service. Paid: the plan, this period's bill,
 // the card (in Paddle), receipts, the spend limit and moving to Free. Free: Free next to Paid,
-// a spend limit to start with, and Paddle's checkout in the page. Card details only go into
-// Paddle's own frame: Floor never sees them.
+// then Go Paid: the order, a spend limit to start with, and Paddle's form in the page, which
+// `floord paddle-setup` gives the console's look. Card details only go into Paddle's own frame:
+// Floor never sees them.
 
-import type { PaddleEventData } from '@paddle/paddle-js'
+import type { CheckoutEventsData, PaddleEventData } from '@paddle/paddle-js'
 import { useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, CreditCardIcon } from 'lucide-react'
+import { ArrowLeftIcon, CheckIcon, CreditCardIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
 
-import { ChoiceCard, Fact, PageWithRail, Panel, Rail, RailSection } from '@/components/admin/parts'
+import { Fact, PageWithRail, Panel, Rail, RailSection } from '@/components/admin/parts'
 import { BillLines, Callout, SpendLimitDialog, StandingCallout, amount, day, money, periodText, rate, usePaddle } from '@/components/billing/parts'
 import { useConfirm } from '@/components/Confirm'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { RadioGroup } from '@/components/ui/radio-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { type TeamBilling, api, errorMessage } from '@/lib/api'
-import { useChangeCard, useKeepPaid, useMoveToFree, useTeamBilling } from '@/lib/queries'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { type PaddleSetup, type TeamBilling, api, errorMessage } from '@/lib/api'
+import { useChangeCard, useCheckout, useKeepPaid, useMoveToFree, useTeamBilling } from '@/lib/queries'
 import { useTheme } from '@/lib/theme'
-import { formatDate } from '@/lib/utils'
+import { cn, formatDate } from '@/lib/utils'
 
 export function TeamBillingPage() {
   const billing = useTeamBilling()
   const b = billing.data
   if (billing.isPending) return <p className="m-0 text-muted-foreground">Loading billing…</p>
   if (billing.error || !b) return <p className="m-0 text-destructive">{errorMessage(billing.error)}</p>
-  return b.plan === 'paid' ? <PaidBilling b={b} /> : <GoPaid b={b} />
+  if (b.plan !== 'paid') return <FreeBilling b={b} />
+  return b.billed ? <PaidBilling b={b} /> : <GivenPaid b={b} />
+}
+
+/** Floor gave the team Paid: there's no card, bill or limit, so only what it used. */
+function GivenPaid({ b }: { b: TeamBilling }) {
+  return (
+    <>
+      <PageHeader title="Billing" description="Your team is on Paid, on Floor. There's no card, no bill and no spend limit." />
+      <Panel id="bill-now" title="This period's usage" sub={`${periodText(b)}. What it would have cost; nothing is charged.`}>
+        <BillLines lines={b.bill.lines} paid />
+      </Panel>
+    </>
+  )
 }
 
 function PaidBilling({ b }: { b: TeamBilling }) {
   const [limitOpen, setLimitOpen] = useState(false)
+  // Paddle's emails link here to pay or change the card: Paddle.js opens the link's transaction
+  // as it loads.
+  const [linked] = useState(() => new URLSearchParams(window.location.search).has('_ptxn'))
+  usePaddle(linked ? b.checkout : null)
+  const notCharged = b.bill.base_cents + b.bill.usage_cents - b.bill.total_cents
   return (
     <>
       <PageHeader title="Billing" description="Your plan, this period's bill, the card it goes on, and your receipts. Payments are handled by Paddle." />
@@ -52,6 +72,12 @@ function PaidBilling({ b }: { b: TeamBilling }) {
               <span className="text-muted-foreground">Usage past the allowances</span>
               <span className="tabular-nums">{money(b.bill.usage_cents)}</span>
             </span>
+            {notCharged > 0 ? (
+              <span className="flex justify-between">
+                <span className="text-muted-foreground">Past your spend limit, not charged</span>
+                <span className="tabular-nums">−{money(notCharged)}</span>
+              </span>
+            ) : null}
             <span className="flex justify-between font-medium text-heading">
               <span>So far</span>
               <span className="tabular-nums">{money(b.bill.total_cents)}</span>
@@ -73,12 +99,22 @@ function PaidBilling({ b }: { b: TeamBilling }) {
   )
 }
 
+const STATES: Record<TeamBilling['state'], { label: string; tone: 'success' | 'warning' | 'danger' }> = {
+  free: { label: 'Active', tone: 'success' },
+  ok: { label: 'Active', tone: 'success' },
+  near: { label: 'Active', tone: 'success' },
+  reached: { label: 'Limit reached', tone: 'warning' },
+  slowed: { label: 'Slowed', tone: 'danger' },
+  past_due: { label: 'Payment failed', tone: 'danger' },
+}
+
 function PlanStrip({ b }: { b: TeamBilling }) {
+  const state = STATES[b.state]
   return (
     <Card aria-label="Plan" className="flex-row flex-wrap items-center gap-x-8 gap-y-3 px-4 py-3.5">
       <span className="flex items-center gap-2">
         <span className="text-[16px] font-semibold text-heading">Paid</span>
-        <Badge tone="success">Active</Badge>
+        <Badge tone={state.tone}>{state.label}</Badge>
       </span>
       <Fact label="Price">{money(b.base_cents)} a month + usage</Fact>
       <Fact label="This period">{periodText(b)}</Fact>
@@ -115,7 +151,7 @@ function KeepPaid({ b }: { b: TeamBilling }) {
 function CardPanel({ b }: { b: TeamBilling }) {
   const change = useChangeCard()
   const qc = useQueryClient()
-  const [setup, setSetup] = useState<{ client_token: string; environment: 'sandbox' | 'production' } | null>(null)
+  const [setup, setSetup] = useState<PaddleSetup | null>(null)
   const [txn, setTxn] = useState<string | null>(null)
   const paddle = usePaddle(setup, (e) => {
     if (e.name === 'checkout.completed') {
@@ -188,7 +224,7 @@ function Receipts({ b }: { b: TeamBilling }) {
   return (
     <Panel id="bill-receipts" title="Receipts" sub="Each payment Paddle took, as a PDF from Paddle.">
       {b.receipts.length === 0 ? (
-        <p className="m-0 px-4 py-4 text-muted-foreground">No payments yet. The first comes at the end of this period.</p>
+        <p className="m-0 px-4 py-4 text-muted-foreground">No payments yet.</p>
       ) : (
         <Table stackBelow={560}>
           <TableHeader>
@@ -283,40 +319,18 @@ function BillingRail({ b, onLimit }: { b: TeamBilling; onLimit: () => void }) {
 // --- Free: going Paid ---------------------------------------------------------------------
 
 const LIMITS = [
-  { value: '5000', label: '$50 a period', about: 'Most teams start here. You can change it any time.' },
-  { value: '10000', label: '$100 a period', about: 'For a fleet that is growing.' },
+  { value: '5000', label: '$50', about: 'Most teams start here. You can change it any time.' },
+  { value: '10000', label: '$100', about: 'For a fleet that is growing.' },
   { value: 'none', label: 'No limit', about: 'Usage is always billed in full. Emails still come at each step.' },
 ]
 
-function GoPaid({ b }: { b: TeamBilling }) {
-  const theme = useTheme()
-  const qc = useQueryClient()
-  const [limit, setLimit] = useState('5000')
-  const [done, setDone] = useState(false)
-  const paddle = usePaddle(b.checkout, (e: PaddleEventData) => {
-    if (e.name === 'checkout.completed') {
-      setDone(true)
-      api.setSpendLimit(limit === 'none' ? null : Number(limit)).catch(() => undefined)
-      // Paddle tells floord through its webhook; look again once it has.
-      for (const ms of [3000, 8000, 15000]) setTimeout(() => qc.invalidateQueries({ queryKey: ['team-billing'] }), ms)
-    }
-  })
-  useEffect(() => {
-    if (!paddle || !b.checkout) return
-    paddle.Checkout.open({
-      items: [{ priceId: b.checkout.price_id, quantity: 1 }],
-      customer: { email: b.checkout.email },
-      customData: b.checkout.custom_data,
-      settings: {
-        displayMode: 'inline',
-        frameTarget: 'paddle-frame',
-        frameInitialHeight: 450,
-        frameStyle: 'width: 100%; min-width: 312px; background-color: transparent; border: none;',
-        theme,
-        showAddDiscounts: false,
-      },
-    })
-  }, [paddle, b.checkout, theme])
+/** On Free: what Paid adds, and the way to it. Checkout is a step of its own (`?go=paid`). */
+function FreeBilling({ b }: { b: TeamBilling }) {
+  const [params, setParams] = useSearchParams()
+  // Paddle's emails link here with a transaction to pay: Paddle.js opens it as it loads.
+  const [linked] = useState(() => params.has('_ptxn'))
+  usePaddle(linked ? b.checkout : null)
+  if (params.get('go') === 'paid') return <GoPaid b={b} onBack={() => setParams({})} />
 
   const free = (m: string) => b.prices.free.caps.find((c) => c.meter === m)
   const rows = b.prices.paid.lines.filter((l) => l.meter !== 'function_cpu_ms')
@@ -324,83 +338,196 @@ function GoPaid({ b }: { b: TeamBilling }) {
     <>
       <PageHeader
         title="Billing"
-        description="Your team is on Free. Paid is $5 a month with far bigger allowances, and you only pay for what you use past them."
+        description={`Your team is on Free. Paid is ${money(b.base_cents, true)} a month with far bigger allowances, and you only pay for what you use past them.`}
+        actions={<Button onClick={() => setParams({ go: 'paid' })}>Go Paid</Button>}
       />
       <StandingCallout s={b} owner />
-      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
-        <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-6">
-          <Panel id="go-compare" title="Free and Paid" sub="What each includes every month">
-            <Table stackBelow={560}>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>What</TableHead>
-                  <TableHead className="text-right">Free</TableHead>
-                  <TableHead className="text-right">Paid includes</TableHead>
-                  <TableHead className="text-right">Past it</TableHead>
+      <Panel id="go-compare" title="Free and Paid" sub="What each includes every month">
+        <Table stackBelow={560}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>What</TableHead>
+              <TableHead className="text-right">Free, now</TableHead>
+              <TableHead className="text-right">Paid includes</TableHead>
+              <TableHead className="text-right">Past it</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <TableRow>
+              <TableCell className="text-heading">Price</TableCell>
+              <TableCell className="text-right">$0</TableCell>
+              <TableCell className="text-right">{money(b.base_cents)} a month</TableCell>
+              <TableCell className="text-right text-muted-foreground">—</TableCell>
+            </TableRow>
+            <TableRow>
+              <TableCell className="text-heading">Projects</TableCell>
+              <TableCell className="text-right tabular-nums">{b.prices.free.projects}</TableCell>
+              <TableCell className="text-right">As many as you need</TableCell>
+              <TableCell className="text-right text-muted-foreground">—</TableCell>
+            </TableRow>
+            {rows.map((l) => {
+              const cap = free(l.meter)
+              return (
+                <TableRow key={l.meter}>
+                  <TableCell className="text-heading">{l.label}</TableCell>
+                  <TableCell className="text-right whitespace-nowrap tabular-nums">{cap ? amount(l.meter, cap.limit) : '—'}</TableCell>
+                  <TableCell className="text-right whitespace-nowrap tabular-nums">{amount(l.meter, l.included)}</TableCell>
+                  <TableCell className="text-right whitespace-nowrap text-muted-foreground tabular-nums">{rate(l)}</TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                <TableRow>
-                  <TableCell className="text-heading">Price</TableCell>
-                  <TableCell className="text-right">$0</TableCell>
-                  <TableCell className="text-right">{money(b.base_cents)} a month</TableCell>
-                  <TableCell className="text-right text-muted-foreground">—</TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableCell className="text-heading">Projects</TableCell>
-                  <TableCell className="text-right tabular-nums">{b.prices.free.projects}</TableCell>
-                  <TableCell className="text-right">As many as you need</TableCell>
-                  <TableCell className="text-right text-muted-foreground">—</TableCell>
-                </TableRow>
-                {rows.map((l) => {
-                  const cap = free(l.meter)
-                  return (
-                    <TableRow key={l.meter}>
-                      <TableCell className="text-heading">{l.label}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap tabular-nums">{cap ? amount(l.meter, cap.limit) : '—'}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap tabular-nums">{amount(l.meter, l.included)}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap text-muted-foreground tabular-nums">{rate(l)}</TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          </Panel>
-          <Panel id="go-limit" title="Spend limit" sub="The most usage past the allowances may cost in a period. The base doesn't count.">
-            <div className="p-4">
-              <RadioGroup aria-label="Spend limit" value={limit} onValueChange={(v) => setLimit(String(v))} className="flex flex-col gap-2">
-                {LIMITS.map((l) => (
-                  <ChoiceCard key={l.value} value={l.value} label={l.label} about={l.about} />
-                ))}
-              </RadioGroup>
-            </div>
-          </Panel>
-        </div>
-        <aside aria-label="Pay with Paddle" className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 lg:max-w-[440px]">
-          <Card className="gap-0 overflow-hidden p-0">
-            <div className="flex flex-col border-b border-divider px-4 py-2.5">
-              <h2 className="m-0 text-[14px] font-medium text-heading">Go Paid</h2>
-              <span className="text-[12.5px] text-muted-foreground">
-                {money(b.base_cents)} today, then each period's base and usage. {b.checkout?.environment === 'sandbox' ? 'Test mode: no real money moves.' : ''}
-              </span>
-            </div>
-            {done ? (
-              <div className="flex flex-col items-start gap-2 px-4 py-6">
-                <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-full bg-success-bg text-success">
-                  <CheckIcon className="size-5" />
-                </span>
-                <span className="font-medium text-heading">You're on Paid</span>
-                <span className="text-[13px] text-muted-foreground">Paddle is telling Floor. This page updates in a few seconds.</span>
-              </div>
-            ) : b.checkout ? (
-              <div className="paddle-frame min-h-[450px] p-2" />
-            ) : (
-              <p className="m-0 px-4 py-6 text-muted-foreground">This Floor isn't set up to take payments yet. Ask Floor's team, or try again later.</p>
-            )}
-          </Card>
-          <span className="px-1 text-[12.5px] text-faint">Paddle takes the payment and adds tax where it applies. Card details go only to Paddle.</span>
-        </aside>
-      </div>
+              )
+            })}
+          </TableBody>
+        </Table>
+      </Panel>
     </>
+  )
+}
+
+/** The order as Paddle has it: the tax is only known once it has the country. */
+type Order = Pick<CheckoutEventsData, 'currency_code' | 'totals' | 'recurring_totals'>
+
+function GoPaid({ b, onBack }: { b: TeamBilling; onBack: () => void }) {
+  const theme = useTheme()
+  const qc = useQueryClient()
+  const [limit, setLimit] = useState('5000')
+  const [order, setOrder] = useState<Order | null>(null)
+  const [done, setDone] = useState(false)
+  const checkout = useCheckout(!!b.checkout)
+  const txn = checkout.data?.transaction_id
+  const email = b.checkout?.email
+  const paddle = usePaddle(b.checkout, (e: PaddleEventData) => {
+    if (e.data?.totals) setOrder(e.data)
+    if (e.name === 'checkout.completed') {
+      setDone(true)
+      api
+        .setSpendLimit(limit === 'none' ? null : Number(limit))
+        .catch((err) => toast.error("The spend limit isn't set: it's $50 until you change it", errorMessage(err)))
+      // Paddle tells floord through its webhook; look again once it has.
+      for (const ms of [3000, 8000, 15000]) setTimeout(() => qc.invalidateQueries({ queryKey: ['team-billing'] }), ms)
+    }
+  })
+  useEffect(() => {
+    if (!paddle || !txn) return
+    paddle.Checkout.open({
+      transactionId: txn,
+      ...(email ? { customer: { email } } : {}),
+      settings: {
+        displayMode: 'inline',
+        variant: 'one-page',
+        // Not PayPal: with a second way to pay, Paddle adds a row of tiles whose grey can't be
+        // styled, and the card form moves down.
+        allowedPaymentMethods: ['card', 'apple_pay', 'google_pay'],
+        // Not `paddle-frame`: that's Paddle's own class, and it removes what has it as it opens.
+        frameTarget: 'floor-checkout',
+        frameInitialHeight: 450,
+        // color-scheme: Paddle's page is a light one with light text for the dark theme. In a dark
+        // page the browser would paint it white, and its text couldn't be read.
+        frameStyle: 'width: 100%; min-width: 286px; background-color: transparent; border: none; color-scheme: light;',
+        theme,
+        showAddDiscounts: false,
+      },
+    })
+  }, [paddle, txn, email, theme])
+
+  const paid = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: order?.currency_code ?? 'USD' }).format(n)
+  const base = b.base_cents / 100
+  const monthly = order?.recurring_totals?.total ?? base
+  return (
+    <>
+      <PageHeader
+        title="Go Paid"
+        description="More included every month. Past that you pay only for what you use, up to a limit you set."
+        actions={
+          <Button variant="ghost" onClick={onBack}>
+            <ArrowLeftIcon />
+            Back to Billing
+          </Button>
+        }
+      />
+      <Card className="gap-0 overflow-hidden p-0">
+        {done ? (
+          <div className="flex flex-col items-start gap-2 px-6 py-8">
+            <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-full bg-success-bg text-success">
+              <CheckIcon className="size-5" />
+            </span>
+            <span className="font-medium text-heading">You're on Paid</span>
+            <span className="text-[13px] text-muted-foreground">Paddle is telling Floor. This page updates in a few seconds.</span>
+          </div>
+        ) : (
+          // The line between the halves is the gap's: it stays between them stacked or side by side.
+          <div className="flex flex-wrap gap-px bg-divider">
+            <section aria-labelledby="go-order" className="flex min-w-0 flex-[1_1_300px] flex-col gap-6 bg-card p-6">
+              <div className="flex flex-col gap-3">
+                <h2 id="go-order" className="m-0 text-[14px] font-medium text-heading">
+                  Your order
+                </h2>
+                <dl className="m-0 flex flex-col gap-2 text-[13.5px]">
+                  <OrderLine label="Floor Paid, monthly" value={paid(order?.totals.subtotal ?? base)} />
+                  <OrderLine label="Tax" value={order?.totals.tax ? paid(order.totals.tax) : 'Added for your country'} quiet={!order?.totals.tax} />
+                  <div className="mt-1 border-t border-divider pt-3">
+                    <OrderLine label="Due today" value={paid(order?.totals.total ?? base)} strong />
+                  </div>
+                </dl>
+                <p className="m-0 text-[12.5px] text-muted-foreground">
+                  Then {paid(monthly)} a month, plus any usage past what's included. Move back to Free any time.
+                </p>
+              </div>
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col">
+                  <h2 className="m-0 text-[14px] font-medium text-heading">Spend limit</h2>
+                  <span className="text-[12.5px] text-muted-foreground">The most your usage can cost in a month. The base doesn't count.</span>
+                </div>
+                <ToggleGroup
+                  type="single"
+                  variant="segment"
+                  aria-label="Spend limit"
+                  value={limit}
+                  // Pressing the pick again would leave none.
+                  onValueChange={(v) => v && setLimit(v)}
+                  className="w-full"
+                >
+                  {LIMITS.map((l) => (
+                    <ToggleGroupItem key={l.value} value={l.value} className="flex-1">
+                      {l.label}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+                <span className="text-[12.5px] text-muted-foreground">{LIMITS.find((l) => l.value === limit)?.about}</span>
+              </div>
+            </section>
+            <section aria-labelledby="go-pay" className="flex min-w-0 flex-[1.3_1_340px] flex-col gap-4 bg-card p-6">
+              <div className="flex flex-col">
+                <h2 id="go-pay" className="m-0 text-[14px] font-medium text-heading">
+                  Pay
+                </h2>
+                <span className="text-[12.5px] text-muted-foreground">
+                  Paddle takes the payment. Floor never sees your card.
+                  {b.checkout?.environment === 'sandbox' ? ' Test mode: no real money moves.' : ''}
+                </span>
+              </div>
+              {checkout.error ? (
+                <p className="m-0 text-muted-foreground">Checkout didn't open: {errorMessage(checkout.error)}</p>
+              ) : b.checkout ? (
+                <div className="relative min-h-[450px]">
+                  {order ? null : <p className="absolute m-0 text-[13px] text-muted-foreground">Opening checkout…</p>}
+                  <div className="floor-checkout" />
+                </div>
+              ) : (
+                <p className="m-0 text-muted-foreground">This Floor isn't set up to take payments yet. Ask Floor's team, or try again later.</p>
+              )}
+            </section>
+          </div>
+        )}
+      </Card>
+    </>
+  )
+}
+
+function OrderLine({ label, value, quiet, strong }: { label: string; value: string; quiet?: boolean; strong?: boolean }) {
+  return (
+    <div className={cn('flex justify-between gap-4', strong && 'font-medium')}>
+      <dt className={strong ? 'text-heading' : 'text-muted-foreground'}>{label}</dt>
+      <dd className={cn('m-0 text-right tabular-nums', quiet ? 'text-faint' : 'text-heading')}>{value}</dd>
+    </div>
   )
 }
