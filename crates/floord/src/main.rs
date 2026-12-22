@@ -356,7 +356,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     {
         let engine = engine.clone();
         realtime.set_room(std::sync::Arc::new(move |topic, n| {
-            engine.has_room(topic, n)
+            engine.has_mqtt_room(topic, n)
         }));
     }
     // The MQTT broker, in this process: devices sign in with their Floor tokens.

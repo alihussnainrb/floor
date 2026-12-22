@@ -10,17 +10,32 @@
 //! whether it answers at all and what runs. floord can't widen that: without a
 //! [`ConnectPolicy`] the device doesn't even subscribe to rings.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::Config;
 use crate::connection::{Event, Sink};
+
+/// To dial back to Floor.
+const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Typed or pasted input the shell hasn't read yet. Past this nothing more is read from the
+/// person until it has.
+const MAX_INPUT: usize = 1024 * 1024;
+/// A program can leave others behind that hold the terminal open: once the shell itself has
+/// ended, wait this long for the last of its output.
+const LAST_OUTPUT: Duration = Duration::from_millis(500);
+/// What a shell needs of the agent's own environment. The rest may hold secrets.
+const PASSED_ON: [&str; 9] = [
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+];
 
 /// What a Floor Connect session runs on this device, and how many may run at once.
 ///
@@ -45,7 +60,9 @@ pub struct ConnectPolicy {
 
 impl ConnectPolicy {
     /// Run `program` (e.g. `/bin/bash`) for each session, with `-l` unless you set
-    /// [`args`](ConnectPolicy::args).
+    /// [`args`](ConnectPolicy::args). It gets `PATH`, `HOME`, `USER`, `SHELL`, the language and
+    /// the time zone from this program's environment and nothing else, so secrets in there
+    /// don't reach the session: add what it needs with [`env`](ConnectPolicy::env).
     pub fn shell(program: impl Into<String>) -> Self {
         Self {
             program: program.into(),
@@ -170,8 +187,11 @@ impl Agent {
                 .await;
             return;
         }
-        if let Some(exp) = ring.expires_at.as_deref().and_then(parse_rfc3339)
-            && exp < crate::device::unix_now()
+        if let Some(exp) = ring
+            .expires_at
+            .as_deref()
+            .and_then(crate::clock::parse_rfc3339_ms)
+            && exp < crate::clock::unix_now_ms()
         {
             sink.send(refuse("the ring's ticket expired")).await;
             return;
@@ -231,37 +251,114 @@ fn origin_of(url: &str) -> String {
     }
 }
 
-fn parse_rfc3339(s: &str) -> Option<i64> {
-    // YYYY-MM-DDTHH:MM:SS(.fff)Z: floord always sends UTC.
-    let b = s.as_bytes();
-    if b.len() < 20 || !s.ends_with('Z') {
-        return None;
-    }
-    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
-    let (y, mo, d, h, mi, se) = (
-        n(0..4)?,
-        n(5..7)?,
-        n(8..10)?,
-        n(11..13)?,
-        n(14..16)?,
-        n(17..19)?,
-    );
-    // Days from civil (Howard Hinnant).
-    let y2 = if mo <= 2 { y - 1 } else { y };
-    let era = y2.div_euclid(400);
-    let yoe = y2 - era * 400;
-    let mp = (mo + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + h * 3600 + mi * 60 + se)
-}
-
 fn ws_url(url: &str) -> String {
     url.strip_prefix("https://")
         .map(|r| format!("wss://{r}"))
         .or_else(|| url.strip_prefix("http://").map(|r| format!("ws://{r}")))
         .unwrap_or_else(|| url.to_owned())
+}
+
+/// The shell in its pseudo-terminal. Reading, writing and waiting for it block, so each has its
+/// own thread: a program that doesn't read what's typed must not hold up the device's
+/// connection.
+struct Shell {
+    master: Box<dyn portable_pty::MasterPty + Send>,
+    /// What it prints, in pieces.
+    output: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    input: tokio::sync::mpsc::Sender<Bytes>,
+    /// Its exit code, once.
+    exited: tokio::sync::oneshot::Receiver<u32>,
+    pid: Option<u32>,
+}
+
+impl Shell {
+    /// Start it. Blocks a moment.
+    fn start(
+        policy: &ConnectPolicy,
+        session: &str,
+        size: portable_pty::PtySize,
+    ) -> Result<Self, String> {
+        let pair = portable_pty::native_pty_system()
+            .openpty(size)
+            .map_err(|e| format!("no pseudo-terminal: {e}"))?;
+        let mut cmd = portable_pty::CommandBuilder::new(&policy.program);
+        cmd.args(&policy.args);
+        cmd.env_clear();
+        for k in PASSED_ON {
+            if let Some(v) = std::env::var_os(k) {
+                cmd.env(k, v);
+            }
+        }
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("FLOOR_CONNECT_SESSION", session);
+        for (k, v) in &policy.env {
+            cmd.env(k, v);
+        }
+        if let Some(dir) = &policy.cwd {
+            cmd.cwd(dir);
+        }
+        let mut child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| format!("can't start {}: {e}", policy.program))?;
+        drop(pair.slave);
+        let pid = child.process_id();
+        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+        let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+
+        let (out_tx, output) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 || out_tx.blocking_send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let (input, mut typed) = tokio::sync::mpsc::channel::<Bytes>(1);
+        std::thread::spawn(move || {
+            while let Some(b) = typed.blocking_recv() {
+                if writer.write_all(&b).and_then(|()| writer.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        let (exit_tx, exited) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let code = child.wait().map_or(1, |s| s.exit_code());
+            let _ = exit_tx.send(code);
+        });
+        Ok(Self {
+            master: pair.master,
+            output,
+            input,
+            exited,
+            pid,
+        })
+    }
+
+    /// Hang up, and kill it if it doesn't go.
+    async fn end(mut self) {
+        // Nothing it still prints matters, and a full queue mustn't keep it from ending.
+        self.output.close();
+        while self.output.try_recv().is_ok() {}
+        self.signal(rustix::process::Signal::HUP);
+        let gone = tokio::time::timeout(Duration::from_secs(2), &mut self.exited).await;
+        if gone.is_err() {
+            self.signal(rustix::process::Signal::KILL);
+        }
+    }
+
+    /// To the shell and what runs in its process group: it leads its own.
+    fn signal(&self, signal: rustix::process::Signal) {
+        if let Some(pid) = self
+            .pid
+            .and_then(|p| i32::try_from(p).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process_group(pid, signal);
+        }
+    }
 }
 
 /// Run one session to its end; the reason it ended.
@@ -272,88 +369,106 @@ async fn run_session(ring: Ring, policy: &ConnectPolicy) -> Result<String, Strin
         ring.session,
         ring.ticket
     );
-    let (ws, _) = tokio_tungstenite::connect_async(url)
+    let tls = crate::connection::tls_client().map_err(|e| e.to_string())?;
+    let dial = tokio_tungstenite::connect_async_tls_with_config(
+        url,
+        None,
+        true,
+        Some(tokio_tungstenite::Connector::Rustls(tls)),
+    );
+    let (ws, _) = tokio::time::timeout(DIAL_TIMEOUT, dial)
         .await
+        .map_err(|_| "couldn't reach Floor in time".to_owned())?
         .map_err(|e| format!("couldn't reach Floor: {e}"))?;
-    let (mut tx, mut rx) = ws.split();
+    let size = |rows: Option<u16>, cols: Option<u16>| portable_pty::PtySize {
+        rows: rows.filter(|n| *n > 0).unwrap_or(30),
+        cols: cols.filter(|n| *n > 0).unwrap_or(100),
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let shell = {
+        let (policy, session) = (policy.clone(), ring.session.clone());
+        let size = size(ring.rows, ring.cols);
+        tokio::task::spawn_blocking(move || Shell::start(&policy, &session, size))
+            .await
+            .map_err(|e| e.to_string())??
+    };
+    let (tx, rx) = ws.split();
+    Ok(pipe(shell, tx, rx, size).await)
+}
 
-    let pty = portable_pty::native_pty_system();
-    let pair = pty
-        .openpty(portable_pty::PtySize {
-            rows: ring.rows.unwrap_or(30).max(1),
-            cols: ring.cols.unwrap_or(100).max(1),
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .map_err(|e| format!("no pseudo-terminal: {e}"))?;
-    let mut cmd = portable_pty::CommandBuilder::new(&policy.program);
-    cmd.args(&policy.args);
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("FLOOR_CONNECT_SESSION", &ring.session);
-    for (k, v) in &policy.env {
-        cmd.env(k, v);
-    }
-    if let Some(dir) = &policy.cwd {
-        cmd.cwd(dir);
-    }
-    let mut child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| format!("can't start {}: {e}", policy.program))?;
-    drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-    let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
-    let master = pair.master;
-
-    // The shell's output comes from a thread (the pty is blocking).
-    let (out_tx, mut out) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 8192];
-        while let Ok(n) = reader.read(&mut buf) {
-            if n == 0 || out_tx.blocking_send(buf[..n].to_vec()).is_err() {
-                break;
-            }
-        }
-    });
+/// Pass bytes between the person and the shell until either is done; the reason.
+async fn pipe<T, R>(
+    mut shell: Shell,
+    mut tx: T,
+    mut rx: R,
+    size: impl Fn(Option<u16>, Option<u16>) -> portable_pty::PtySize,
+) -> String
+where
+    T: futures_util::Sink<Message> + Unpin,
+    R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let mut waiting: VecDeque<Bytes> = VecDeque::new();
+    let mut held = 0;
+    let mut code: Option<u32> = None;
+    let mut printing = true;
+    let last_output = tokio::time::sleep(Duration::MAX);
+    tokio::pin!(last_output);
     let reason = loop {
+        // The shell has ended and what it printed is out.
+        if let Some(code) = code
+            && !printing
+        {
+            let bye = json!({ "type": "exit", "code": code }).to_string();
+            let _ = tx.send(Message::Text(bye.into())).await;
+            let _ = tx.close().await;
+            break format!("the shell exited ({code})");
+        }
         tokio::select! {
-            o = out.recv() => match o {
+            o = shell.output.recv(), if printing => match o {
                 Some(b) => if tx.send(Message::Binary(b.into())).await.is_err() {
                     break "Floor closed the session".to_owned();
                 },
-                None => {
-                    let code = child.wait().map(|s| s.exit_code()).unwrap_or(1);
-                    let _ = tx.send(Message::Text(json!({ "type": "exit", "code": code }).to_string().into())).await;
-                    let _ = tx.close().await;
-                    break format!("the shell exited ({code})");
-                }
+                None => printing = false,
             },
-            m = rx.next() => match m {
+            c = &mut shell.exited, if code.is_none() => {
+                code = Some(c.unwrap_or(1));
+                last_output.as_mut().reset(tokio::time::Instant::now() + LAST_OUTPUT);
+            }
+            () = &mut last_output, if code.is_some() => printing = false,
+            Ok(room) = shell.input.reserve(), if !waiting.is_empty() => {
+                if let Some(b) = waiting.pop_front() {
+                    held -= b.len();
+                    room.send(b);
+                }
+            }
+            m = rx.next(), if held < MAX_INPUT => match m {
                 Some(Ok(Message::Binary(b))) => {
-                    if writer.write_all(&b).and_then(|()| writer.flush()).is_err() {
-                        break "the shell stopped reading".to_owned();
-                    }
+                    held += b.len();
+                    waiting.push_back(b);
                 }
                 Some(Ok(Message::Text(t))) => {
                     let v: Value = serde_json::from_str(&t).unwrap_or_default();
                     if v["type"] == "resize" {
-                        let dim = |k: &str, d: u16| v[k].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| *n > 0).unwrap_or(d);
-                        let _ = master.resize(portable_pty::PtySize {
-                            rows: dim("rows", 30), cols: dim("cols", 100), pixel_width: 0, pixel_height: 0,
-                        });
+                        let dim = |k: &str| v[k].as_u64().and_then(|n| u16::try_from(n).ok());
+                        let _ = shell.master.resize(size(dim("rows"), dim("cols")));
                     }
                 }
                 Some(Ok(Message::Close(f))) => {
-                    break f.map(|f| f.reason.to_string()).filter(|r| !r.is_empty()).unwrap_or_else(|| "the person left".into());
+                    break f
+                        .map(|f| f.reason.to_string())
+                        .filter(|r| !r.is_empty())
+                        .unwrap_or_else(|| "the person left".into());
                 }
                 None | Some(Err(_)) => break "the connection to Floor dropped".to_owned(),
                 Some(Ok(_)) => {}
             },
         }
     };
-    let _ = child.kill();
-    let _ = child.wait();
-    Ok(reason)
+    if code.is_none() {
+        shell.end().await;
+    }
+    reason
 }
 
 #[cfg(test)]
@@ -385,14 +500,85 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rfc3339() {
-        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(parse_rfc3339("2026-12-18T07:36:00Z"), Some(1_797_579_360));
-        assert_eq!(
-            parse_rfc3339("2026-12-18T07:36:00.123Z"),
-            Some(1_797_579_360)
-        );
-        assert_eq!(parse_rfc3339("nope"), None);
+    fn person() -> (
+        futures_util::sink::Drain<Message>,
+        futures_util::stream::Pending<Result<Message, tokio_tungstenite::tungstenite::Error>>,
+    ) {
+        (futures_util::sink::drain(), futures_util::stream::pending())
+    }
+
+    fn size(_: Option<u16>, _: Option<u16>) -> portable_pty::PtySize {
+        portable_pty::PtySize {
+            rows: 30,
+            cols: 100,
+            pixel_width: 0,
+            pixel_height: 0,
+        }
+    }
+
+    fn sh(script: &str) -> Shell {
+        let policy = ConnectPolicy::shell("/bin/sh").args(["-c", script]);
+        Shell::start(&policy, "s-1", size(None, None)).unwrap()
+    }
+
+    /// On one thread, as a small device's runtime may be.
+    #[tokio::test]
+    async fn a_paste_nobody_reads_holds_nothing_up() {
+        let (tx, _) = person();
+        // 200 KB for a program that doesn't read its input. The terminal takes a few KB.
+        let paste = (0..50).map(|_| Ok(Message::Binary(vec![b'x'; 4096].into())));
+        let rx = futures_util::stream::iter(paste).chain(futures_util::stream::pending());
+        let session = tokio::spawn(pipe(sh("stty -echo; sleep 2; exit 7"), tx, rx, size));
+        // The rest of the device goes on meanwhile.
+        let mut late = Duration::ZERO;
+        for _ in 0..50 {
+            let t = std::time::Instant::now();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            late = late.max(t.elapsed());
+        }
+        assert!(late < Duration::from_millis(500), "{late:?}");
+        let ended = tokio::time::timeout(Duration::from_secs(10), session).await;
+        assert_eq!(ended.unwrap().unwrap(), "the shell exited (7)");
+    }
+
+    #[tokio::test]
+    async fn a_program_left_behind_doesnt_keep_the_session_open() {
+        let (tx, rx) = person();
+        // It holds the terminal open long after the shell has ended.
+        let shell = sh("trap '' HUP; sleep 30 & echo started; exit 0");
+        let ended = tokio::time::timeout(Duration::from_secs(5), pipe(shell, tx, rx, size)).await;
+        assert_eq!(ended.unwrap(), "the shell exited (0)");
+    }
+
+    #[tokio::test]
+    async fn the_person_leaving_ends_a_shell_that_ignores_hangups() {
+        let (tx, _) = person();
+        let shell = sh("trap '' HUP TERM; while :; do sleep 1; done");
+        let pid = shell.pid.and_then(|p| i32::try_from(p).ok()).unwrap();
+        let pid = rustix::process::Pid::from_raw(pid).unwrap();
+        // Let it set its traps.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let rx = futures_util::stream::iter([Ok(Message::Close(None))]);
+        let ended = tokio::time::timeout(Duration::from_secs(5), pipe(shell, tx, rx, size)).await;
+        assert_eq!(ended.unwrap(), "the person left");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(rustix::process::test_kill_process(pid).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_shell_gets_only_what_it_needs_of_the_environment() {
+        // Cargo sets this for every test, so it stands in for a secret of the agent's.
+        assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+        let policy = ConnectPolicy::shell("/bin/sh")
+            .args(["-c", "env"])
+            .env("SITE", "gate-4");
+        let mut shell = Shell::start(&policy, "s-1", size(None, None)).unwrap();
+        let mut out = Vec::new();
+        while let Some(b) = shell.output.recv().await {
+            out.extend(b);
+        }
+        let out = String::from_utf8_lossy(&out).into_owned();
+        assert!(out.contains("SITE=gate-4") && out.contains("FLOOR_CONNECT_SESSION=s-1"));
+        assert!(out.contains("PATH=") && !out.contains("CARGO"), "{out}");
     }
 }

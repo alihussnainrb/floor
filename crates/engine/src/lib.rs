@@ -336,7 +336,7 @@ impl EngineState {
     /// Whether `n` more messages on `topic` can wait for the project's backend without pushing
     /// others out. True when nothing there wants them one by one, and when no backend is up
     /// (they wait, and the oldest go, as ever).
-    pub fn has_room(&self, topic: &str, n: usize) -> bool {
+    pub fn has_mqtt_room(&self, topic: &str, n: usize) -> bool {
         let Some(project) = topic.split('/').next() else {
             return true;
         };

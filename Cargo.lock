@@ -6044,6 +6044,7 @@ dependencies = [
  "portable-pty",
  "reqwest",
  "rumqttc",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

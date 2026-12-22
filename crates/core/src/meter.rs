@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -166,6 +166,12 @@ pub fn slowed(project: &str) -> bool {
 /// most [`SLOWED_PER_SECOND`] a second; otherwise yes. Call it where the thing happens, before
 /// [`add`].
 pub fn admit(project: &str, meter: &'static str) -> bool {
+    admit_many(project, meter, 1)
+}
+
+/// [`admit`] for `n` at once that go together or not at all (a batch of readings). A slowed
+/// project may go over with them, and then waits until it has made up for it.
+pub fn admit_many(project: &str, meter: &'static str, n: u32) -> bool {
     let slowed = {
         let g = gates().read().expect("gates lock");
         match g.get(project) {
@@ -179,13 +185,16 @@ pub fn admit(project: &str, meter: &'static str) -> bool {
     }
     let now = Instant::now();
     let mut b = buckets().lock().expect("buckets lock");
-    let (start, n) = b.entry((project.to_owned(), meter)).or_insert((now, 0));
-    if now.duration_since(*start) >= Duration::from_secs(1) {
+    let (start, used) = b.entry((project.to_owned(), meter)).or_insert((now, 0));
+    let secs = now.duration_since(*start).as_secs();
+    if secs >= 1 {
         *start = now;
-        *n = 0;
+        *used = used.saturating_sub(
+            SLOWED_PER_SECOND.saturating_mul(u32::try_from(secs).unwrap_or(u32::MAX)),
+        );
     }
-    if *n < SLOWED_PER_SECOND {
-        *n += 1;
+    if *used < SLOWED_PER_SECOND {
+        *used = used.saturating_add(n);
         true
     } else {
         false
@@ -256,6 +265,10 @@ mod tests {
             .filter(|_| admit("t-gate-slow", DEVICE_MESSAGES))
             .count();
         assert_eq!(let_in, SLOWED_PER_SECOND as usize);
+        // A batch goes whole, and the seconds it used up are gone.
+        assert!(admit_many("t-gate-slow", REALTIME_MESSAGES, 500));
+        std::thread::sleep(std::time::Duration::from_millis(1_100));
+        assert!(!admit("t-gate-slow", REALTIME_MESSAGES));
         set_gates(HashMap::new());
         assert!(admit("t-gate-free", FUNCTION_CALLS));
     }

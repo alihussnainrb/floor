@@ -636,21 +636,7 @@ where
                         } else if fresh && !rate.take() {
                             inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
                             metrics::counter!("floor_mqtt_dropped_total").increment(1);
-                        } else if fresh
-                            && let Some((project, _)) = grant.username.split_once(':')
-                            && !floor_core::meter::admit(
-                                project,
-                                floor_core::meter::DEVICE_MESSAGES,
-                            )
-                        {
-                            // Billing holds this project's messages back: a Free cap reached,
-                            // or a Paid team slowed past its spend limit.
-                            inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
-                            metrics::counter!("floor_mqtt_dropped_total", "why" => "billing")
-                                .increment(1);
                         } else if fresh {
-                            inner.stats.messages_in.fetch_add(1, Ordering::Relaxed);
-                            metrics::counter!("floor_mqtt_messages_in_total").increment(1);
                             let m = Message {
                                 topic: p.topic.clone(),
                                 payload: Bytes::from(p.payload.to_vec()),
@@ -662,14 +648,33 @@ where
                             take = inner.hooks.take.as_ref().and_then(|hook| hook(&m));
                             // A device signs in as `<project>:<hardware_id>`: its project pays,
                             // for a batch what its readings would have cost one by one.
-                            if let Some((project, _)) = grant.username.split_once(':') {
-                                floor_core::meter::add(
-                                    project,
+                            let units = take.as_ref().map_or(1, |t| t.units.max(1));
+                            let project = grant.username.split_once(':').map(|(p, _)| p);
+                            if project.is_some_and(|p| {
+                                !floor_core::meter::admit_many(
+                                    p,
                                     floor_core::meter::DEVICE_MESSAGES,
-                                    take.as_ref().map_or(1, |t| t.units.max(1)).into(),
-                                );
+                                    units,
+                                )
+                            }) {
+                                // Billing holds this project's messages back: a Free cap reached,
+                                // or a Paid team slowed past its spend limit.
+                                take = None;
+                                inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                                metrics::counter!("floor_mqtt_dropped_total", "why" => "billing")
+                                    .increment(1);
+                            } else {
+                                inner.stats.messages_in.fetch_add(1, Ordering::Relaxed);
+                                metrics::counter!("floor_mqtt_messages_in_total").increment(1);
+                                if let Some(p) = project {
+                                    floor_core::meter::add(
+                                        p,
+                                        floor_core::meter::DEVICE_MESSAGES,
+                                        units.into(),
+                                    );
+                                }
+                                broker.route(m).await;
                             }
-                            broker.route(m).await;
                         }
                         // Acknowledged even when refused: 3.1.1 has no way to say no, and an
                         // unacknowledged QoS 1 would only come back again.

@@ -32,10 +32,13 @@ futures-util = { workspace = true, features = ["sink", "std"], optional = true }
 portable-pty = { version = "0.9", optional = true }
 tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"], optional = true }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"], optional = true }
+
 [features]
 default = []
 ## Floor Connect: answer rings with a shell in a pseudo-terminal (Linux, macOS).
-connect = ["dep:futures-util", "dep:portable-pty", "dep:tokio-tungstenite"]
+connect = ["dep:futures-util", "dep:portable-pty", "dep:rustix", "dep:tokio-tungstenite"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["sync", "test-util", "macros", "rt-multi-thread"] }

@@ -1132,7 +1132,9 @@ fn route(prefix: &str, publisher: &Publisher, p: &Publish, seen: &mut Seen) -> O
     }
 }
 
-fn tls_config() -> Result<TlsConfiguration> {
+/// TLS with the public web's roots, and a crypto provider of our own choosing: a program that
+/// links two would otherwise panic at the first connection.
+pub(crate) fn tls_client() -> Result<Arc<rustls::ClientConfig>> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -1142,7 +1144,7 @@ fn tls_config() -> Result<TlsConfiguration> {
     .map_err(|e| Error::Mqtt(format!("TLS: {e}")))?
     .with_root_certificates(roots)
     .with_no_client_auth();
-    Ok(TlsConfiguration::from(config))
+    Ok(Arc::new(config))
 }
 
 fn mqtt_options(cfg: &Config, t: &Token) -> Result<MqttOptions> {
@@ -1161,13 +1163,17 @@ fn mqtt_options(cfg: &Config, t: &Token) -> Result<MqttOptions> {
     match endpoint {
         Endpoint::Tcp { .. } => {}
         Endpoint::Tls { .. } => {
-            o.set_transport(Transport::tls_with_config(tls_config()?));
+            o.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
+                tls_client()?,
+            )));
         }
         Endpoint::Ws { .. } => {
             o.set_transport(Transport::Ws);
         }
         Endpoint::Wss { .. } => {
-            o.set_transport(Transport::wss_with_config(tls_config()?));
+            o.set_transport(Transport::wss_with_config(TlsConfiguration::Rustls(
+                tls_client()?,
+            )));
         }
     }
     Ok(o)
