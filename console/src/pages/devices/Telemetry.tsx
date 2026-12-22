@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, CopyIcon, InfoIcon, PlusIcon, XIcon } from 'lucide-react'
+import { ChartLineIcon, CheckIcon, CopyIcon, InfoIcon, PlusIcon, XIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { SERIES_COLORS, TimeChart, type TimeSeries } from '@/components/charts/TimeChart'
 import { withUnit } from '@/components/devices/typeText'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError, LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { buttonVariants } from '@/components/ui/button'
@@ -12,6 +14,7 @@ import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
+import { PageSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   type Aggregate,
@@ -56,9 +59,11 @@ function pct(v: number) {
 /** The query, kept in the address so a view can be shared or turned into a rule. */
 function useTelemetryParams(catalog: TelemetryCatalog | undefined) {
   const [params, setParams] = useSearchParams()
-  const field = params.get('field') ?? catalog?.fields[0]?.name ?? ''
+  // A switch's average over the fleet says little, so the first number with a unit opens the page.
+  const field =
+    params.get('field') ?? (catalog?.fields.find((f) => f.unit) ?? catalog?.fields[0])?.name ?? ''
   const agg = (params.get('agg') as Aggregate | null) ?? 'avg'
-  const group = params.get('group') ?? (catalog?.label_keys[0] ? `label:${catalog.label_keys[0]}` : '')
+  const group = params.get('group') ?? ''
   const kind = params.get('type') ?? ''
   const range = (params.get('range') as Range | null) ?? '24h'
   const labels: Record<string, string> = {}
@@ -163,10 +168,10 @@ function RetentionCard() {
       <h2 id="tl-keep" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
         How long telemetry is kept
       </h2>
-      {r.error ? (
-        <Alert tone="danger">{errorMessage(r.error)}</Alert>
+      {r.isLoadingError ? (
+        <p className="m-0 text-muted-foreground">Couldn&apos;t load it.</p>
       ) : !v ? (
-        <p className="m-0 text-muted-foreground">Loading…</p>
+        <Skeleton className="my-2 h-3 w-40" />
       ) : (
         <>
           {rows.map((row) => (
@@ -206,7 +211,7 @@ function Headline(result: TelemetryResult | undefined, groupBy: string) {
     .sort((a, b) => Math.abs(b.vs_usual!) - Math.abs(a.vs_usual!))
   if (off.length === 0) {
     const compared = result.groups.some((g) => g.vs_usual != null)
-    return compared ? 'Every group is within 3% of its usual for this stretch.' : null
+    return compared ? `${groupBy ? 'Every group is' : 'The fleet is'} within 3% of its usual for this stretch.` : null
   }
   const [g] = off
   const word = groupBy ? '' : 'The fleet '
@@ -269,21 +274,24 @@ export function Telemetry() {
   const headline = Headline(r, p.group)
   const ruleLink = `${paths.rules(slug)}?new=1&field=${encodeURIComponent(p.field)}${p.kind ? `&type=${encodeURIComponent(p.kind)}` : ''}`
 
-  if (catalog.error) return <Alert tone="danger">{errorMessage(catalog.error)}</Alert>
+  if (catalog.isPending) return <PageSkeleton />
+  if (catalog.isLoadingError) return <LoadErrorPage title="Telemetry" error={catalog.error} what="the readings" />
   if (catalog.data && catalog.data.fields.length === 0) {
     return (
       <div className="flex flex-col gap-5">
         <PageHeader title="Telemetry" description="What devices report, over time." />
-        <Card className="items-start gap-3 p-6">
-          <h2 className="m-0 text-[17px] font-medium text-heading">Nothing to chart yet</h2>
-          <p className="m-0 max-w-[560px] text-muted-foreground">
-            Telemetry is read through device types. Write a type with telemetry fields, then devices
-            publish them as JSON on <span className="font-mono">{slug}/&lt;device&gt;/telemetry</span>.
-          </p>
-          <Link to={paths.types(slug)} className={buttonVariants() + ' no-underline'}>
-            Go to Types
-          </Link>
-        </Card>
+        <EmptyState
+          icon={ChartLineIcon}
+          title="Nothing to chart yet"
+          action={
+            <Link to={paths.types(slug)} className={buttonVariants() + ' no-underline'}>
+              Go to Types
+            </Link>
+          }
+        >
+          Telemetry is read through device types. Write a type with telemetry fields, then devices publish them as JSON on{' '}
+          <span className="font-mono text-[13px]">{slug}/&lt;device&gt;/telemetry</span>.
+        </EmptyState>
       </div>
     )
   }
@@ -324,14 +332,14 @@ export function Telemetry() {
           Group by
           <Select
             aria-label="Group by"
-            value={p.group === 'none' ? '' : p.group}
+            value={p.group}
             options={[
               { value: '', label: 'Nothing' },
               { value: 'type', label: 'Type' },
               { value: 'device', label: 'Device' },
               ...(catalog.data?.label_keys ?? []).map((k) => ({ value: `label:${k}`, label: k[0]!.toUpperCase() + k.slice(1) })),
             ]}
-            onValueChange={(v) => p.set({ group: v === '' ? 'none' : v })}
+            onValueChange={(v) => p.set({ group: v })}
           />
         </label>
         <div className="flex flex-col gap-1 text-[13px] text-muted-foreground">
@@ -409,8 +417,18 @@ export function Telemetry() {
             ) : null}
           </div>
         </div>
-        <div className="ml-auto flex flex-col gap-1 text-[13px] text-muted-foreground">
-          Range
+      </div>
+
+      {result.isLoadingError ? <LoadError error={result.error} what="the chart" className="border-b border-divider" /> : null}
+
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-4 pt-4">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h2 id="tl-chart" className="m-0 text-[15px] font-medium text-heading">
+              {aggWords} <span className="font-mono">{p.field}</span>
+              {gw ? ` by ${gw}` : ''}, {rangeWords}
+            </h2>
+            {headline ? <span className="text-[13px] text-muted-foreground">{headline}</span> : null}
+          </div>
           <div role="radiogroup" aria-label="Range" className="flex rounded-full bg-muted p-1">
             {RANGES.map((x) => (
               <button
@@ -429,17 +447,6 @@ export function Telemetry() {
             ))}
           </div>
         </div>
-      </div>
-
-      {result.error ? <div className="p-4"><Alert tone="danger">{errorMessage(result.error)}</Alert></div> : null}
-
-        <div className="flex flex-wrap items-baseline justify-between gap-2 px-5 pt-4">
-          <h2 id="tl-chart" className="m-0 text-[15px] font-medium text-heading">
-            {aggWords} <span className="font-mono">{p.field}</span>
-            {gw ? ` by ${gw}` : ''}, {rangeWords}
-          </h2>
-          {headline ? <span className="text-[13px] text-muted-foreground">{headline}</span> : null}
-        </div>
         <div className="flex flex-col gap-2 p-4 pt-2">
           {r ? (
             <TimeChart
@@ -450,7 +457,7 @@ export function Telemetry() {
               label={`${p.field}, ${p.agg} per device${gw ? ` by ${gw}` : ''}, ${rangeWords}`}
             />
           ) : (
-            <div className="flex h-[260px] items-center justify-center text-muted-foreground">Loading…</div>
+            <div className="h-[260px]">{result.isLoadingError ? null : <Skeleton className="h-full w-full rounded-lg" />}</div>
           )}
           {r ? (
             <p className="m-0 flex items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -516,7 +523,7 @@ export function Telemetry() {
 
       {r ? <SqlCard sql={r.sql} /> : null}
       </div>
-      <aside aria-label="About telemetry" className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside aria-label="About telemetry" className="rail">
         <RetentionCard />
       </aside>
       </div>

@@ -2,11 +2,13 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
 import { projectColor } from '@/components/ProjectAvatar'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { api, type AuditEvent, type AuditParams, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useAudit, useAuditActors, useProjects } from '@/lib/queries'
@@ -99,19 +101,15 @@ export function AuditTab() {
         </Button>
       </div>
       <form
-        className="flex flex-wrap gap-2.5"
+        className="flex flex-wrap items-center gap-2.5"
         onSubmit={(e) => {
           e.preventDefault()
           reset()
           setQ(draft.trim())
         }}
       >
-        <label htmlFor="sa-q" className="sr-only">
-          Search the audit log
-        </label>
-        <Input
-          id="sa-q"
-          type="search"
+        <SearchInput
+          aria-label="Search the audit log"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => {
@@ -121,9 +119,9 @@ export function AuditTab() {
             }
           }}
           placeholder="Search actions, targets, errors"
-          className="flex-[1_1_260px]"
         />
         <Select
+          pill
           aria-label="Actor"
           value={actor}
           onValueChange={(v) => {
@@ -134,6 +132,7 @@ export function AuditTab() {
           options={[{ value: '', label: 'Any actor' }, ...(actors.data ?? []).map((a) => ({ value: a, label: a }))]}
         />
         <Select
+          pill
           aria-label="Project"
           value={project}
           onValueChange={(v) => {
@@ -147,6 +146,7 @@ export function AuditTab() {
           ]}
         />
         <Select
+          pill
           aria-label="Result"
           value={result}
           onValueChange={(v) => {
@@ -161,6 +161,7 @@ export function AuditTab() {
           ]}
         />
         <Select
+          pill
           aria-label="Time range"
           value={days}
           onValueChange={(v) => {
@@ -174,10 +175,10 @@ export function AuditTab() {
       </form>
 
       <Card aria-label="Audit log" className="overflow-hidden">
-        {audit.error ? (
-          <p className="m-0 p-5 text-destructive">{errorMessage(audit.error)}</p>
+        {audit.isLoadingError ? (
+          <LoadError error={audit.error} what="the audit log" />
         ) : audit.isPending ? (
-          <p className="m-0 p-5 text-muted-foreground">Loading the audit log…</p>
+          <SkeletonRows />
         ) : rows.length === 0 ? (
           <p className="m-0 p-5 text-[14px] text-subtle">No changes match in this range.</p>
         ) : (
@@ -238,7 +239,7 @@ export function AuditTab() {
           </Table>
         )}
         {rows.length ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-5 py-3 text-[14px] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-4 py-3 text-[14px] text-muted-foreground">
             <span>
               Showing {rows.length.toLocaleString('en-US')} event{rows.length === 1 ? '' : 's'}
               {moreError ? <span className="text-destructive"> · {moreError}</span> : null}

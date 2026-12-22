@@ -4,6 +4,7 @@ import type * as React from 'react'
 import { Link } from 'react-router'
 
 import { useConfirm } from '@/components/Confirm'
+import { LoadError } from '@/components/layout/LoadError'
 import { formatLatLon, parseLatLon, styleUrl } from '@/components/map/geo'
 import { Alert } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -13,6 +14,7 @@ import { Field, Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Select } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import { api, type Device, errorMessage, type PositionSource, type TelemetryField, type TypePosition } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { cn, formatDuration, secondsSince } from '@/lib/utils'
@@ -75,10 +77,10 @@ export function TypePositionCard({ slug, kind, fields }: { slug: string; kind: s
         )}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {q.error ? <Alert tone="danger">{errorMessage(q.error)}</Alert> : null}
+        {q.isLoadingError ? <LoadError error={q.error} what="its position settings" className="p-0" /> : null}
         {!d || !v ? (
-          q.error ? null : (
-            <p className="m-0 text-muted-foreground">Loading…</p>
+          q.isLoadingError ? null : (
+            <Skeleton className="h-3.5 w-60" />
           )
         ) : (
           <>
@@ -222,7 +224,7 @@ export function DevicePositionCard({ device }: { device: Device }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-2 text-[14px]">
         {!m ? (
-          <p className="m-0 text-muted-foreground">Loading…</p>
+          <Skeleton className="h-3.5 w-60" />
         ) : source === 'none' ? (
           <p className="m-0 text-muted-foreground">
             {type ? `${type.name} devices` : 'Devices of this type'} have no position, so this one is off the map.{' '}
@@ -384,7 +386,7 @@ function ChoiceCard({
   children?: React.ReactNode
 }) {
   return (
-    <div className="rounded-xl border border-border bg-inner has-[[data-slot=radio][data-checked]]:border-heading has-[[data-slot=radio][data-checked]]:bg-card">
+    <div className="rounded-xl border border-border bg-inner has-[[data-slot=radio][data-checked]]:border-primary has-[[data-slot=radio][data-checked]]:bg-card">
       <Label htmlFor={id} className="cursor-pointer items-start gap-3 px-[18px] py-4 leading-normal font-normal">
         <RadioGroupItem value={value} id={id} className="mt-0.5" />
         <span className="flex flex-col gap-0.5">

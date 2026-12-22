@@ -1931,6 +1931,17 @@ pub struct KvPage {
     pub next: Option<String>,
 }
 
+/// Keys that start the same way, up to the first `:` or `/`: `session:` for `session:ab12`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvPrefix {
+    /// Empty for the keys with neither.
+    pub prefix: String,
+    pub keys: i64,
+    pub bytes: i64,
+    /// How many of them expire.
+    pub expiring: i64,
+}
+
 /// A project's KV namespace with its durable keys, and the keys in its Valkey cache prefix.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KvNamespace {
@@ -2363,7 +2374,7 @@ pub struct RegisterPushToken {
     pub device: String,
 }
 
-/// Message counts by status over the log's 30 days, and today's sends.
+/// Message counts by status over the log's 30 days, and how many went out in the last day.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MessageStats {
     pub total: i64,
@@ -2373,6 +2384,9 @@ pub struct MessageStats {
     pub read: i64,
     pub failed: i64,
     pub received: i64,
+    /// Messages the project sent in the last 24 hours, whatever became of them.
+    #[serde(default)]
+    pub sent_24h: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3717,6 +3731,22 @@ pub struct RolloutDevice {
     pub updated_at: OffsetDateTime,
 }
 
+/// One release as one device met it: whether the rollout reached it, and how that went.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceUpdate {
+    pub release: Uuid,
+    pub version: String,
+    /// `firmware` or `model`.
+    pub kind: String,
+    /// `waiting`, `offered`, `downloading`, `installing`, `installed`, `failed`.
+    pub state: String,
+    pub progress: Option<i32>,
+    pub from_version: Option<String>,
+    pub error: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReleaseEvent {
     #[serde(with = "time::serde::rfc3339")]
@@ -4366,6 +4396,38 @@ pub struct GithubBranch {
     pub floor_toml: Option<bool>,
 }
 
+/// What a branch's `floor.toml` says, for New project to fill itself in from
+/// (`GET /v1/github/repositories/{owner}/{name}/floor-toml?branch=main`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GithubFloorToml {
+    /// `owner/name`, as it was asked for.
+    pub repository: String,
+    pub branch: String,
+    /// Where the file is: `floor.toml`, or in a folder (`backend/floor.toml`).
+    pub path: String,
+    /// The file itself.
+    pub text: String,
+    /// The project it deploys to, by short name.
+    pub project: Option<String>,
+    /// What it deploys: the backend, then its sites, then its apps.
+    pub targets: Vec<FloorTomlTarget>,
+    /// Why the file couldn't be understood, when it couldn't; the deploy would refuse it too.
+    pub problem: Option<String>,
+}
+
+/// One thing a `floor.toml` deploys.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FloorTomlTarget {
+    pub name: String,
+    /// `backend`, `site` or `app`.
+    pub kind: String,
+    /// Where it answers: `lights.example.com`, or with a path (`lights.example.com/api`).
+    pub hostname: Option<String>,
+    /// The built files, for a site or an app.
+    pub dir: Option<String>,
+    pub memory_mb: Option<i64>,
+}
+
 /// A branch of a repository and the environment it deploys to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GithubRepoLink {
@@ -4716,6 +4778,18 @@ pub struct AuthUser {
     /// Only for the backend and the console; absent in the app's answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_metadata: Option<serde_json::Value>,
+    /// The console's list of users only: the organizations they belong to, with their role in each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orgs: Vec<AuthUserOrg>,
+}
+
+/// One of a user's organizations, in the console's list of users.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthUserOrg {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub role: String,
 }
 
 /// A signed-in session: an access token for the product's API and a refresh token for the next.
@@ -4937,6 +5011,9 @@ pub struct AuthUsers {
     pub users: Vec<AuthUser>,
     #[serde(default)]
     pub next: Option<String>,
+    /// Everyone the filters match, on this page or not.
+    #[serde(default)]
+    pub total: i64,
 }
 
 /// The Users page's numbers.
@@ -5522,6 +5599,10 @@ pub struct SqlTable {
     pub kind: String,
     /// Postgres's estimate (`reltuples`); `null` before the table was ever analyzed.
     pub rows_estimate: Option<i64>,
+    /// On disk, with its indexes and long values: Postgres's estimate too, so `null` before the
+    /// table was ever analyzed, and for what stores nothing (a view).
+    #[serde(default)]
+    pub size_bytes: Option<i64>,
     pub columns: Vec<SqlTableColumn>,
 }
 

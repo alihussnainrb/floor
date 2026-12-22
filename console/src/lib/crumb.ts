@@ -1,4 +1,7 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { createContext, useEffect, useSyncExternalStore } from 'react'
+
+/** On a phone: the title the bar at the top already shows, so the page doesn't repeat it. */
+export const BarTitle = createContext<string | undefined>(undefined)
 
 // The last crumb in the pane header: the one thing a page shows (a device, a deploy, a rule),
 // after its group and page. A page names it with `usePaneCrumb`; it clears when the page goes.

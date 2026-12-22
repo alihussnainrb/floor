@@ -4,8 +4,8 @@
 
 use base64::Engine;
 use floor::api::{
-    CreateRelease, CreatedRelease, DownloadUrlRequest, Release, ReleaseDetail, ReleaseEvent,
-    ReleaseKind, ReleaseStatus, RolloutDevice, UploadUrlRequest,
+    CreateRelease, CreatedRelease, DeviceUpdate, DownloadUrlRequest, Release, ReleaseDetail,
+    ReleaseEvent, ReleaseKind, ReleaseStatus, RolloutDevice, UploadUrlRequest,
 };
 use floor_core::{Error, Result, projects};
 use sha2::{Digest, Sha256};
@@ -118,6 +118,18 @@ struct DeviceRow {
     updated_at: OffsetDateTime,
 }
 
+#[derive(sqlx::FromRow)]
+struct UpdateRow {
+    release: Uuid,
+    version: String,
+    kind: String,
+    state: String,
+    progress: Option<i32>,
+    from_version: Option<String>,
+    error: Option<String>,
+    updated_at: OffsetDateTime,
+}
+
 pub async fn detail(s: &ReleasesState, slug: &str, id: Uuid) -> Result<ReleaseDetail> {
     let release = to_api(s, row(s, slug, id).await?).await?;
     let devices: Vec<DeviceRow> = sqlx::query_as(
@@ -155,6 +167,41 @@ pub async fn detail(s: &ReleasesState, slug: &str, id: Uuid) -> Result<ReleaseDe
             .map(|(at, message, actor)| ReleaseEvent { at, message, actor })
             .collect(),
     })
+}
+
+/// The releases whose rollouts covered this device (by hardware ID or record ID), newest first.
+pub async fn for_device(s: &ReleasesState, slug: &str, device: &str) -> Result<Vec<DeviceUpdate>> {
+    let found: Option<Uuid> = sqlx::query_scalar(
+        "SELECT d.id FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
+          WHERE p.slug = $1 AND (d.hardware_id = $2 OR d.id::text = $2)",
+    )
+    .bind(slug)
+    .bind(device)
+    .fetch_optional(&s.db)
+    .await?;
+    let id = found.ok_or_else(|| Error::not_found("no such device"))?;
+    let rows: Vec<UpdateRow> = sqlx::query_as(
+        "SELECT r.id AS release, r.version, r.kind, t.state, t.progress, t.from_version, t.error,
+                t.updated_at
+           FROM releases.targets t JOIN releases.releases r ON r.id = t.release_id
+          WHERE t.device_id = $1 ORDER BY t.updated_at DESC, r.created_at DESC LIMIT 20",
+    )
+    .bind(id)
+    .fetch_all(&s.db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| DeviceUpdate {
+            release: r.release,
+            version: r.version,
+            kind: r.kind,
+            state: r.state,
+            progress: r.progress,
+            from_version: r.from_version,
+            error: r.error,
+            updated_at: r.updated_at,
+        })
+        .collect())
 }
 
 pub(crate) async fn event(s: &ReleasesState, id: Uuid, message: &str, actor: Option<&str>) {

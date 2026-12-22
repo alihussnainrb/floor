@@ -5,7 +5,7 @@ import type * as GeoJSON from 'geojson'
 import maplibregl, { type GeoJSONSource, type Map as MapLibreMap, type MapMouseEvent } from 'maplibre-gl'
 import { type RefObject, useEffect, useRef } from 'react'
 
-import { COLOURS, distance, fenceRing, isMoving, type LngLat, offset, statusOf } from '@/components/map/geo'
+import { distance, fenceRing, isMoving, type LngLat, offset, type Palette, PALETTES, statusOf } from '@/components/map/geo'
 import type { Geofence, GeofenceShape, MapDevice, TrailPoint } from '@/lib/api'
 
 /** A geofence being drawn or changed. */
@@ -21,20 +21,20 @@ const DEVICES = 'floor-devices'
 const FENCES = 'floor-fences'
 const TRAIL = 'floor-trail'
 const DRAFT = 'floor-draft'
-const DEVICE_LAYERS = ['floor-clusters', 'floor-cluster-count', 'floor-halo', 'floor-dev-circle', 'floor-dev-square', 'floor-dev-heading', 'floor-dev-label']
-const HIT_LAYERS = ['floor-clusters', 'floor-dev-circle', 'floor-dev-square']
+const DEVICE_LAYERS = ['floor-clusters', 'floor-cluster-count', 'floor-halo', 'floor-dev-circle', 'floor-dev-heading', 'floor-dev-label']
+/** Text needs the basemap's fonts; the plain ground has none. */
+const hasFonts = (m: MapLibreMap) => !!m.getStyle()?.glyphs
+const HIT_LAYERS = ['floor-clusters', 'floor-dev-circle']
 
 type Collection = GeoJSON.FeatureCollection
 
-const statusColour = [
-  'match',
-  ['get', 'status'],
-  'alerting',
-  COLOURS.alerting,
-  'offline',
-  COLOURS.offline,
-  COLOURS.online,
-] as maplibregl.ExpressionSpecification
+const statusColour = (c: Palette) =>
+  ['match', ['get', 'status'], 'alerting', c.alerting, 'offline', c.offline, c.online] as maplibregl.ExpressionSpecification
+
+/** Draws on a plain ground when the basemap can't be had: devices and geofences still show. */
+function plainStyle(c: Palette): maplibregl.StyleSpecification {
+  return { version: 8, sources: {}, layers: [{ id: 'ground', type: 'background', paint: { 'background-color': c.land } }] }
+}
 
 /** A plain shape drawn into an image, used as a signed-distance icon so it takes any colour. */
 function shapeImage(draw: (c: CanvasRenderingContext2D, size: number) => void, size = 32) {
@@ -49,14 +49,6 @@ function shapeImage(draw: (c: CanvasRenderingContext2D, size: number) => void, s
 }
 
 function addImages(m: MapLibreMap) {
-  if (!m.hasImage('floor-square')) {
-    const img = shapeImage((c, s) => {
-      c.beginPath()
-      c.roundRect(7, 7, s - 14, s - 14, 4)
-      c.fill()
-    })
-    if (img) m.addImage('floor-square', img, { sdf: true, pixelRatio: 2 })
-  }
   if (!m.hasImage('floor-arrow')) {
     const img = shapeImage((c, s) => {
       c.beginPath()
@@ -81,7 +73,6 @@ function deviceData(devices: MapDevice[], selected: string | null): Collection {
         id: d.id,
         name: d.name || d.hardware_id,
         status: statusOf(d),
-        set: d.source === 'set',
         heading: isMoving(d) && d.heading != null ? d.heading : null,
         selected: d.id === selected,
         alerting: d.alerting ? 1 : 0,
@@ -99,7 +90,7 @@ function fenceData(fences: Geofence[], selected: string | null, editing: string 
       .map((f) => ({
         type: 'Feature',
         geometry: { type: 'Polygon', coordinates: [fenceRing(f.shape, f.points, f.radius_m)] },
-        properties: { name: f.name, selected: f.name === selected },
+        properties: { name: f.name, title: f.title, selected: f.name === selected },
       })),
   }
 }
@@ -129,11 +120,13 @@ function draftData(d: Draft | null): Collection {
   return { type: 'FeatureCollection', features: [{ type: 'Feature', geometry, properties: {} }] }
 }
 
-function addDeviceLayers(m: MapLibreMap, group: boolean, names: boolean) {
+function addDeviceLayers(m: MapLibreMap, c: Palette, group: boolean, names: boolean) {
+  const fonts = hasFonts(m)
   m.addSource(DEVICES, {
     type: 'geojson',
     data: { type: 'FeatureCollection', features: [] },
-    cluster: group,
+    // A group is a number in a circle: without fonts, every device shows on its own.
+    cluster: group && fonts,
     clusterRadius: 36,
     clusterMaxZoom: 15,
     clusterProperties: { alerting: ['+', ['get', 'alerting']], offline: ['+', ['get', 'offline']] },
@@ -145,26 +138,27 @@ function addDeviceLayers(m: MapLibreMap, group: boolean, names: boolean) {
     source: DEVICES,
     filter: ['has', 'point_count'],
     paint: {
-      'circle-color': '#FFFFFF',
+      'circle-color': c.ground,
       'circle-radius': ['step', ['get', 'point_count'], 13, 10, 16, 50, 20],
-      'circle-stroke-width': 2.5,
-      'circle-stroke-color': ['case', ['>', ['get', 'alerting'], 0], COLOURS.alerting, ['>', ['get', 'offline'], 0], COLOURS.offline, COLOURS.online],
+      'circle-stroke-width': 2,
+      'circle-stroke-color': ['case', ['>', ['get', 'alerting'], 0], c.alerting, ['>', ['get', 'offline'], 0], c.offline, c.online],
     },
   })
-  m.addLayer({
-    id: 'floor-cluster-count',
-    type: 'symbol',
-    source: DEVICES,
-    filter: ['has', 'point_count'],
-    layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-allow-overlap': true },
-    paint: { 'text-color': COLOURS.ink },
-  })
+  if (fonts)
+    m.addLayer({
+      id: 'floor-cluster-count',
+      type: 'symbol',
+      source: DEVICES,
+      filter: ['has', 'point_count'],
+      layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-allow-overlap': true },
+      paint: { 'text-color': c.ink },
+    })
   m.addLayer({
     id: 'floor-halo',
     type: 'circle',
     source: DEVICES,
     filter: ['all', single, ['==', ['get', 'selected'], true]],
-    paint: { 'circle-radius': 15, 'circle-color': statusColour, 'circle-opacity': 0.22 },
+    paint: { 'circle-radius': 15, 'circle-color': statusColour(c), 'circle-opacity': 0.22 },
   })
   m.addLayer({
     id: 'floor-dev-heading',
@@ -180,23 +174,22 @@ function addDeviceLayers(m: MapLibreMap, group: boolean, names: boolean) {
       'icon-allow-overlap': true,
       'icon-ignore-placement': true,
     },
-    paint: { 'icon-color': statusColour },
+    paint: { 'icon-color': statusColour(c) },
   })
   m.addLayer({
     id: 'floor-dev-circle',
     type: 'circle',
     source: DEVICES,
-    filter: ['all', single, ['==', ['get', 'set'], false]],
-    paint: { 'circle-radius': 6, 'circle-color': statusColour, 'circle-stroke-color': '#FFFFFF', 'circle-stroke-width': 2 },
+    filter: single,
+    paint: {
+      'circle-radius': 5.5,
+      // One that went quiet is a ring: it reads as missing without its colour.
+      'circle-color': ['match', ['get', 'status'], 'offline', c.ground, statusColour(c)],
+      'circle-stroke-color': ['match', ['get', 'status'], 'offline', c.offline, c.ground],
+      'circle-stroke-width': 2,
+    },
   })
-  m.addLayer({
-    id: 'floor-dev-square',
-    type: 'symbol',
-    source: DEVICES,
-    filter: ['all', single, ['==', ['get', 'set'], true]],
-    layout: { 'icon-image': 'floor-square', 'icon-allow-overlap': true, 'icon-ignore-placement': true },
-    paint: { 'icon-color': statusColour, 'icon-halo-color': '#FFFFFF', 'icon-halo-width': 2 },
-  })
+  if (!fonts) return
   m.addLayer({
     id: 'floor-dev-label',
     type: 'symbol',
@@ -210,25 +203,25 @@ function addDeviceLayers(m: MapLibreMap, group: boolean, names: boolean) {
       'text-anchor': 'top',
       'text-optional': true,
     },
-    paint: { 'text-color': COLOURS.ink, 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.5 },
+    paint: { 'text-color': c.ink, 'text-halo-color': c.ground, 'text-halo-width': 1.5 },
   })
 }
 
-function addOverlays(m: MapLibreMap, group: boolean, names: boolean) {
+function addOverlays(m: MapLibreMap, c: Palette, group: boolean, names: boolean) {
   addImages(m)
   m.addSource(FENCES, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
   m.addLayer({
     id: 'floor-fences-fill',
     type: 'fill',
     source: FENCES,
-    paint: { 'fill-color': COLOURS.fence, 'fill-opacity': ['case', ['==', ['get', 'selected'], true], 0.2, 0.08] },
+    paint: { 'fill-color': c.fence, 'fill-opacity': ['case', ['==', ['get', 'selected'], true], 0.2, 0.08] },
   })
   m.addLayer({
     id: 'floor-fences-line',
     type: 'line',
     source: FENCES,
     paint: {
-      'line-color': COLOURS.fence,
+      'line-color': c.fence,
       'line-width': ['case', ['==', ['get', 'selected'], true], 2.5, 1.5],
       'line-dasharray': [3, 2],
     },
@@ -239,7 +232,7 @@ function addOverlays(m: MapLibreMap, group: boolean, names: boolean) {
     type: 'line',
     source: TRAIL,
     layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': COLOURS.ink, 'line-width': 3, 'line-opacity': 0.5 },
+    paint: { 'line-color': c.ink, 'line-width': 3, 'line-opacity': 0.5 },
   })
   m.addSource(DRAFT, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
   m.addLayer({
@@ -247,15 +240,25 @@ function addOverlays(m: MapLibreMap, group: boolean, names: boolean) {
     type: 'fill',
     source: DRAFT,
     filter: ['==', ['geometry-type'], 'Polygon'],
-    paint: { 'fill-color': COLOURS.fence, 'fill-opacity': 0.14 },
+    paint: { 'fill-color': c.fence, 'fill-opacity': 0.14 },
   })
   m.addLayer({
     id: 'floor-draft-line',
     type: 'line',
     source: DRAFT,
-    paint: { 'line-color': COLOURS.fence, 'line-width': 2 },
+    paint: { 'line-color': c.fence, 'line-width': 2 },
   })
-  addDeviceLayers(m, group, names)
+  // Under the devices: which place it is, in its middle.
+  if (hasFonts(m))
+    m.addLayer({
+      id: 'floor-fences-label',
+      type: 'symbol',
+      source: FENCES,
+      minzoom: 10,
+      layout: { 'text-field': ['get', 'title'], 'text-font': ['Noto Sans Regular'], 'text-size': 12.5, 'text-optional': true },
+      paint: { 'text-color': c.fence, 'text-halo-color': c.ground, 'text-halo-width': 1.5 },
+    })
+  addDeviceLayers(m, c, group, names)
 }
 
 function source(m: MapLibreMap, id: string) {
@@ -280,6 +283,7 @@ const MIDDLE = 'size-2.5 cursor-copy rounded-full bg-primary/50 hover:bg-primary
  */
 export function FleetMapCanvas({
   styleUrl,
+  dark,
   devices,
   fences,
   group,
@@ -297,6 +301,8 @@ export function FleetMapCanvas({
   onError,
 }: {
   styleUrl: string
+  /** Whether the basemap is a dark one: what's drawn on it follows. */
+  dark: boolean
   devices: MapDevice[]
   fences: Geofence[]
   group: boolean
@@ -312,10 +318,11 @@ export function FleetMapCanvas({
   onSelect: (id: string | null) => void
   onSelectFence: (name: string | null) => void
   onLoad: () => void
-  onError: (message: string | null) => void
+  /** The basemap didn't load (true), or did after all. */
+  onError: (failed: boolean) => void
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const state = useRef({ devices, fences, selected, selectedFence, editing, trail, draft, group, names })
+  const state = useRef({ devices, fences, selected, selectedFence, editing, trail, draft, group, names, dark })
   const handlers = useRef({ onDraft, onSelect, onSelectFence, onLoad, onError })
   useEffect(() => {
     handlers.current = { onDraft, onSelect, onSelectFence, onLoad, onError }
@@ -346,8 +353,9 @@ export function FleetMapCanvas({
     mapRef.current = m
     let loaded = false
     m.on('style.load', () => {
-      handlers.current.onError(null)
-      addOverlays(m, state.current.group, state.current.names)
+      const s = state.current
+      if (hasFonts(m)) handlers.current.onError(false)
+      addOverlays(m, PALETTES[s.dark ? 'dark' : 'light'], s.group, s.names)
       apply(m)
       if (!loaded) {
         loaded = true
@@ -355,7 +363,12 @@ export function FleetMapCanvas({
       }
     })
     m.on('error', (e) => {
-      if (!m.isStyleLoaded()) handlers.current.onError(e.error?.message ?? 'The basemap did not load.')
+      // A missing tile is only a gap. A style that won't load leaves nothing to draw on, so
+      // use a plain ground.
+      if (m.getLayer('ground') || m.getSource(DEVICES) || 'sourceId' in e) return
+      console.warn('basemap:', e.error?.message)
+      handlers.current.onError(true)
+      m.setStyle(plainStyle(PALETTES[state.current.dark ? 'dark' : 'light']), { diff: false })
     })
 
     const at = (e: MapMouseEvent) => m.queryRenderedFeatures(e.point, { layers: HIT_LAYERS.filter((l) => m.getLayer(l)) })
@@ -421,13 +434,13 @@ export function FleetMapCanvas({
   // Grouping is a source option, so the devices' source is made again.
   useEffect(() => {
     const before = state.current
-    state.current = { devices, fences, selected, selectedFence, editing, trail, draft, group, names }
+    state.current = { devices, fences, selected, selectedFence, editing, trail, draft, group, names, dark }
     const m = mapRef.current
     if (!m || !m.getSource(DEVICES)) return
     if (before.group !== group || before.names !== names) {
       for (const l of DEVICE_LAYERS) if (m.getLayer(l)) m.removeLayer(l)
       m.removeSource(DEVICES)
-      addDeviceLayers(m, group, names)
+      addDeviceLayers(m, PALETTES[dark ? 'dark' : 'light'], group, names)
     }
     apply(m)
   })

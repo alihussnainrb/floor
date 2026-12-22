@@ -11,7 +11,8 @@ and checks the user's role in its own project.
 
 ## 1. Register the product
 
-In the console: **Projects → your project → Sign-in clients → Add client**, or with the CLI:
+In the console: **your project → Settings → Sign-in and access → Add client** (a `service` client
+is a server key, under **Auth → Keys and URLs**), or with the CLI:
 
 ```bash
 floor roles set sl "admin=Manages gateways and schedules" "viewer=Read-only dashboard"

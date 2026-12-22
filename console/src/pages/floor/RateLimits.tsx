@@ -1,7 +1,9 @@
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { toast } from '@/components/ui/toast'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { errorMessage } from '@/lib/api'
 import { useRateLimits, useResetLimits } from '@/lib/queries'
 import { formatWhen } from '@/lib/utils'
@@ -34,19 +36,19 @@ export function RateLimits() {
         }
       />
       <Card className="overflow-hidden">
-        <div className="border-b border-divider px-5 py-3.5">
+        <div className="border-b border-divider px-4 py-3.5">
           <h2 className="m-0 text-base font-medium">Counted now</h2>
         </div>
-        {list.error ? (
-          <p className="m-0 p-5 text-destructive">{errorMessage(list.error)}</p>
+        {list.isLoadingError ? (
+          <LoadError error={list.error} what="the limits" />
         ) : list.isPending ? (
-          <p className="m-0 p-5 text-muted-foreground">Loading limits…</p>
+          <SkeletonRows />
         ) : rows.length === 0 ? (
           <p className="m-0 p-5 text-subtle">Nothing is being throttled.</p>
         ) : (
           <ul className="m-0 list-none p-0">
             {rows.map((l) => (
-              <li key={l.key} className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3 last:border-b-0">
+              <li key={l.key} className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3 last:border-b-0">
                 <div className="min-w-0 flex-[1_1_320px]">
                   <code className="font-mono text-[14px] break-all text-heading">{l.key}</code>
                   <div className="text-[14px] text-muted-foreground">

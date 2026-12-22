@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { siPostgresql } from 'simple-icons'
-import { CodeIcon, EllipsisIcon, PlugIcon, PlusIcon } from 'lucide-react'
+import { CodeIcon, DatabaseIcon, EllipsisIcon, PlugIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { BackupsCard } from '@/components/data/BackupsCard'
@@ -13,6 +13,9 @@ import { CreateDatabaseDialog, EditDatabaseDialog } from '@/components/data/Data
 import { IngestCard } from '@/components/data/IngestCard'
 import { KvBrowserDialog } from '@/components/data/KvBrowserDialog'
 import { projectColor } from '@/components/ProjectAvatar'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError, LoadErrorCard } from '@/components/layout/LoadError'
+import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -32,11 +35,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { api, type Connection, type Database, errorMessage, type KvNamespace } from '@/lib/api'
+import { api, type Connection, type Database } from '@/lib/api'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { Skeleton, SkeletonRows } from '@/components/ui/skeleton'
+import { Stat, Stats } from '@/components/ui/stats'
 import {
   useCacheServer,
   useKvNamespaces,
+  useKvPrefixes,
   useDatabaseServer,
   useProject,
   useProjectData,
@@ -44,10 +50,11 @@ import {
   useDeleteDatabase,
   useRotateCachePassword,
   useRotateDatabasePassword,
+  useSuperAdmin,
 } from '@/lib/queries'
 import { paths } from '@/lib/paths'
 import { useProjectSlug } from '@/lib/scope'
-import { formatAgo, formatBytes } from '@/lib/utils'
+import { formatAgo, formatBytes, plural, splitBytes } from '@/lib/utils'
 
 function PresenceBadge({ present, missing }: { present: boolean | null; missing: string }) {
   if (present === false) return <Badge tone="danger">{missing}</Badge>
@@ -104,14 +111,14 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
           ) : null}
         </div>
       </CardHeader>
-      {server.error ? (
-        <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(server.error)}</p>
+      {server.isLoadingError ? (
+        <LoadError error={server.error} what="the databases" />
       ) : !s ? (
-        <p className="m-0 px-5 pb-5 text-muted-foreground">Loading databases…</p>
+        <SkeletonRows />
       ) : (
         <>
           {!s.reachable ? (
-            <div className="px-5 pb-3">
+            <div className="px-4 pb-3">
               <Alert tone="danger">
                 Floor can&apos;t reach the database server at <span className="font-mono">{s.host}</span>
                 {s.error ? `: ${s.error}` : '.'}
@@ -119,7 +126,7 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
             </div>
           ) : null}
           {scoped && databases.length === 0 ? (
-            <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
+            <p className="m-0 px-4 pb-5 text-[14px] text-subtle">
               This project has no database yet. Create one when the product is ready to move to
               Floor.
             </p>
@@ -203,12 +210,12 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
             </Table>
           )}
           {scoped && databases.length > 0 ? (
-            <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-subtle">
+            <p className="m-0 border-t border-divider px-4 py-3 text-[14px] text-subtle">
               Backed up with the rest of Floor. See <Link to={paths.backups}>Backups</Link>.
             </p>
           ) : null}
           {!scoped && databases.length === 0 ? (
-            <p className="m-0 border-t border-divider px-5 py-4 text-[14px] text-subtle">
+            <p className="m-0 border-t border-divider px-4 py-4 text-[14px] text-subtle">
               No project databases yet. Products keep their current databases until they move to
               Floor; create one here when a product is ready.
             </p>
@@ -231,134 +238,73 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
   )
 }
 
-function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pending) => void }) {
-  const namespaces = useKvNamespaces()
-  const server = useCacheServer()
-  const [creating, setCreating] = useState(false)
-  const [browsing, setBrowsing] = useState<string | null>(null)
-  const scoped = useProjectSlug()
-  const s = server.data
-  const caches = new Map((s?.caches ?? []).map((c) => [c.project, c]))
-  // A project's namespace exists before it holds a key; show it on the project's page anyway.
-  const all = namespaces.data ?? []
-  const rows: KvNamespace[] = !scoped
-    ? all
-    : all.filter((n) => n.project === scoped).slice(0, 1).concat(
-        all.some((n) => n.project === scoped)
-          ? []
-          : [{ project: scoped, keys: 0, bytes: 0, reads_per_minute: 0, cached_keys: null }],
-      )
-  const canAdd = !!s?.configured && (!scoped || !caches.has(scoped))
+/** A project's durable keys, by how they start. */
+function KvCard({ slug }: { slug: string }) {
+  const usage = useKvNamespaces()
+  const prefixes = useKvPrefixes(slug)
+  // Each opening is a fresh browser, starting at the row it was opened from.
+  const [browsing, setBrowsing] = useState<{ n: number; start: string; open: boolean }>({ n: 0, start: '', open: false })
+  const browse = (start: string) => setBrowsing((b) => ({ n: b.n + 1, start, open: true }))
+  const u = usage.data?.find((n) => n.project === slug)
+  const list = prefixes.data ?? []
 
   return (
-    <Card aria-labelledby="db-kv" className="min-w-0 overflow-hidden">
-      <CardHeader className="flex-wrap pb-1.5">
-        <CardTitle id="db-kv">{scoped ? 'Key-value and cache' : 'KV namespaces'}</CardTitle>
-        <div className="flex flex-wrap items-center gap-3">
-          {s?.reachable && s.used_memory_bytes !== null && !scoped ? (
-            <span className="text-[14px] text-subtle">
-              Valkey {s.version} · {formatBytes(s.used_memory_bytes)}
-              {s.max_memory_bytes ? ` of ${formatBytes(s.max_memory_bytes)}` : ''}
-            </span>
-          ) : null}
-          {canAdd ? (
-            <Button size="sm" variant="secondary" onClick={() => setCreating(true)} disabled={!s?.reachable}>
-              <PlusIcon className="size-4" aria-hidden="true" />
-              Add cache
-            </Button>
-          ) : null}
+    <Card aria-labelledby="db-kv" className="gap-0 overflow-hidden p-0">
+      <CardHeader className="border-b border-divider">
+        <div>
+          <CardTitle id="db-kv">Key-value</CardTitle>
+          <p className="m-0 mt-0.5 text-[13.5px] text-muted-foreground">
+            {u?.keys
+              ? `${plural(u.keys, 'key')} · ${formatBytes(u.bytes)}, kept in Postgres${u.reads_per_minute ? ` · ${u.reads_per_minute.toLocaleString('en-GB')} reads a minute` : ''}`
+              : 'Small values your backend keeps, in Postgres'}
+          </p>
         </div>
+        {list.length ? (
+          <Button size="sm" variant="secondary" onClick={() => browse('')}>
+            <SearchIcon aria-hidden="true" />
+            Browse keys
+          </Button>
+        ) : null}
       </CardHeader>
-      {s && s.configured && !s.reachable ? (
-        <div className="px-5 pb-3">
-          <Alert tone="danger">
-            Floor can&apos;t reach Valkey at <span className="font-mono">{s.host}</span>
-            {s.error ? `: ${s.error}` : '.'}
-          </Alert>
-        </div>
-      ) : null}
-      {namespaces.error ? (
-        <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(namespaces.error)}</p>
-      ) : namespaces.isPending ? (
-        <p className="m-0 px-5 pb-5 text-muted-foreground">Loading namespaces…</p>
+      {prefixes.isLoadingError ? (
+        <LoadError error={prefixes.error} what="the keys" />
+      ) : prefixes.isPending ? (
+        <SkeletonRows rows={3} />
+      ) : list.length === 0 ? (
+        <p className="m-0 px-4 py-4 text-[14px] text-subtle">
+          No keys yet. Your backend writes one with <span className="font-mono text-[13px]">cx.kv_put</span>.
+        </p>
       ) : (
-        <Table stackBelow={600} className="text-[14px]">
+        <Table stackBelow={520} stack="lines" className="text-[14px]">
           <TableHeader>
             <tr>
-              <TableHead>Namespace</TableHead>
-              <TableHead>Durable keys</TableHead>
-              <TableHead>Cached keys</TableHead>
-              <TableHead>Reads / min</TableHead>
-              <TableHead>Cache</TableHead>
-              <TableHead>
-                <span className="sr-only">Actions</span>
-              </TableHead>
+              <TableHead>Keys starting with</TableHead>
+              <TableHead className="text-right">Keys</TableHead>
+              <TableHead className="text-right">Size</TableHead>
+              <TableHead className="text-right">Expire</TableHead>
             </tr>
           </TableHeader>
           <TableBody>
-            {rows.map((n) => {
-              const cache = caches.get(n.project)
-              return (
-                <TableRow key={n.project}>
-                  <TableCell className="font-mono font-medium" style={{ color: projectColor(n.project) }}>
-                    {n.project}
-                  </TableCell>
-                  <TableCell>
-                    {n.keys ? n.keys.toLocaleString() : '—'}
-                    {n.keys ? <span className="text-muted-foreground"> · {formatBytes(n.bytes)}</span> : null}
-                  </TableCell>
-                  <TableCell>{cache && n.cached_keys !== null ? n.cached_keys.toLocaleString() : '—'}</TableCell>
-                  <TableCell>{n.reads_per_minute.toLocaleString()}</TableCell>
-                  <TableCell>
-                    {cache ? (
-                      <PresenceBadge present={cache.present} missing="Restoring" />
-                    ) : (
-                      <span className="text-muted-foreground">None</span>
-                    )}
-                  </TableCell>
-                  <TableCell data-actions className="w-12 py-1.5 text-right">
-                    <RowMenu label={`Actions for the ${n.project} namespace`}>
-                      <DropdownMenuItem onSelect={() => setBrowsing(n.project)}>Browse keys</DropdownMenuItem>
-                      {cache ? (
-                        <>
-                          <DropdownMenuItem onSelect={() => onShow({ kind: 'cache', slug: n.project })}>
-                            Cache connection details
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() => onAsk({ kind: 'cache', action: 'rotate', slug: n.project })}
-                          >
-                            Rotate cache password…
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            tone="danger"
-                            onSelect={() => onAsk({ kind: 'cache', action: 'delete', slug: n.project })}
-                          >
-                            Delete cache…
-                          </DropdownMenuItem>
-                        </>
-                      ) : null}
-                    </RowMenu>
-                  </TableCell>
-                </TableRow>
-              )
-            })}
+            {list.map((p) => (
+              <TableRow key={p.prefix || '-'} className="cursor-pointer" onClick={() => browse(p.prefix)}>
+                <TableCell>
+                  <button type="button" className="cursor-pointer text-left font-mono text-[13px] text-heading">
+                    {p.prefix || 'Anything else'}
+                  </button>
+                </TableCell>
+                <TableCell data-suffix={p.keys === 1 ? 'key' : 'keys'} className="text-right tabular-nums">
+                  {p.keys.toLocaleString('en-GB')}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{formatBytes(p.bytes)}</TableCell>
+                <TableCell className="text-right whitespace-nowrap text-muted-foreground">
+                  {p.expiring === 0 ? 'Never' : p.expiring === p.keys ? 'All of them' : `${p.expiring.toLocaleString('en-GB')} of them`}
+                </TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       )}
-      {s && !s.configured ? (
-        <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-subtle">
-          Project caches are off: set <span className="font-mono">data.valkey_url</span> in
-          floord&apos;s config.
-        </p>
-      ) : null}
-      <CreateCacheDialog
-        open={creating}
-        onOpenChange={setCreating}
-        taken={s?.caches.map((c) => c.project) ?? []}
-        onCreated={(slug) => onShow({ kind: 'cache', slug })}
-      />
-      <KvBrowserDialog slug={browsing} onOpenChange={(o) => !o && setBrowsing(null)} />
+      <KvBrowserDialog key={browsing.n} slug={browsing.open ? slug : null} start={browsing.start} onOpenChange={(open) => setBrowsing((b) => ({ ...b, open }))} />
     </Card>
   )
 }
@@ -442,16 +388,22 @@ function useRowActions() {
 /** A project's database, its ingest rules, and its key-value namespace and cache. */
 export function DatabasesTab() {
   const slug = useProjectSlug() ?? ''
+  const navigate = useNavigate()
   const { onShow, onAsk, dialogs } = useRowActions()
   const { db, cache } = useProjectData(slug)
   const server = useDatabaseServer()
   const project = useProject(slug).data
   const d = db.data && 'name' in db.data ? db.data : null
-  const schema = useQuery({ queryKey: ['projects', slug, 'sql', 'schema'], queryFn: () => api.sqlSchema(slug), enabled: !!d })
+  const schema = useQuery({ queryKey: ['sql', slug, 'schema'], queryFn: () => api.sqlSchema(slug), enabled: !!d })
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState(false)
-  const tables = [...(schema.data ?? [])].filter((t) => t.kind === 'table').sort((a, b) => (b.rows_estimate ?? 0) - (a.rows_estimate ?? 0))
+  const [addingCache, setAddingCache] = useState(false)
+  const operator = useSuperAdmin() === true
+  const caches = useCacheServer().data
+  const usage = useKvNamespaces().data?.find((n) => n.project === slug)
+  const tables = [...(schema.data ?? [])].filter((t) => t.kind === 'table').sort((a, b) => (b.size_bytes ?? 0) - (a.size_bytes ?? 0))
   const c = cache.data && 'username' in cache.data ? cache.data : null
+  const size = splitBytes(d?.size_bytes ?? null)
   const extLabel = (e: string) => server.data?.extensions.find((x) => x.name === e)?.label.split(' (')[0] ?? e
 
   return (
@@ -483,86 +435,82 @@ export function DatabasesTab() {
         />
 
         {db.isPending ? (
-          <div className="h-24 animate-pulse rounded-xl bg-muted" />
+          <Skeleton className="h-24 rounded-xl" />
+        ) : db.isLoadingError ? (
+          <LoadErrorCard error={db.error} what="the database" />
         ) : !d ? (
-          <Card className="items-start gap-3 p-6">
-            <h2 className="m-0 text-[17px] font-medium text-heading">No database yet</h2>
-            <p className="m-0 max-w-[600px] text-muted-foreground">
-              Create one when the product is ready to move to Floor. Your backend gets it as <span className="font-mono text-[13px]">DATABASE_URL</span> on its next deploy.
-            </p>
-            <Button onClick={() => setCreating(true)} disabled={!server.data?.reachable}>
-              <PlusIcon aria-hidden="true" />
-              Create database
-            </Button>
-          </Card>
+          <EmptyState
+            icon={DatabaseIcon}
+            title="No database yet"
+            action={
+              <Button onClick={() => setCreating(true)} disabled={!server.data?.reachable}>
+                <PlusIcon aria-hidden="true" />
+                Create database
+              </Button>
+            }
+          >
+            Create one when the product is ready to move to Floor. Your backend gets it as <span className="font-mono text-[13px]">DATABASE_URL</span> on its next deploy.
+          </EmptyState>
         ) : (
           <>
             {d.present === false ? <Alert tone="danger">Floor has a record of this database but it's gone from the server.</Alert> : null}
-            <section aria-label="Database numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
-              {[
-                { label: 'Database size', value: d.size_bytes === null ? '—' : formatBytes(d.size_bytes), note: `${tables.length || '…'} tables` },
-                { label: 'Connections', value: String(d.connections ?? '—'), unit: `of ${d.connection_limit}`, note: 'Open right now' },
-                { label: 'Rows', value: tables.length ? new Intl.NumberFormat('en-GB', { notation: 'compact' }).format(tables.reduce((n, t) => n + Math.max(0, t.rows_estimate ?? 0), 0)) : '—', note: 'Estimated, all tables' },
-                { label: 'Password', value: d.password_rotated_at ? formatAgo(d.password_rotated_at, true) : 'Never', note: d.password_rotated_at ? 'Last rotated' : 'rotated since it was made' },
-              ].map((t) => (
-                <div key={t.label} className="flex flex-col gap-1.5 border-divider px-5 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
-                  <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
-                  <div className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">
-                    {t.value}
-                    {t.unit ? <span className="ml-1 text-[13px] font-normal tracking-normal text-faint">{t.unit}</span> : null}
-                  </div>
-                  <div className="text-[12.5px] text-faint">{t.note}</div>
-                </div>
-              ))}
-            </section>
+            <Stats label="Database numbers">
+              <Stat label="Database size" value={size.value} unit={size.unit} foot={schema.data ? plural(tables.length, 'table') : 'Counting tables…'} />
+              <Stat label="Connections" value={d.connections ?? '—'} unit={`of ${d.connection_limit}`} foot="Open right now" />
+              <Stat
+                label="Rows"
+                value={schema.data ? compact(tables.reduce((n, t) => n + Math.max(0, t.rows_estimate ?? 0), 0)) : '—'}
+                foot="Estimated, all tables"
+              />
+              <Stat label="Keys" value={usage ? compact(usage.keys) : '—'} foot={usage ? `${formatBytes(usage.bytes)} of key-value` : 'Key-value'} />
+            </Stats>
 
             <Card aria-labelledby="db-tables" className="gap-0 overflow-hidden p-0">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider px-5 py-3.5">
-                <div>
-                  <h2 id="db-tables" className="m-0 text-[15px] font-medium text-heading">
-                    Biggest tables
-                  </h2>
-                  <p className="m-0 mt-0.5 text-[13.5px] text-muted-foreground">
-                    Database <span className="font-mono">{d.name}</span> · role <span className="font-mono">{d.role}</span>
-                    {d.extensions.length ? ` · with ${d.extensions.map(extLabel).join(', ')}` : ''}
-                  </p>
-                </div>
-                {tables.length ? (
+              <CardHeader className="border-b border-divider">
+                <CardTitle id="db-tables">Biggest tables</CardTitle>
+                {tables.length > 6 ? (
                   <Link to={paths.sql(slug)} className="text-[13.5px] text-muted-foreground no-underline hover:text-ink">
                     All {tables.length} tables
                   </Link>
+                ) : tables.length ? (
+                  <span className="text-[13px] text-muted-foreground">{plural(tables.length, 'table')}</span>
                 ) : null}
-              </div>
+              </CardHeader>
               {schema.isPending ? (
-                <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
-              ) : schema.error ? (
-                <p className="m-0 px-5 py-4 text-destructive">{errorMessage(schema.error)}</p>
+                <SkeletonRows rows={5} />
+              ) : schema.isLoadingError ? (
+                <LoadError error={schema.error} what="the tables" />
               ) : tables.length === 0 ? (
-                <p className="m-0 px-5 py-4 text-subtle">No tables yet. Your backend's migrations make them, or start one in the SQL editor.</p>
+                <p className="m-0 px-4 py-4 text-subtle">No tables yet. Your backend's migrations make them, or start one in the SQL editor.</p>
               ) : (
-                <Table stackBelow={640} className="text-[14px]">
+                <Table stackBelow={560} stack="lines" className="text-[14px]">
                   <TableHeader>
                     <tr>
-                      <TableHead className="pl-5">Table</TableHead>
+                      <TableHead>Table</TableHead>
                       <TableHead className="text-right">Rows</TableHead>
-                      <TableHead className="text-right">Columns</TableHead>
-                      <TableHead className="pr-5">Primary key</TableHead>
+                      <TableHead className="text-right">Size</TableHead>
+                      <TableHead className="text-right">Of the database</TableHead>
                     </tr>
                   </TableHeader>
                   <TableBody>
-                    {tables.slice(0, 6).map((t) => (
-                      <TableRow key={`${t.schema}.${t.name}`}>
-                        <TableCell className="pl-5 font-mono text-heading">
-                          {t.schema === 'public' ? '' : <span className="text-muted-foreground">{t.schema}.</span>}
-                          {t.name}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">{t.rows_estimate == null || t.rows_estimate < 0 ? '—' : t.rows_estimate.toLocaleString('en-GB')}</TableCell>
-                        <TableCell className="text-right tabular-nums">{t.columns.length}</TableCell>
-                        <TableCell className="pr-5 font-mono text-muted-foreground">
-                          {t.columns.filter((x) => x.primary_key).map((x) => x.name).join(', ') || '—'}
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {tables.slice(0, 6).map((t) => {
+                      const name = t.schema === 'public' ? t.name : `${t.schema}.${t.name}`
+                      const share = d.size_bytes && t.size_bytes ? (t.size_bytes / d.size_bytes) * 100 : 0
+                      return (
+                        <TableRow key={name} className="cursor-pointer" onClick={() => navigate(paths.sqlTable(slug, name))}>
+                          <TableCell>
+                            <Link to={paths.sqlTable(slug, name)} onClick={(e) => e.stopPropagation()} className="font-mono text-[13px] text-heading no-underline">
+                              {name}
+                            </Link>
+                          </TableCell>
+                          <TableCell data-suffix="rows" className="text-right tabular-nums">
+                            {t.rows_estimate == null || t.rows_estimate < 0 ? '—' : t.rows_estimate.toLocaleString('en-GB')}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{t.size_bytes == null ? '—' : formatBytes(t.size_bytes)}</TableCell>
+                          <TableCell className="text-right text-muted-foreground tabular-nums">{t.size_bytes == null ? '—' : share < 1 ? 'Under 1%' : `${Math.round(share)}%`}</TableCell>
+                        </TableRow>
+                      )
+                    })}
                   </TableBody>
                 </Table>
               )}
@@ -570,69 +518,95 @@ export function DatabasesTab() {
           </>
         )}
 
-        <KvCard onShow={onShow} onAsk={onAsk} />
-        <IngestCard />
+        <KvCard slug={slug} />
+        {d ? <IngestCard /> : null}
       </div>
 
-      <aside aria-label="About this project's data" className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside aria-label="About this project's data" className="rail">
         {d ? (
-          <section aria-labelledby="db-about" className="flex flex-col">
-            <div className="mb-1.5 flex items-center justify-between">
-              <h2 id="db-about" className="m-0 text-[12px] font-medium text-faint">
-                Database
-              </h2>
-              <button type="button" onClick={() => setEditing(true)} className="cursor-pointer border-0 bg-transparent p-0 text-[13px] text-muted-foreground hover:text-ink">
+          <RailSection
+            title="Database"
+            action={
+              <button type="button" onClick={() => setEditing(true)} className="cursor-pointer text-[12.5px] text-muted-foreground hover:text-ink">
                 Edit
               </button>
-            </div>
+            }
+          >
             <dl className="m-0">
               <RailRow label="Database" mono>{d.name}</RailRow>
               <RailRow label="Role" mono>{d.role}</RailRow>
               <RailRow label="Engine">
-                <span className="inline-flex items-center gap-1.5">
-                  <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true"><path fill="#4169E1" d={siPostgresql.path} /></svg>
-                  Postgres
-                </span>
+                <svg viewBox="0 0 24 24" className="mr-1.5 inline-block size-4 align-[-3px]" aria-hidden="true"><path fill="#4169E1" d={siPostgresql.path} /></svg>
+                Postgres
               </RailRow>
               <RailRow label="Extensions">{d.extensions.length ? d.extensions.map(extLabel).join(', ') : 'None'}</RailRow>
               <RailRow label="Your backend">
                 Gets <span className="font-mono text-[13px]">DATABASE_URL</span>
               </RailRow>
             </dl>
-          </section>
+          </RailSection>
         ) : null}
 
-        <section aria-labelledby="db-cache" className="flex flex-col">
-          <h2 id="db-cache" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
-            Cache
-          </h2>
-          <dl className="m-0">
-            <RailRow label="Valkey">{c ? (c.present === false ? <span className="text-destructive">Missing on server</span> : `${c.clients ?? 0} clients`) : 'None yet'}</RailRow>
-            {c ? (
+        <RailSection
+          title="Cache"
+          action={
+            c ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="cursor-pointer text-[12.5px] text-muted-foreground hover:text-ink">
+                    Manage
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => onShow({ kind: 'cache', slug })}>Connection details</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => onAsk({ kind: 'cache', action: 'rotate', slug })}>Rotate password…</DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem tone="danger" onSelect={() => onAsk({ kind: 'cache', action: 'delete', slug })}>
+                    Delete cache…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null
+          }
+        >
+          {c ? (
+            <dl className="m-0">
+              <RailRow label="Valkey">{c.present === false ? <span className="text-warning">Being restored</span> : plural(c.clients ?? 0, 'client')}</RailRow>
+              <RailRow label="Cached">{usage?.cached_keys == null ? '—' : plural(usage.cached_keys, 'key')}</RailRow>
               <RailRow label="Keys under" mono>
                 {c.key_prefix}
               </RailRow>
-            ) : null}
-            <RailRow label="Apps get">
-              <span className="font-mono text-[13px]">{c ? 'FLOOR_CACHE_URL' : '—'}</span>
-            </RailRow>
-          </dl>
-        </section>
+              <RailRow label="Your backend">
+                Gets <span className="font-mono text-[13px]">FLOOR_CACHE_URL</span>
+              </RailRow>
+            </dl>
+          ) : cache.isPending ? (
+            <Skeleton className="my-2 h-3 w-40" />
+          ) : cache.isLoadingError ? (
+            <p className="m-0 text-muted-foreground">Couldn&apos;t load it.</p>
+          ) : (
+            <>
+              <p className="m-0 text-muted-foreground">A Valkey of its own, for what can be lost: sessions, counters, rendered pages.</p>
+              {caches?.configured ? (
+                <Button size="sm" variant="secondary" className="mt-3" disabled={!caches.reachable} onClick={() => setAddingCache(true)}>
+                  <PlusIcon aria-hidden="true" />
+                  Add a cache
+                </Button>
+              ) : null}
+            </>
+          )}
+        </RailSection>
 
-        <section aria-labelledby="db-backups" className="flex flex-col">
-          <h2 id="db-backups" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
-            Backups
-          </h2>
-          <p className="m-0 text-muted-foreground">
-            Backed up with the rest of Floor, every night. <Link to={paths.backups}>See backups</Link>
-          </p>
-        </section>
+        <RailSection title="Backups" link={operator ? { to: paths.backups, label: 'See backups' } : undefined}>
+          <p className="m-0 text-muted-foreground">Backed up with the rest of Floor, every night.</p>
+        </RailSection>
 
         {d ? (
-          <section className="flex flex-col gap-2">
-            <h2 className="m-0 text-[12px] font-medium text-faint">Danger zone</h2>
-            <p className="m-0 text-muted-foreground">Rotating gives running deploys the new password on their next restart.</p>
-            <div className="mt-1 flex flex-wrap gap-2">
+          <RailSection title="Password">
+            <p className="m-0 text-muted-foreground">
+              {d.password_rotated_at ? `Changed ${formatAgo(d.password_rotated_at)}.` : "Hasn't changed since the database was made."} After a change, running deploys get the new one when they restart.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={() => onAsk({ kind: 'database', action: 'rotate', slug })}>
                 Rotate password
               </Button>
@@ -640,7 +614,7 @@ export function DatabasesTab() {
                 Delete database
               </Button>
             </div>
-          </section>
+          </RailSection>
         ) : null}
       </aside>
 
@@ -656,19 +630,20 @@ export function DatabasesTab() {
           <EditDatabaseDialog db={editing ? d : null} onOpenChange={(o) => !o && setEditing(false)} extensions={server.data.extensions} />
         </>
       ) : null}
+      {caches ? (
+        <CreateCacheDialog
+          open={addingCache}
+          onOpenChange={setAddingCache}
+          taken={caches.caches.map((x) => x.project)}
+          onCreated={(x) => onShow({ kind: 'cache', slug: x })}
+        />
+      ) : null}
       {dialogs}
     </div>
   )
 }
 
-function RailRow({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
-  return (
-    <div className="flex min-h-8 items-baseline gap-3 py-1">
-      <dt className="w-[96px] shrink-0 text-muted-foreground">{label}</dt>
-      <dd className={`m-0 min-w-0 [overflow-wrap:anywhere] text-foreground ${mono ? 'font-mono text-[13px]' : ''}`}>{children}</dd>
-    </div>
-  )
-}
+const compact = (n: number) => (n < 10_000 ? n.toLocaleString('en-GB') : new Intl.NumberFormat('en-GB', { notation: 'compact' }).format(n))
 
 /** For Floor's Backups page: the backups, and every database on the server (Floor's own too). */
 export function ServerDatabases() {

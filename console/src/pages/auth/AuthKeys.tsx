@@ -4,18 +4,21 @@ import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CopyButton } from '@/components/CopyButton'
+import { ServerKeysCard } from '@/components/identity/ClientsCard'
+import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/components/ui/toast'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { errorMessage, type RedirectUrl } from '@/lib/api'
 import { useAuthKeys, useRollAuthKey, useSetRedirectUrls } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 
 function PanelHead({ id, title, note, children }: { id: string; title: string; note?: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
       <div className="flex flex-col gap-0.5">
         <h2 id={id} className="m-0 text-[15px] font-medium text-heading">
           {title}
@@ -55,49 +58,43 @@ function RedirectUrls({ slug, saved }: { slug: string; saved: RedirectUrl[] }) {
         </Button>
       </PanelHead>
       {list.length === 0 ? (
-        <p className="m-0 px-5 py-4 text-[13.5px] text-subtle">None yet: links can&apos;t be sent until there&apos;s one.</p>
+        <p className="m-0 px-4 py-4 text-[13.5px] text-subtle">None yet: links can&apos;t be sent until there&apos;s one.</p>
       ) : (
-        <table className="w-full border-collapse text-[14px]">
-          <thead>
-            <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
-              <th className="px-5 py-2.5 font-normal">URL</th>
-              <th className="px-3 py-2.5 font-normal">For</th>
-              <th className="w-12" aria-label="Remove" />
-            </tr>
-          </thead>
-          <tbody>
-            {list.map((r, i) => (
-              <tr key={i} className="border-divider [&:not(:last-child)]:border-b">
-                <td className="py-1.5 pr-2 pl-3">
-                  <Input
-                    aria-label="URL"
-                    className={`${cell} font-mono text-[13px]`}
-                    placeholder="https://lights.yarrel.com/*"
-                    value={r.url}
-                    autoFocus={!r.url && i === list.length - 1 && rows !== null}
-                    onChange={(e) => edit(i, { url: e.target.value })}
-                  />
-                </td>
-                <td className="px-2 py-1.5">
-                  <Input aria-label="What it is" className={cell} placeholder="The dashboard" value={r.note} onChange={(e) => edit(i, { note: e.target.value })} />
-                </td>
-                <td className="pr-3 text-right">
-                  <Button variant="ghost" size="icon" aria-label={`Remove ${r.url || 'this URL'}`} onClick={() => setRows(list.filter((_, j) => j !== i))}>
-                    <XIcon className="size-4" aria-hidden="true" />
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        // Each row is two fields; on a narrow pane, what it's for goes under the URL.
+        <ul className="m-0 list-none p-0">
+          {list.map((r, i) => (
+            <li key={i} className="flex items-center gap-1 border-divider py-1.5 pr-2 pl-1 [&:not(:last-child)]:border-b">
+              <div className="grid min-w-0 flex-1 @min-[560px]/pane:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @min-[560px]/pane:gap-2">
+                <Input
+                  aria-label="URL"
+                  className={`${cell} font-mono text-[13px]`}
+                  placeholder="https://lights.yarrel.com/*"
+                  value={r.url}
+                  autoFocus={!r.url && i === list.length - 1 && rows !== null}
+                  onChange={(e) => edit(i, { url: e.target.value })}
+                />
+                <Input
+                  aria-label={`What ${r.url || 'this URL'} is for`}
+                  className={`${cell} text-muted-foreground`}
+                  placeholder="What it's for, like the dashboard"
+                  value={r.note}
+                  onChange={(e) => edit(i, { note: e.target.value })}
+                />
+              </div>
+              <Button variant="ghost" size="icon" aria-label={`Remove ${r.url || 'this URL'}`} onClick={() => setRows(list.filter((_, j) => j !== i))}>
+                <XIcon className="size-4" aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
       {set.error ? (
-        <p className="m-0 border-t border-divider px-5 py-2.5 text-[13.5px] text-destructive" role="alert">
+        <p className="m-0 border-t border-divider px-4 py-2.5 text-[13.5px] text-destructive" role="alert">
           {errorMessage(set.error)}
         </p>
       ) : null}
       {dirty ? (
-        <div className="flex items-center justify-end gap-2 border-t border-divider px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-divider px-4 py-3">
           <span className="flex-1 text-[13px] text-muted-foreground">Unsaved changes</span>
           <Button variant="secondary" size="sm" onClick={() => setRows(null)}>
             Discard
@@ -131,9 +128,9 @@ export function AuthKeys() {
   const keys = useAuthKeys(slug)
   const roll = useRollAuthKey(slug)
   const [rolling, setRolling] = useState(false)
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
-  if (keys.error) return <p className="text-destructive">{errorMessage(keys.error)}</p>
-  if (!keys.data) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project) return <PageSkeleton />
+  if (keys.isLoadingError) return <LoadErrorPage title="Keys and URLs" error={keys.error} what="the keys" />
+  if (!keys.data) return <PageSkeleton />
   const k = keys.data
   const origin = k.auth_url.replace(/\/auth\/v1\/.*$/, '')
   const jwks = `${k.auth_url}/.well-known/jwks.json`
@@ -157,21 +154,23 @@ const auth = createAuth({
                 Roll the publishable key
               </Button>
             </PanelHead>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-divider px-5 py-3.5">
-              <span className="w-[150px] text-[14px] text-muted-foreground">Auth URL</span>
-              <Value text={k.auth_url} label="the auth URL" />
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-divider px-4 py-3.5">
+              <span className="w-[150px] text-[14px] text-muted-foreground max-md:w-full">Auth URL</span>
+              <div className="min-w-[260px] flex-1">
+                <Value text={k.auth_url} label="the auth URL" />
+              </div>
             </div>
-            <div className="flex flex-wrap items-start gap-x-6 gap-y-2 border-b border-divider px-5 py-3.5">
-              <span className="w-[150px] pt-2 text-[14px] text-muted-foreground">Publishable key</span>
+            <div className="flex flex-wrap items-start gap-x-6 gap-y-2 border-b border-divider px-4 py-3.5">
+              <span className="w-[150px] pt-2 text-[14px] text-muted-foreground max-md:w-full max-md:pt-0">Publishable key</span>
               <div className="flex min-w-[260px] flex-1 flex-col gap-1.5">
                 <Value text={k.publishable_key} label="the publishable key" />
                 <span className="text-[12.5px] text-faint">Safe in a browser or a phone app: it names the project and opens nothing by itself.</span>
               </div>
             </div>
-            <div className="px-5 py-4">
+            <div className="px-4 py-4">
               <div data-agent-secret="" className="relative rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))]">
                 <pre className="m-0 overflow-x-auto px-4 py-3.5 pr-12 font-mono text-[12.5px] leading-relaxed text-ink">{setup}</pre>
-                <span className="absolute top-1.5 right-1.5">
+                <span className="absolute top-1.5 right-1.5 rounded-md bg-card">
                   <CopyButton text={setup} label="the client setup" />
                 </span>
               </div>
@@ -180,16 +179,10 @@ const auth = createAuth({
 
           <RedirectUrls slug={slug} saved={k.redirect_urls} />
 
-          <Card className="gap-0 overflow-hidden p-0" aria-labelledby="ak-servers">
-            <PanelHead id="ak-servers" title="For servers" />
-            <p className="m-0 px-5 py-4 text-[14px] text-muted-foreground">
-              {project.name}&apos;s backend needs no key: <code className="font-mono text-[13px] text-ink">cx.user()</code> checks every token itself. Anything else
-              that must check one can use the signing keys at <code className="font-mono text-[13px] break-all text-ink">{jwks}</code>.
-            </p>
-          </Card>
+          <ServerKeysCard slug={slug} />
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-2">
             <h3 className="m-0 text-[12px] font-medium text-faint">Rolling the key</h3>
             <span className="text-[13.5px] text-muted-foreground">
@@ -198,7 +191,10 @@ const auth = createAuth({
           </section>
           <section className="flex flex-col gap-2">
             <h3 className="m-0 text-[12px] font-medium text-faint">Signing keys</h3>
-            <span className="text-[13.5px] text-muted-foreground">Floor signs each token and publishes the public keys, so any server can check one without asking Floor.</span>
+            <span className="text-[13.5px] text-muted-foreground">
+              Floor signs each token and publishes the public keys, so any server can check one without asking Floor. A backend on
+              Floor&apos;s framework does it by itself, with <code className="font-mono text-[12.5px] text-ink">cx.user()</code>.
+            </span>
             <a href={jwks} target="_blank" rel="noreferrer" className="text-[13.5px] text-ink">
               Open jwks.json
             </a>

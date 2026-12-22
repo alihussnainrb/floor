@@ -419,6 +419,18 @@ async fn people_make_organizations_invite_and_switch(db: PgPool) {
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    // The console's list of users says where each of them belongs, and as what.
+    let (status, users) = t.admin(Method::GET, "/users", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let listed = users["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == json!(ayesha_id))
+        .unwrap();
+    assert_eq!(listed["orgs"][0]["slug"], json!("gulberg-residency"));
+    assert!(listed["orgs"][0]["role"].is_string());
+
     // Ayesha is the last who can manage members: she can't step down or leave yet.
     let (status, _) = t
         .app(

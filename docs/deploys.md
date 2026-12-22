@@ -338,6 +338,8 @@ version, and an idle unit started again by a request (0.7 s).
 | `DELETE /v1/projects/{slug}/targets/{name}` | operators | Retire a target |
 | `GET/POST /v1/projects/{slug}/repos`, `DELETE …/repos/{owner}/{name}` | operators | Linked repos |
 | `GET /v1/github/repositories` | operators | What the GitHub App can read, for New project |
+| `GET /v1/github/repositories/{owner}/{name}/branches` | operators | A repository's branches, and which have a `floor.toml` |
+| `GET /v1/github/repositories/{owner}/{name}/floor-toml?branch=main` | operators | That branch's `floor.toml` and what it deploys |
 | `GET /v1/projects/{slug}/deploy-variables`, `PUT/DELETE …/{env}/{name}` | operators | Variables |
 | `GET /v1/deployments`, `GET /v1/repos` | operators | Everything |
 | `GET/PUT /v1/orgs/{team}/app-limits` | operators | A team's limits and what its apps use |
