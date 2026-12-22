@@ -13,10 +13,12 @@
 //! Parts are compressed on their own, so the archive itself isn't. Reading checks every part
 //! against the manifest: a part that's missing, extra, renamed or changed fails the whole file.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::api::{DeployKind, DeployTargetSpec};
 use anyhow::{Context, bail};
@@ -165,6 +167,57 @@ impl Builder {
     }
 }
 
+/// What an archive may spend on an entry's headers: its name, and what else tar says about it.
+const MAX_HEADERS: u64 = 64 * 1024;
+
+/// A reader that stops at what [`entries`] allows for the entry being read.
+pub struct Allowed<R> {
+    inner: R,
+    left: Rc<Cell<u64>>,
+}
+
+impl<R: Read> Read for Allowed<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.left.get();
+        if left == 0 && !buf.is_empty() {
+            return Err(std::io::Error::other("a file's name in it is too long"));
+        }
+        let most = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        let n = self.inner.read(&mut buf[..most])?;
+        self.left.set(left - n as u64);
+        Ok(n)
+    }
+}
+
+/// Calls `each` with every entry of a tar archive someone else made. The `tar` crate keeps long
+/// names and extended headers in memory whole, as long as they say they are: a small compressed
+/// archive could claim gigabytes and take floord down. Here an entry with headers past
+/// 64 KB is refused.
+pub fn entries<R: Read>(
+    archive: R,
+    mut each: impl FnMut(&mut tar::Entry<'_, Allowed<R>>) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let left = Rc::new(Cell::new(MAX_HEADERS));
+    let mut archive = tar::Archive::new(Allowed {
+        inner: archive,
+        left: left.clone(),
+    });
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        // The bytes it takes in the archive: a sparse file is larger once unpacked.
+        let stored = if entry.header().entry_type().is_gnu_sparse() {
+            entry.header().entry_size()?
+        } else {
+            entry.size()
+        };
+        left.set(stored);
+        each(&mut entry)?;
+        // What `each` left unread is skipped before the next entry's headers.
+        left.set(left.get().saturating_add(MAX_HEADERS));
+    }
+    Ok(())
+}
+
 /// Just the manifest of a `.floor` file (it comes first), without unpacking the rest.
 pub fn read_manifest(file: &Path) -> anyhow::Result<Manifest> {
     let f = File::open(file).with_context(|| format!("opening {}", file.display()))?;
@@ -192,11 +245,9 @@ pub struct Unpacked {
 /// exactly the parts it lists, each with its size and SHA-256.
 pub fn unpack(file: &Path, dir: &Path) -> anyhow::Result<Unpacked> {
     let f = File::open(file).with_context(|| format!("opening {}", file.display()))?;
-    let mut archive = tar::Archive::new(f);
     let mut manifest: Option<Manifest> = None;
     let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
-    for entry in archive.entries()? {
-        let mut entry = entry?;
+    entries(f, |entry| {
         if entry.header().entry_type() != tar::EntryType::Regular {
             bail!("a .floor file holds only files");
         }
@@ -215,7 +266,7 @@ pub fn unpack(file: &Path, dir: &Path) -> anyhow::Result<Unpacked> {
                 );
             }
             manifest = Some(m);
-            continue;
+            return Ok(());
         }
         let ok = path.split_once('/').is_some_and(|(folder, name)| {
             matches!(folder, "sites" | "apps")
@@ -231,9 +282,10 @@ pub fn unpack(file: &Path, dir: &Path) -> anyhow::Result<Unpacked> {
         }
         let to = dir.join(path.replace('/', "_"));
         let mut out = File::create(&to)?;
-        std::io::copy(&mut entry, &mut out)?;
+        std::io::copy(entry, &mut out)?;
         found.insert(path, to);
-    }
+        Ok(())
+    })?;
     let manifest = manifest.context("the .floor file has no floor.json")?;
     let mut parts = BTreeMap::new();
     for t in &manifest.targets {

@@ -140,7 +140,8 @@ and run it again to upgrade; see the [README](../README.md#install-the-floor-cli
    - **Apps and backends:** the app's files are unpacked for this deployment and it starts as
      `floor-app@<deployment>.service` next to the old one. Once it answers its health path, the
      route switches to it and the old one stops, so a deploy drops no requests. One that doesn't
-     answer within 90 s fails, and the deployment's log shows its last lines.
+     answer within 90 s fails, and the deployment's log shows its last lines. An app is at
+     most 4 GB and 200,000 files unpacked; a site 1 GB.
 4. **The deployment's log** (`GET …/{id}`) records each step. `floor deploy` prints it as it goes.
 
 Apps get their environment's variables as environment variables, plus:

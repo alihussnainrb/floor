@@ -117,6 +117,10 @@ async fn systemctl(args: &[&str]) -> Result<String> {
     }
 }
 
+/// An app's folder, unpacked, at most: a small archive mustn't fill the server's disk.
+const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_FILES: usize = 200_000;
+
 /// Unpack an app's part (a `.tar.gz` of its folder) for deployment `id`, readable and runnable
 /// by the app's own user.
 pub async fn install(s: &DeploysState, id: Uuid, part: &Path) -> Result<()> {
@@ -127,17 +131,76 @@ pub async fn install(s: &DeploysState, id: Uuid, part: &Path) -> Result<()> {
             std::fs::remove_dir_all(&to)?;
         }
         std::fs::create_dir_all(&to)?;
-        let gz = flate2::read::GzDecoder::new(std::fs::File::open(&part)?);
-        let mut archive = tar::Archive::new(gz);
-        archive.set_preserve_permissions(true);
-        // `unpack` refuses paths that leave the folder (`..`, absolute ones).
-        archive.unpack(&to)?;
-        readable(&to)?;
-        Ok(())
+        let r = unpack(std::fs::File::open(&part)?, &to).and_then(|()| Ok(readable(&to)?));
+        if r.is_err() {
+            let _ = std::fs::remove_dir_all(&to);
+        }
+        r
     })
     .await
     .map_err(|e| Error::Internal(e.into()))?
-    .map_err(|e| Error::invalid(format!("unpacking the app failed: {e}")))
+    .map_err(|e| Error::invalid(format!("unpacking the app failed: {e:#}")))
+}
+
+/// Unpack a `.tar.gz` into the folder `to`. Links in it are kept, wherever they point: the app
+/// follows them inside its sandbox, and floord never writes through one.
+fn unpack(gz: impl std::io::Read, to: &Path) -> anyhow::Result<()> {
+    let (mut files, mut bytes) = (0usize, 0u64);
+    floor::bundle::entries(flate2::read::GzDecoder::new(gz), |entry| {
+        files += 1;
+        bytes = bytes.saturating_add(entry.size());
+        if files > MAX_FILES || bytes > MAX_UNPACKED {
+            anyhow::bail!("an app is at most {MAX_FILES} files and 4 GB unpacked");
+        }
+        if entry.header().entry_type().is_dir() {
+            return folder(to, &entry.path()?);
+        }
+        // Refuses paths that leave the folder (`..`, absolute ones, through a link).
+        entry.unpack_in(to)?;
+        Ok(())
+    })
+}
+
+/// Make the folder `path` inside `to`, one level at a time, through no link. Not with the
+/// permissions the archive gives it: one without `w` would keep its own files out.
+fn folder(to: &Path, path: &Path) -> anyhow::Result<()> {
+    let mut at = to.to_path_buf();
+    for part in path.components() {
+        match part {
+            std::path::Component::Normal(name) => at.push(name),
+            std::path::Component::CurDir => continue,
+            _ => anyhow::bail!("it has a path outside the app"),
+        }
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => anyhow::bail!("{} is a folder and something else", path.display()),
+            Err(_) => std::fs::create_dir(&at)?,
+        }
+    }
+    Ok(())
+}
+
+/// Write a start script into an app's folder, in place of whatever the release put there: a
+/// link of that name would have floord write to where it points, which can be another
+/// project's app.
+fn write_script(dir: &Path, name: &str, command: &str) -> std::io::Result<()> {
+    let script = dir.join(name);
+    match std::fs::symlink_metadata(&script) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&script)?,
+        Ok(_) => std::fs::remove_file(&script)?,
+        Err(_) => {}
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&script)?;
+    std::io::Write::write_all(&mut file, format!("#!/bin/sh\nexec {command}\n").as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -314,7 +377,7 @@ pub async fn start(
 async fn write_env(s: &DeploysState, id: Uuid, env: &[(String, String)], run: &str) -> Result<()> {
     let text: String = env.iter().map(|(k, v)| env_line(k, v)).collect();
     let file = env_file(s, id);
-    let script = dir(s, id).join(".floor-run");
+    let folder = dir(s, id);
     let run = run.to_owned();
     tokio::task::spawn_blocking(move || -> std::io::Result<()> {
         std::fs::write(&file, text)?;
@@ -323,13 +386,7 @@ async fn write_env(s: &DeploysState, id: Uuid, env: &[(String, String)], run: &s
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
         }
-        std::fs::write(&script, format!("#!/bin/sh\nexec {run}\n"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
-        }
-        Ok(())
+        write_script(&folder, ".floor-run", &run)
     })
     .await
     .map_err(|e| Error::Internal(e.into()))?
@@ -347,15 +404,7 @@ pub fn migrate_unit_name(id: Uuid) -> String {
 /// (`floor-migrate@<id>.service`, a oneshot), before the release starts. Its output goes to
 /// the deployment's log; if it fails, so does the deploy.
 async fn migrate_step(s: &DeploysState, id: Uuid, migrate: &str) -> Result<()> {
-    let script = dir(s, id).join(".floor-migrate");
-    std::fs::write(&script, format!("#!/bin/sh\nexec {migrate}\n"))
-        .map_err(|e| Error::Internal(e.into()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| Error::Internal(e.into()))?;
-    }
+    write_script(&dir(s, id), ".floor-migrate", migrate).map_err(|e| Error::Internal(e.into()))?;
     event(s, id, "info", format!("Migrating: {migrate}")).await;
     let started = tokio::time::Instant::now();
     let (ok, output) = match s.runner()? {
@@ -746,6 +795,138 @@ pub(crate) async fn prune(s: &DeploysState, target_id: Uuid) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    enum In<'a> {
+        File(&'a str, &'a str),
+        Folder(&'a str, u32),
+        Link(&'a str, &'a Path),
+        /// A name this many bytes long.
+        LongName(u64),
+        /// A header that says so many bytes follow.
+        Huge(&'a str, u64),
+    }
+
+    fn archive(items: &[In<'_>]) -> Vec<u8> {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let header = |kind: tar::EntryType, size: u64, mode: u32| {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(kind);
+            h.set_size(size);
+            h.set_mode(mode);
+            h
+        };
+        for i in items {
+            match i {
+                In::File(path, body) => {
+                    let mut h = header(tar::EntryType::Regular, body.len() as u64, 0o644);
+                    tar.append_data(&mut h, path, body.as_bytes()).unwrap();
+                }
+                In::Folder(path, mode) => {
+                    let mut h = header(tar::EntryType::Directory, 0, *mode);
+                    tar.append_data(&mut h, path, std::io::empty()).unwrap();
+                }
+                In::Link(path, to) => {
+                    let mut h = header(tar::EntryType::Symlink, 0, 0o777);
+                    tar.append_link(&mut h, path, to).unwrap();
+                }
+                In::LongName(size) => {
+                    let mut h = header(tar::EntryType::GNULongName, *size, 0o644);
+                    h.set_path("././@LongLink").unwrap();
+                    h.set_cksum();
+                    let name = std::io::Read::take(std::io::repeat(b'a'), *size);
+                    tar.append(&h, name).unwrap();
+                }
+                In::Huge(path, size) => {
+                    let mut h = header(tar::EntryType::Regular, *size, 0o644);
+                    h.set_path(path).unwrap();
+                    h.set_cksum();
+                    tar.append(&h, std::io::empty()).unwrap();
+                }
+            }
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn an_app_unpacks_into_its_folder() {
+        let tmp = std::env::temp_dir().join(format!("floor-app-{}", Uuid::now_v7()));
+        let app = tmp.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let gz = archive(&[
+            In::Folder("./", 0o755),
+            // Without `w`, and still it takes its own files.
+            In::Folder("bin", 0o555),
+            In::File("bin/api", "binary"),
+            In::Folder("data/empty", 0o755),
+            In::Link("api", Path::new("bin/api")),
+            In::File(&format!("{}/x.js", "deep/".repeat(60)), "long name"),
+        ]);
+        unpack(gz.as_slice(), &app).unwrap();
+        readable(&app).unwrap();
+        assert_eq!(std::fs::read_to_string(app.join("api")).unwrap(), "binary");
+        assert!(app.join("data/empty").is_dir());
+        assert!(app.join("deep/".repeat(60)).join("x.js").is_file());
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// floord writes the start scripts into the folder: a link there by their name must not
+    /// have it write over another project's files.
+    #[cfg(unix)]
+    #[test]
+    fn a_release_cannot_write_outside_its_folder() {
+        let tmp = std::env::temp_dir().join(format!("floor-app-{}", Uuid::now_v7()));
+        let app = tmp.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let theirs = tmp.join("theirs");
+        std::fs::write(&theirs, "theirs").unwrap();
+
+        let gz = archive(&[
+            In::Link(".floor-run", &theirs),
+            In::Folder(".floor-migrate", 0o755),
+        ]);
+        unpack(gz.as_slice(), &app).unwrap();
+        write_script(&app, ".floor-run", "./api").unwrap();
+        write_script(&app, ".floor-migrate", "./migrate").unwrap();
+        // Again, as a rollback does.
+        write_script(&app, ".floor-run", "./api").unwrap();
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs");
+        assert_eq!(
+            std::fs::read_to_string(app.join(".floor-run")).unwrap(),
+            "#!/bin/sh\nexec ./api\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(app.join(".floor-migrate")).unwrap(),
+            "#!/bin/sh\nexec ./migrate\n"
+        );
+
+        for bad in [
+            archive(&[In::Link("up", &tmp), In::File("up/evil", "x")]),
+            archive(&[In::Link("up", &tmp), In::Folder("up/evil", 0o755)]),
+        ] {
+            assert!(unpack(bad.as_slice(), &app).is_err());
+            assert!(!tmp.join("evil").exists());
+        }
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// Small to send, huge once unpacked: refused before it's in memory or on the disk.
+    #[test]
+    fn archives_that_claim_too_much_are_refused() {
+        let tmp = std::env::temp_dir().join(format!("floor-app-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let long = archive(&[In::LongName(64 * 1024 * 1024), In::File("x", "x")]);
+        assert!(long.len() < 1024 * 1024, "{}", long.len());
+        let e = unpack(long.as_slice(), &tmp).unwrap_err();
+        assert!(format!("{e:#}").contains("too long"), "{e:#}");
+        assert!(crate::sites::unpack(&long, &tmp).is_err());
+
+        let huge = archive(&[In::Huge("x", MAX_UNPACKED + 1)]);
+        let e = unpack(huge.as_slice(), &tmp).unwrap_err();
+        assert!(format!("{e:#}").contains("4 GB"), "{e:#}");
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
 
     #[test]
     fn env_values_are_quoted() {
