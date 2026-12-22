@@ -201,6 +201,10 @@ pub async fn standing(
     let grace_ends_at = a
         .limit_reached_at
         .map(|t| t + time::Duration::days(s.prices.paid.grace_days));
+    // A payment that kept failing past the retries puts the team on Free's caps until it pays.
+    let capped = !a.paid()
+        || a.past_due_since
+            .is_some_and(|t| t + time::Duration::days(s.prices.paid.past_due_days) <= now);
     let state = if !a.paid() {
         "free"
     } else if a.past_due_since.is_some() {
@@ -228,10 +232,10 @@ pub async fn standing(
             plan: a.plan.clone(),
             period_start: from,
             period_end: to,
-            caps: if a.paid() {
-                Vec::new()
-            } else {
+            caps: if capped {
                 s.prices.caps(&used)
+            } else {
+                Vec::new()
             },
             bill,
             spend_limit_cents: limit,
@@ -271,6 +275,21 @@ pub fn spawn_workers(s: BillingState) {
             .await;
         }
     });
+    // What billing holds back: Free caps and slowed teams, every 5 minutes (hosted only).
+    if s.hosted {
+        let gates = s.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(5 * 60));
+            loop {
+                tick.tick().await;
+                floor_jobs::platform::run(&gates.db, "billing.gates", "every 5 min", async {
+                    let notes = set_gates(&gates).await?;
+                    Ok((!notes.is_empty()).then(|| notes.join("; ")))
+                })
+                .await;
+            }
+        });
+    }
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
         loop {
@@ -282,6 +301,67 @@ pub fn spawn_workers(s: BillingState) {
             .await;
         }
     });
+}
+
+/// Works out every team's gate from its standing and hands them to `floor_core::meter`: a
+/// slowed Paid team's projects run a few calls and messages a second; a Free team (or one whose
+/// payment failed past the retries) stops each thing at its cap: function calls, device
+/// messages, new devices, file uploads, and database writes (its app role reads only). Floor's
+/// own team is never held back.
+pub async fn set_gates(s: &BillingState) -> Result<Vec<String>> {
+    let now = OffsetDateTime::now_utc();
+    let orgs: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM identity.orgs WHERE slug <> 'floor'")
+            .fetch_all(&s.db)
+            .await?;
+    let mut gates: HashMap<String, floor_core::meter::Gate> = HashMap::new();
+    let mut caps: HashMap<Uuid, i64> = HashMap::new();
+    let mut read_only: Vec<(String, bool)> = Vec::new();
+    let mut notes = Vec::new();
+    for (org, name) in orgs {
+        let (_, st) = standing(s, org, now).await?;
+        let slowed = st.state == "slowed";
+        let stopped: std::collections::HashSet<String> = st
+            .caps
+            .iter()
+            .filter(|c| c.used >= c.limit)
+            .map(|c| c.meter.clone())
+            .collect();
+        if !st.caps.is_empty() {
+            caps.insert(org, s.prices.free.projects);
+        }
+        if slowed {
+            notes.push(format!("{name} slowed"));
+        }
+        if !stopped.is_empty() {
+            let mut list: Vec<&str> = stopped.iter().map(String::as_str).collect();
+            list.sort_unstable();
+            notes.push(format!("{name} stopped: {}", list.join(", ")));
+        }
+        for p in &st.projects {
+            read_only.push((p.slug.clone(), stopped.contains("database_bytes")));
+            gates.insert(
+                p.slug.clone(),
+                floor_core::meter::Gate {
+                    slowed,
+                    stopped: stopped.clone(),
+                },
+            );
+        }
+    }
+    floor_core::meter::set_gates(gates);
+    floor_core::meter::set_project_caps(caps);
+    for (slug, on) in read_only {
+        match floor_data::databases::set_read_only(&s.data, &slug, on).await {
+            Ok(true) => notes.push(format!(
+                "{slug}'s database {}",
+                if on { "reads only" } else { "writes again" }
+            )),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(project = %slug, error = %e, "database hold not changed"),
+        }
+    }
+    Ok(notes)
 }
 
 /// Today's devices, database and file bytes, and data out, per project.

@@ -10,6 +10,8 @@
 //!   backoff, one event at a time.
 //! - **Jobs keep their queue's rules**: a failed one is retried by its queue, and one that never
 //!   reached the function goes back as if it hadn't been claimed.
+//! - **Billing's holds apply** (`floor_core::meter`): a slowed team's events go a few a second; a
+//!   stopped one's are let go, and its jobs stay in their queues.
 //!
 //! Who runs instances is somebody else's business ([`Instances`]); what a function calls back is
 //! in [`bindings`].
@@ -26,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use bytes::Bytes;
+use floor_core::meter;
 use futures_util::FutureExt as _;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -47,6 +50,10 @@ const KEEP_FAILURES: usize = 20;
 const MAX_START_BACKOFF: Duration = Duration::from_secs(60);
 /// How often dropped events are logged, per project.
 const LOG_DROPS_EVERY: Duration = Duration::from_secs(60);
+/// How often a slowed team's waiting events are looked at: the next may go.
+const SLOWED_CHECK: Duration = Duration::from_millis(100);
+/// How often a queue is looked at again while its team's function calls are stopped.
+const STOPPED_CHECK: Duration = Duration::from_secs(1);
 /// What finishing a job may take after its handler's time is up.
 const LEASE_MARGIN: Duration = Duration::from_secs(5);
 
@@ -171,6 +178,8 @@ struct State {
     queue: Queue,
     inflight: usize,
     down: Option<Down>,
+    /// The team is slowed: what waits is looked at again in a moment.
+    slowed: bool,
     /// Queues being claimed from.
     job_loops: HashSet<String>,
     /// Jobs claimed and not over yet, per queue.
@@ -207,7 +216,8 @@ pub struct Functions {
 
 /// How a delivery went.
 enum Outcome {
-    Answered(Answer),
+    /// What it said, and how long that took once an instance had it.
+    Answered(Answer, Duration),
     /// It never got to the function: not a try.
     NotStarted(String),
     /// A job that waited so long that its lease is nearly over: its queue gives it out again.
@@ -260,6 +270,7 @@ impl Functions {
                         }),
                         inflight: 0,
                         down: None,
+                        slowed: false,
                         job_loops: HashSet::new(),
                         jobs: HashMap::new(),
                         device_listener: false,
@@ -471,6 +482,11 @@ impl Functions {
     }
 
     fn push(&self, p: &Arc<Project>, st: &mut State, handler: &Arc<str>, item: Item) {
+        // (A stopped team's jobs go back to their queue instead, in `pump`.)
+        if !matches!(item, Item::Job(_)) && meter::stopped(&p.name, meter::FUNCTION_CALLS) {
+            count(&p.name, "any", "refused", 1);
+            return;
+        }
         let pushed = st.queue.push(handler, item, Instant::now());
         if let Some(t) = pushed.timer {
             self.look_again(p, t);
@@ -509,6 +525,11 @@ impl Functions {
     /// Claims jobs from `queue` while the live version has a handler for it.
     async fn claim_loop(self, p: Arc<Project>, queue: String) {
         loop {
+            // Nothing is claimed that can't run.
+            if meter::stopped(&p.name, meter::FUNCTION_CALLS) {
+                tokio::time::sleep(STOPPED_CHECK).await;
+                continue;
+            }
             let over = p.job_over.notified();
             tokio::pin!(over);
             over.as_mut().enable();
@@ -520,6 +541,8 @@ impl Functions {
                     return;
                 };
                 let busy = st.jobs.get(&queue).copied().unwrap_or(0);
+                // A slowed team's go a few a second: no use holding more than one.
+                let most = if meter::slowed(&p.name) { 1 } else { most };
                 match &st.down {
                     // Nothing can run it: leave jobs in their queue, but try with one when
                     // it's time and there's no event to try with.
@@ -598,6 +621,11 @@ impl Functions {
     /// Starts as many deliveries as may run.
     fn pump(&self, p: &Arc<Project>, st: &mut State) {
         let Some(v) = st.version.clone() else { return };
+        // A Free team at its cap of function calls: nothing runs until the month starts over.
+        if meter::stopped(&p.name, meter::FUNCTION_CALLS) {
+            self.refuse_waiting(p, st);
+            return;
+        }
         loop {
             if st.inflight >= v.manifest.limits.concurrency {
                 return;
@@ -609,19 +637,50 @@ impl Functions {
                 return;
             }
             let Some(work) = st.queue.next() else { return };
+            if !meter::admit(&p.name, meter::FUNCTION_CALLS) {
+                // Slowed: it keeps its place until the team may do one more.
+                st.queue.put_back(work);
+                self.wait_slowed(p, st);
+                return;
+            }
             st.inflight += 1;
             let (me, p, v) = (self.clone(), p.clone(), v.clone());
             tokio::spawn(async move {
-                let started = Instant::now();
                 // A bug here must not take one of the project's places for good.
                 let outcome = AssertUnwindSafe(me.attempt(&p, &v, &work))
                     .catch_unwind()
                     .await
                     .unwrap_or_else(|_| {
-                        Outcome::Answered(Answer::Failed("Floor failed to deliver it".into()))
+                        let why = Answer::Failed("Floor failed to deliver it".into());
+                        Outcome::Answered(why, Duration::ZERO)
                     });
-                me.settle(&p, work, outcome, started.elapsed());
+                me.settle(&p, work, outcome);
             });
+        }
+    }
+
+    /// Looks again soon at what waits for a slowed team.
+    fn wait_slowed(&self, p: &Arc<Project>, st: &mut State) {
+        if std::mem::replace(&mut st.slowed, true) {
+            return;
+        }
+        let (me, p) = (self.clone(), p.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(SLOWED_CHECK).await;
+            let mut st = p.state.lock().expect("project lock");
+            st.slowed = false;
+            me.pump(&p, &mut st);
+        });
+    }
+
+    /// Lets go of what waits for a stopped team; its jobs go back to their queues.
+    fn refuse_waiting(&self, p: &Arc<Project>, st: &mut State) {
+        while let Some(w) = st.queue.next() {
+            st.queue.done(&w, Instant::now());
+            match w.job().cloned() {
+                Some(j) => self.job_released(p, st, j, "its team's function calls are stopped"),
+                None => count(&p.name, kind_of(&w), "refused", w.items.len() as u64),
+            }
         }
     }
 
@@ -658,6 +717,7 @@ impl Functions {
                 _ => st.http.insert(Http::new(instance.at.clone())).clone(),
             }
         };
+        let started = Instant::now();
         let answer = http
             .post(
                 Post {
@@ -674,7 +734,7 @@ impl Functions {
         drop(instance.hold);
         match answer {
             Answer::Unreachable(why) => Outcome::NotStarted(why),
-            a => Outcome::Answered(a),
+            a => Outcome::Answered(a, started.elapsed()),
         }
     }
 
@@ -794,11 +854,11 @@ impl Functions {
     }
 
     /// A delivery is over: what it means for the event, its lane and the project.
-    fn settle(&self, p: &Arc<Project>, w: Work, outcome: Outcome, took: Duration) {
+    fn settle(&self, p: &Arc<Project>, w: Work, outcome: Outcome) {
         let mut st = p.state.lock().expect("project lock");
         st.inflight = st.inflight.saturating_sub(1);
         let kind = kind_of(&w);
-        let answer = match outcome {
+        let (answer, took) = match outcome {
             Outcome::NotStarted(why) => {
                 self.not_started(p, &mut st, w, &why);
                 return;
@@ -811,11 +871,14 @@ impl Functions {
                 self.pump(p, &mut st);
                 return;
             }
-            Outcome::Answered(a) => a,
+            Outcome::Answered(a, took) => (a, took),
         };
         st.down = None;
         // Whatever came of it, the function ran: the project pays for that.
-        floor_core::meter::add(&p.name, floor_core::meter::FUNCTION_CALLS, 1);
+        meter::add(&p.name, meter::FUNCTION_CALLS, 1);
+        // Wall time, at least 1 ms a call (not billed).
+        let ms = took.as_millis().clamp(1, i64::MAX as u128) as i64;
+        meter::add(&p.name, meter::FUNCTION_WALL_MS, ms);
         metrics::histogram!("floor_functions_event_seconds",
             "project" => p.name.clone(), "type" => kind)
         .record(took.as_secs_f64());

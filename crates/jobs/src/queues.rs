@@ -439,8 +439,8 @@ pub async fn reject(s: &JobsState, slug: &str, id: Uuid, lease: Uuid, why: &str)
     Ok(())
 }
 
-/// Hand a claimed job back as if it hadn't been claimed (its worker couldn't start): the attempt
-/// isn't counted, and it may be claimed again after `after`.
+/// Hand a claimed job back as if it hadn't been claimed (nothing could run it): the attempt isn't
+/// counted, and it may be claimed again after `after`.
 pub async fn release(
     s: &JobsState,
     slug: &str,

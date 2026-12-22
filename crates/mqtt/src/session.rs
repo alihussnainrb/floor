@@ -580,6 +580,18 @@ where
                         } else if fresh && !rate.take() {
                             inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
                             metrics::counter!("floor_mqtt_dropped_total").increment(1);
+                        } else if fresh
+                            && let Some((project, _)) = grant.username.split_once(':')
+                            && !floor_core::meter::admit(
+                                project,
+                                floor_core::meter::DEVICE_MESSAGES,
+                            )
+                        {
+                            // Billing holds this project's messages back: a Free cap reached,
+                            // or a Paid team slowed past its spend limit.
+                            inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                            metrics::counter!("floor_mqtt_dropped_total", "why" => "billing")
+                                .increment(1);
                         } else if fresh {
                             inner.stats.messages_in.fetch_add(1, Ordering::Relaxed);
                             metrics::counter!("floor_mqtt_messages_in_total").increment(1);

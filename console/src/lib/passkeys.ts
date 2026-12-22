@@ -1,7 +1,7 @@
 // Passkeys in the browser: WebAuthn's navigator.credentials, with floord's options and answers
 // in base64url (floor_identity::signin).
 
-import { type LoginResponse, type Passkey, api } from '@/lib/api'
+import { type AdminSignedIn, type LoginResponse, type Passkey, type PasskeyAssertion, api } from '@/lib/api'
 
 const USED = 'floor.passkey.used'
 
@@ -59,8 +59,8 @@ export function passkeyError(err: unknown): string | null {
   }
 }
 
-/** Ask the device for any Floor passkey, then sign in with it. */
-export async function signInWithPasskey(remember: boolean): Promise<LoginResponse> {
+/** Ask the device for any Floor passkey: the signed answer, for floord to check. */
+async function assertion(): Promise<PasskeyAssertion> {
   const o = await api.passkeyOptions()
   const cred = (await navigator.credentials.get({
     publicKey: {
@@ -73,14 +73,25 @@ export async function signInWithPasskey(remember: boolean): Promise<LoginRespons
   })) as PublicKeyCredential | null
   if (!cred) throw new DOMException('no passkey', 'NotAllowedError')
   const r = cred.response as AuthenticatorAssertionResponse
-  const res = await api.passkeyLogin({
+  return {
     id: toB64(cred.rawId),
     client_data_json: toB64(r.clientDataJSON),
     authenticator_data: toB64(r.authenticatorData),
     signature: toB64(r.signature),
     user_handle: r.userHandle ? toB64(r.userHandle) : null,
-    remember,
-  })
+  }
+}
+
+/** Ask the device for any Floor passkey, then sign in with it. */
+export async function signInWithPasskey(remember: boolean): Promise<LoginResponse> {
+  const res = await api.passkeyLogin({ ...(await assertion()), remember })
+  rememberPasskey()
+  return res
+}
+
+/** The admin panel's passkey sign-in, for super users: a passkey is both factors. */
+export async function adminSignInWithPasskey(): Promise<AdminSignedIn> {
+  const res = await api.adminPasskeySignIn(await assertion())
   rememberPasskey()
   return res
 }

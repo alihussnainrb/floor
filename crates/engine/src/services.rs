@@ -153,8 +153,8 @@ pub trait Services: Send + Sync + 'static {
         self.finish_job(project, job, Some(why))
     }
 
-    /// Hands the job back to its queue as if it hadn't been claimed (nothing could run it), to
-    /// be claimed again after `after`.
+    /// Hands back a claimed job that nothing ran: it can be claimed again after `after`, and this
+    /// claim doesn't count as one of its attempts.
     fn release_job<'a>(
         &'a self,
         project: &'a str,

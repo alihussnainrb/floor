@@ -23,6 +23,27 @@ use sqlx::PgPool;
 /// All Floor migrations (every module's schema lives in `/migrations`).
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
+/// Brings the database up to this version's migrations. One that a newer floord migrated is
+/// fine: a deploy that fails puts the previous floord back, and that one has to start on it. So
+/// a migration must leave the release before it working (add now, remove a release later).
+pub async fn migrate(db: &PgPool) -> std::result::Result<(), sqlx::migrate::MigrateError> {
+    let mut m = sqlx::migrate::Migrator::with_migrations(MIGRATOR.iter().cloned().collect());
+    m.set_ignore_missing(true);
+    m.run(db).await?;
+    let newest = MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0);
+    let newer: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version > $1")
+        .bind(newest)
+        .fetch_one(db)
+        .await?;
+    if newer > 0 {
+        tracing::warn!(
+            newer,
+            "a newer floord migrated this database: running on it anyway"
+        );
+    }
+    Ok(())
+}
+
 /// Set on a request by a customer (not a super admin): the team they act for, if onboarding made one.
 /// Routes customers may use outside one project (listing and making projects) narrow to it.
 #[derive(Debug, Clone, Copy)]

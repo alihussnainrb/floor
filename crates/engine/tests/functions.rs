@@ -332,6 +332,7 @@ struct World {
     engine: EngineState,
     fake: Arc<Fake>,
     instances: Arc<Pointed>,
+    project: &'static str,
     project_id: Uuid,
 }
 
@@ -362,6 +363,7 @@ fn world(functions: FunctionsConfig) -> World {
         engine,
         fake,
         instances,
+        project: "sac",
         project_id: Uuid::now_v7(),
     }
 }
@@ -375,10 +377,10 @@ impl World {
             m[k] = v.clone();
         }
         Version {
-            project: "sac".into(),
+            project: self.project.into(),
             project_id: self.project_id,
             deployment: deployment.into(),
-            manifest: Manifest::parse("sac", m.to_string().as_bytes()).unwrap(),
+            manifest: Manifest::parse(self.project, m.to_string().as_bytes()).unwrap(),
             secrets: vec![SECRET.into()],
         }
     }
@@ -409,7 +411,7 @@ impl World {
     }
 
     fn status(&self) -> FunctionsStatus {
-        self.engine.functions().status("sac").unwrap()
+        self.engine.functions().status(self.project).unwrap()
     }
 
     fn counts(&self, handler: &str) -> HandlerCounts {
@@ -854,6 +856,86 @@ async fn a_job_nothing_can_run_goes_back_uncounted_and_the_rest_stay_queued() {
     let mut f = function().await;
     w.point("v1", Ok(Upstream::Tcp(f.at)));
     f.next().await;
+}
+
+/// What billing holds back (`floor_core::meter`): a slowed team's events and jobs all run, a few
+/// a second and in order; a stopped one's events are let go and its jobs stay in their queue.
+/// One test, because the gates are the whole process's.
+#[tokio::test]
+async fn slowed_teams_run_a_few_a_second_and_stopped_ones_do_not() {
+    use floor_core::meter::{FUNCTION_CALLS, Gate, SLOWED_PER_SECOND, set_gates};
+    let stopped = Gate {
+        stopped: [FUNCTION_CALLS.to_owned()].into(),
+        ..Gate::default()
+    };
+    let slowed = Gate {
+        slowed: true,
+        ..Gate::default()
+    };
+    set_gates(HashMap::from([
+        ("slow-events".to_owned(), slowed.clone()),
+        ("slow-jobs".to_owned(), slowed),
+        ("stopped".to_owned(), stopped.clone()),
+    ]));
+    let at = |project| World {
+        project,
+        ..world(quick())
+    };
+    let n = SLOWED_PER_SECOND as usize * 2 + 5;
+    let long_enough = Duration::from_millis(1500);
+    let receipts = json!([
+        { "name": "receipts", "queue": "receipts", "concurrency": 5 },
+        { "name": "mqtt.events", "mqtt": "+/events" },
+    ]);
+
+    let events = async {
+        let w = at("slow-events");
+        let mut f = w.live(gate_events()).await;
+        let began = std::time::Instant::now();
+        for i in 0..n {
+            w.mqtt("slow-events/dev-1/events", &format!("m{i:02}"));
+        }
+        let want: Vec<String> = (0..n).map(|i| format!("m{i:02}")).collect();
+        assert_eq!(f.texts(n).await, want);
+        assert!(began.elapsed() > long_enough, "{:?}", began.elapsed());
+        w.idle().await;
+        assert_eq!(w.counts("mqtt.events").ok, n as u64);
+    };
+    let jobs = async {
+        let w = at("slow-jobs");
+        let _f = w.live(receipts.clone()).await;
+        let began = std::time::Instant::now();
+        for i in 0..n {
+            w.enqueue("receipts", json!({ "n": i }));
+        }
+        let over = w.overs(n).await;
+        assert!(over.iter().all(|(_, o)| *o == Over::Done), "{over:?}");
+        assert!(began.elapsed() > long_enough, "{:?}", began.elapsed());
+    };
+    let held = async {
+        let w = at("stopped");
+        let mut f = w.live(receipts.clone()).await;
+        w.enqueue("receipts", json!({}));
+        w.mqtt("stopped/dev-1/events", "gone");
+        f.nothing().await;
+        assert_eq!(w.fake.jobs.lock().unwrap().len(), 1, "it stays queued");
+        assert_eq!(w.status().waiting, 0);
+        (w, f)
+    };
+    let (_, _, (w, mut f)) = tokio::join!(events, jobs, held);
+
+    // The month starts over, and reaches its cap again with events waiting.
+    set_gates(HashMap::new());
+    assert_eq!(f.next().await.kind, "job");
+    f.answer(|_| (200, Duration::from_millis(200)));
+    w.mqtt("stopped/dev-1/events", "runs");
+    w.mqtt("stopped/dev-1/events", "waits");
+    assert_eq!(f.next().await.text(), "runs");
+    set_gates(HashMap::from([("stopped".to_owned(), stopped)]));
+    w.idle().await;
+    f.nothing().await;
+    assert_eq!(w.counts("mqtt.events").ok, 1);
+    set_gates(HashMap::new());
 }
 
 #[tokio::test]
