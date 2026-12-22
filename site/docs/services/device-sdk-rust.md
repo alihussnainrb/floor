@@ -30,7 +30,7 @@ async fn main() -> floor_device::Result<()> {
     let (key, _) = DeviceKey::load_or_create("/var/lib/floor/device.key")?;
 
     let device = Device::new(
-        Config::new("https://usefloor.dev", "sl", "SL-GW-0142")
+        Config::new("https://app.usefloor.dev", "sl", "SL-GW-0142")
             .claim_code("K4M7-77Q2-X9AB")      // from the label; leave it out to wait for approval
             .kind("sl-gateway")
             .firmware_version("3.0.11"),
@@ -109,7 +109,7 @@ use serde_json::json;
 
 let mut gw = Gateway::new("/var/lib/floor/keys");    // one key file per device, made on first add
 for node in ["SL-SW-0001", "SL-SW-0002"] {
-    gw.add(Config::new("https://usefloor.dev", "sl", node).kind("sl-switch")).await?;
+    gw.add(Config::new("https://app.usefloor.dev", "sl", node).kind("sl-switch")).await?;
 }
 
 // Publish as one of them:

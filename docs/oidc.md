@@ -4,7 +4,7 @@ Floor is a standard OpenID Connect provider. A product (Smart Access Control, Sm
 street-lights, …) stops storing passwords: it sends users to Floor, gets back signed tokens,
 and checks the user's role in its own project.
 
-- Issuer: floord's `server.public_url`, e.g. `https://usefloor.dev` (dev:
+- Issuer: floord's `server.public_url`, e.g. `https://app.usefloor.dev` (dev:
   `http://127.0.0.1:8080`).
 - Discovery: `{issuer}/.well-known/openid-configuration`
 - Keys: `{issuer}/.well-known/jwks.json` (ES256)
@@ -76,7 +76,7 @@ Verify access tokens locally against the JWKS; no call to Floor per request. Wit
 ```ts
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 
-const ISSUER = process.env.FLOOR_ISSUER! // e.g. https://usefloor.dev
+const ISSUER = process.env.FLOOR_ISSUER! // e.g. https://app.usefloor.dev
 const jwks = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`))
 
 export async function requireUser(authorization: string | undefined) {

@@ -3,7 +3,14 @@ title: "Build your first backend"
 description: "Make a small gate backend with a table, two routes and a test, run it against Floor, and deploy it."
 ---
 
-At the end of this guide you have a backend that registers vehicles for a gate: a migration, a `POST` and a `GET` route guarded by permissions, a test, and a running copy connected to Floor. You need the CLI, Cargo and Postgres set up as in [Install](/docs/start/install), and a project on Floor with a development environment. Here the project is `gate` and its environment `gate-dev` (`floor projects add-env gate dev` makes it; see [Environments](/docs/ship/environments)).
+At the end of this guide you have a backend that registers vehicles for a gate: a migration, a `POST` and a `GET` route guarded by permissions, a test, and a running copy connected to Floor. You need the CLI, Cargo and Postgres set up as in [Install](/docs/start/install), and a project on Floor with a development environment:
+
+```bash
+floor projects create gate
+floor projects add-env gate dev
+```
+
+That makes the project `gate` and its environment `gate-dev`, with a database, devices and secrets of its own (see [Environments](/docs/ship/environments)). No two projects on a Floor share a name: if `gate` is taken, pick another, such as `acme-gate`, and use it wherever this guide says `gate` for the project.
 
 ## 1. Make the crate
 
@@ -18,7 +25,6 @@ cd gate
 making gate:
   gate/Cargo.toml
   gate/floor.toml
-  gate/.cargo/config.toml
   gate/build.rs
   gate/src/lib.rs
   gate/src/main.rs
@@ -46,7 +52,7 @@ floor dev --project gate-dev
 
 ```text
 floor dev: gate for gate-dev
-  link      wss://usefloor.dev/v1/link
+  link      wss://app.usefloor.dev/v1/link
   http      http://127.0.0.1:3000
   database  127.0.0.1:5432/gate_dev
 

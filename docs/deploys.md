@@ -116,7 +116,7 @@ floor build-env                               # Floor's variables for a build st
      floor:
        uses: alihussnainrb/floor/.github/workflows/floor-deploy.yml@main
        with:
-         floor-url: https://usefloor.dev
+         floor-url: https://app.usefloor.dev
          bun: true
    ```
 6. **The floor CLI:** the workflow installs it from Floor itself (`floor-url`'s `/install.sh`,
@@ -225,7 +225,7 @@ Reporting is best effort: GitHub being down never fails a deploy.
 
 **Setting it up (once):** in your GitHub organization's settings, make a GitHub App:
 
-1. **Webhook:** URL `https://usefloor.dev/v1/github/webhook`, with a random secret.
+1. **Webhook:** URL `https://app.usefloor.dev/v1/github/webhook`, with a random secret.
 2. **Permissions:**
    - Checks: write;
    - Deployments: write;
@@ -264,7 +264,7 @@ page says how to add it and takes a typed `owner/name` instead.
 
 ```bash
 floor deployments set-var sl API_URL https://api.street-lights.example.com --env production
-floor deployments set-var sl DB_PASSWORD … --env production --secret
+floor deployments set-var sl DB_PASSWORD --env production --secret   # asks for it, or reads stdin
 floor deployments vars sl
 ```
 
@@ -286,7 +286,7 @@ scheme = "https"
 apps = true                                # run apps (systemd, or child processes on a laptop)
 # apps_dir = "apps"                        # each release's app files, under floord's folder
 # releases_dir = "releases"                # the .floor files kept per project
-github_audience = "https://usefloor.dev"   # default server.public_url
+github_audience = "https://app.usefloor.dev"   # default server.public_url
 # team_apps = 3                            # what one customer team's apps may take together
 # team_memory_mb = 1024
 # team_cpu = 2.0

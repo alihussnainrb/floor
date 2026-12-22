@@ -58,7 +58,7 @@ Use your Floor's own address (its `[server] public_url`) in the tool's config: t
 
 ### With a personal access token
 
-Make a token in the console (your menu, **Tokens and AI tools**) or with the CLI:
+Make a token in the console (your menu, **Tokens, the CLI and AI tools**) or with the CLI:
 
 ```bash
 floor tokens create "Claude Code on my laptop" --scope read --days 90

@@ -25,7 +25,7 @@ matching prefix wins; `/api` covers `/api` and `/api/x`, not `/apix`.
 | `redirect` | `308` to `redirect_to` plus the request's path and query |
 
 ```bash
-floor gateway add usefloor.dev --kind floor
+floor gateway add app.usefloor.dev --kind floor
 floor gateway add street-lights.example.com --project sl --upstream http://10.0.0.5:3000
 floor gateway add street-lights.example.com --project sl --path /api --upstream http://10.0.0.6:4000 --strip-prefix --rate-limit 600
 floor gateway add media.example.com --kind media

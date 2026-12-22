@@ -25,6 +25,7 @@ use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
 pub enum DevicesCmd {
+    /// The project's devices, with state, firmware and when each was last seen.
     List {
         #[command(flatten)]
         project: OfProject,
@@ -62,6 +63,7 @@ pub enum DevicesCmd {
     Approve { device: String },
     /// Reject a pending device or revoke an active one.
     Revoke { device: String },
+    /// Forget a device and its history. It can claim again.
     Delete {
         device: String,
         #[arg(long)]
@@ -118,9 +120,8 @@ pub enum DevicesCmd {
 
 #[derive(Subcommand)]
 pub enum CodesCmd {
-    List {
-        project: String,
-    },
+    /// The project's claim codes, and which device used each.
+    List { project: String },
     /// Make claim codes to print on device labels (shown once).
     Create {
         project: String,
@@ -134,10 +135,8 @@ pub enum CodesCmd {
         #[arg(long)]
         expires_in_days: Option<u32>,
     },
-    Delete {
-        project: String,
-        id: String,
-    },
+    /// Delete a claim code: devices can't claim with it any more.
+    Delete { project: String, id: String },
 }
 
 fn status_label(s: DeviceStatus) -> &'static str {

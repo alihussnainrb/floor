@@ -103,7 +103,7 @@ local default. See [Testing](/docs/reference/testing).
 | `floor deployments link <project> <owner/repo> [--branch <branch>]` | Let a repository's GitHub Actions deploy to a project from a branch (default `main`). |
 | `floor deployments unlink <project> <owner/repo>` | Stop it. |
 | `floor deployments vars <project>` | Variables apps get, per environment. |
-| `floor deployments set-var <project> <name> <value> [--env production\|preview\|all] [--secret]` | Set one. A secret is never shown again. |
+| `floor deployments set-var <project> <name> [<value>] [--env production\|preview\|all] [--secret]` | Set one. Without the value it is asked for, or read from stdin, which keeps a secret out of shell history. A secret is never shown again. |
 | `floor deployments rm-var <project> <name> [--env …]` | Remove one. |
 
 `--env staging` deploys to the project's staging environment, `<project>-staging`. In GitHub
@@ -117,7 +117,7 @@ id-token: write`), and the branch decides the environment. See [Deploy](/docs/sh
 |---|---|
 | `floor projects list` | Every project. |
 | `floor projects show <slug>` | One project: its hostnames and prefixes. |
-| `floor projects create <slug> --name <name> [--host <hostname>]… [--timezone <zone>]` | Make a project. Its schedules and days are read in its time zone: this computer's unless you name one. |
+| `floor projects create <slug> [--name <name>] [--host <hostname>]… [--timezone <zone>]` | Make a project. Its slug can't be another project's on the same Floor. Without `--name` it's named after the slug (`street-lights` is "Street Lights"). Its schedules and days are read in its time zone: this computer's unless you name one. |
 | `floor projects add-env <slug> <name> [--host <hostname>]…` | Add an environment (`staging`): a project of its own, `<slug>-<name>`, with its own data. |
 | `floor projects update <slug> [--name <name>] [--host <hostname>]… [--color <#rrggbb>] [--timezone <zone>]` | Change one. `--host` replaces all its hostnames. |
 | `floor projects delete <slug> --yes` | Delete one, and its secrets. |

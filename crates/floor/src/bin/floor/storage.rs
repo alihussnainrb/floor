@@ -33,10 +33,7 @@ pub enum KvCmd {
         limit: i64,
     },
     /// Print a value (raw bytes to stdout).
-    Get {
-        project: String,
-        key: String,
-    },
+    Get { project: String, key: String },
     /// Store a value from --value, --file or stdin.
     Put {
         project: String,
@@ -51,10 +48,8 @@ pub enum KvCmd {
         #[arg(long)]
         ttl: Option<i64>,
     },
-    Delete {
-        project: String,
-        key: String,
-    },
+    /// Delete a key.
+    Delete { project: String, key: String },
 }
 
 #[derive(Subcommand)]
@@ -101,10 +96,8 @@ pub enum BlobCmd {
         #[arg(long, default_value_t = 3600)]
         expires_in: u64,
     },
-    Rm {
-        project: String,
-        key: String,
-    },
+    /// Delete a file.
+    Rm { project: String, key: String },
     /// Show or replace lifecycle rules, e.g. `--rule photos/=90 --rule snapshots/=30`.
     Rules {
         project: String,

@@ -54,20 +54,12 @@ pub enum WebhooksCmd {
         #[arg(long, action = clap::ArgAction::Set)]
         enabled: Option<bool>,
     },
-    Remove {
-        project: String,
-        id: String,
-    },
+    /// Remove an endpoint. Nothing more is sent to it.
+    Remove { project: String, id: String },
     /// A new signing secret; the old one stops working at once.
-    RotateSecret {
-        project: String,
-        id: String,
-    },
+    RotateSecret { project: String, id: String },
     /// Send a webhook.test event to one endpoint.
-    Test {
-        project: String,
-        id: String,
-    },
+    Test { project: String, id: String },
     /// The delivery log, newest first.
     Deliveries {
         #[command(flatten)]
@@ -79,15 +71,9 @@ pub enum WebhooksCmd {
         limit: i64,
     },
     /// One delivery: what was sent and what came back.
-    Delivery {
-        project: String,
-        id: String,
-    },
+    Delivery { project: String, id: String },
     /// Queue a delivery again with fresh attempts.
-    Redeliver {
-        project: String,
-        id: String,
-    },
+    Redeliver { project: String, id: String },
     /// Queue every failed delivery again (of one project, or all).
     RedeliverFailed {
         #[arg(long)]

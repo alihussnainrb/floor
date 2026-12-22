@@ -733,34 +733,17 @@ pub enum DeploymentsCmd {
         target: Option<String>,
     },
     /// One deployment and its log.
-    Show {
-        project: String,
-        id: uuid::Uuid,
-    },
+    Show { project: String, id: uuid::Uuid },
     /// Copy a ready preview to production.
-    Promote {
-        project: String,
-        id: uuid::Uuid,
-    },
+    Promote { project: String, id: uuid::Uuid },
     /// Serve an earlier ready deployment again.
-    Rollback {
-        project: String,
-        id: uuid::Uuid,
-    },
+    Rollback { project: String, id: uuid::Uuid },
     /// Remove a pull request's previews (CI does this when the PR closes).
-    RemovePreview {
-        project: String,
-        pr: i32,
-    },
+    RemovePreview { project: String, pr: i32 },
     /// Stop serving a target everywhere (its history stays).
-    Retire {
-        project: String,
-        target: String,
-    },
+    Retire { project: String, target: String },
     /// GitHub repositories that deploy to a project.
-    Repos {
-        project: Option<String>,
-    },
+    Repos { project: Option<String> },
     /// Let a repository's GitHub Actions deploy to a project.
     Link {
         project: String,
@@ -768,18 +751,16 @@ pub enum DeploymentsCmd {
         #[arg(long, default_value = "main")]
         branch: String,
     },
-    Unlink {
-        project: String,
-        repository: String,
-    },
+    /// Stop a repository from deploying this project. What it deployed keeps running.
+    Unlink { project: String, repository: String },
     /// Variables apps get, per environment.
-    Vars {
-        project: String,
-    },
+    Vars { project: String },
+    /// Set a variable; apps get it on their next deploy. Without a value it's asked for (or read
+    /// from stdin), which keeps a secret out of shell history.
     SetVar {
         project: String,
         name: String,
-        value: String,
+        value: Option<String>,
         /// production, preview or all.
         #[arg(long, default_value = "all")]
         env: String,
@@ -787,6 +768,7 @@ pub enum DeploymentsCmd {
         #[arg(long)]
         secret: bool,
     },
+    /// Remove a variable; apps lose it on their next deploy.
     RmVar {
         project: String,
         name: String,
@@ -1047,6 +1029,16 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
             env,
             secret,
         } => {
+            let value = match value {
+                Some(value) => value,
+                None => {
+                    let typed = crate::read_secret(&format!("Value of {name}: "))?;
+                    if typed.is_empty() {
+                        bail!("no value given for {name}");
+                    }
+                    typed
+                }
+            };
             let v: DeployVariable = client
                 .call(
                     Method::PUT,

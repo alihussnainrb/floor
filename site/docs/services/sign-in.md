@@ -33,7 +33,7 @@ Every method is off until the project turns it on, in the console under the proj
 
 **Auth › Keys and URLs** shows what the app needs:
 
-- **The Auth URL,** `https://usefloor.dev/auth/v1/sac`. A product's own hostname answers the same paths too (`https://sac.example.com/auth/v1/sac/…`), so a dashboard deployed on Floor signs in on its own origin.
+- **The Auth URL,** `https://app.usefloor.dev/auth/v1/sac`. A product's own hostname answers the same paths too (`https://sac.example.com/auth/v1/sac/…`), so a dashboard deployed on Floor signs in on its own origin.
 - **The publishable key,** `pk_sac_…`. It is safe in a browser or a phone app: it names the project and opens nothing by itself. Rolling it stops the old one at once.
 - **Redirect URLs:** where links in emails (confirm, reset, invite, magic link) may send people back to. A URL ending in `*` allows anything under it. Anything else is refused. They must be https, except `http://localhost` and `127.0.0.1` for development, or an app's own scheme (`myapp://`).
 
@@ -203,7 +203,7 @@ floor clients create sac sac-reports --name "SAC nightly reports" --kind service
 It trades its id and secret for an access token:
 
 ```bash
-curl -X POST https://usefloor.dev/oauth/token -u sac-reports:$SECRET -d grant_type=client_credentials
+curl -X POST https://app.usefloor.dev/oauth/token -u sac-reports:$SECRET -d grant_type=client_credentials
 ```
 
 - **The token** lasts 15 minutes, has `sub: "client:sac-reports"` and `token_use: "service"`, and is for its project only.
@@ -218,7 +218,7 @@ A Floor backend checks tokens for you. A server that isn't one can check them it
 ```ts
 import { verifyToken } from '@usefloor/floor'
 
-const claims = await verifyToken(token, { issuer: 'https://usefloor.dev', project: 'sac' })
+const claims = await verifyToken(token, { issuer: 'https://app.usefloor.dev', project: 'sac' })
 // claims.sub, claims.roles, claims.org, claims.email, claims.token_use
 ```
 

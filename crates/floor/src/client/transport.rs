@@ -17,7 +17,7 @@ pub struct Client {
 }
 
 impl Client {
-    /// `url` is where floord answers, e.g. `https://usefloor.dev`.
+    /// `url` is where floord answers, e.g. `https://app.usefloor.dev`.
     pub fn new(url: &str) -> Result<Self> {
         Self::with_user_agent(url, concat!("floor-client/", env!("CARGO_PKG_VERSION")))
     }

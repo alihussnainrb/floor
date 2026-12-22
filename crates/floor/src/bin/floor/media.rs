@@ -56,10 +56,8 @@ pub enum MediaCmd {
         #[arg(long)]
         record_days: Option<i32>,
     },
-    Remove {
-        project: String,
-        name: String,
-    },
+    /// Remove a camera.
+    Remove { project: String, name: String },
     /// Open a viewer lease and keep renewing it: prints the WHEP URLs and viewer token.
     Watch {
         project: String,
@@ -76,10 +74,7 @@ pub enum MediaCmd {
         project: OfProject,
     },
     /// End a lease (pinned ones too).
-    End {
-        project: String,
-        lease: String,
-    },
+    End { project: String, lease: String },
     /// Save a JPEG of the camera now.
     Snapshot {
         project: String,

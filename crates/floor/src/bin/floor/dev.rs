@@ -1052,8 +1052,8 @@ mod tests {
             "127.0.0.1:7811"
         );
         assert_eq!(
-            choose_link("https://usefloor.dev", "unix:/run/floor/link.sock"),
-            "wss://usefloor.dev/v1/link"
+            choose_link("https://app.usefloor.dev", "unix:/run/floor/link.sock"),
+            "wss://app.usefloor.dev/v1/link"
         );
         assert_eq!(
             choose_link("http://10.0.0.5:8080/", "127.0.0.1:7811"),

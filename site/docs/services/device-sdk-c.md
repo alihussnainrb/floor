@@ -52,7 +52,7 @@ static floor_mbedtls_key_t key;
 void floor_task(void)
 {
     floor_options_t opt = {0};
-    opt.url = "https://usefloor.dev";
+    opt.url = "https://app.usefloor.dev";
     opt.project = "sl";
     opt.hardware_id = "SL-GW-0142";
     opt.claim_code = "K4M7-77Q2-X9AB";      /* from the label; NULL to wait for approval */

@@ -215,14 +215,18 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ProjectsCmd {
+    /// Your projects and their addresses.
     List,
-    Show {
-        slug: String,
-    },
+    /// One project: its name, addresses, time zone and environments.
+    Show { slug: String },
+    /// Create a project (one per product).
     Create {
+        /// Its short name in addresses and commands, e.g. street-lights. No other project on
+        /// this Floor may have it.
         slug: String,
+        /// Its name in the console (default: the slug as words, "Street Lights").
         #[arg(long)]
-        name: String,
+        name: Option<String>,
         /// Hostname routed to this project; repeat for several.
         #[arg(long = "host")]
         hosts: Vec<String>,
@@ -239,6 +243,7 @@ enum ProjectsCmd {
         #[arg(long = "host")]
         hosts: Option<Vec<String>>,
     },
+    /// Change a project's name, addresses, color or time zone.
     Update {
         slug: String,
         #[arg(long)]
@@ -253,6 +258,7 @@ enum ProjectsCmd {
         #[arg(long)]
         timezone: Option<String>,
     },
+    /// Delete a project.
     Delete {
         slug: String,
         /// Required: deleting a project deletes its secrets too.
@@ -263,16 +269,13 @@ enum ProjectsCmd {
 
 #[derive(Subcommand)]
 enum SecretsCmd {
-    List {
-        project: String,
-    },
+    /// The project's secrets and plain values. Secrets show their names only.
+    List { project: String },
     /// Set a value: a secret unless --plain. Without --value the value is read from stdin,
     /// keeping it out of shell history.
     Set(SetSecret),
-    Delete {
-        project: String,
-        name: String,
-    },
+    /// Delete a secret or value.
+    Delete { project: String, name: String },
 }
 
 #[derive(Args)]
@@ -591,9 +594,7 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
                 return print_json(&list);
             }
             if list.is_empty() {
-                println!(
-                    "No projects yet. Create one with `floor projects create <slug> --name <name>`."
-                );
+                println!("No projects yet. Create one with `floor projects create <slug>`.");
                 return Ok(());
             }
             let rows: Vec<[String; 3]> = list
@@ -611,8 +612,8 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
         } => {
             let mut p = client
                 .create_project(&CreateProject {
+                    name: name.unwrap_or_else(|| as_words(&slug)),
                     slug,
-                    name,
                     hostnames: hosts,
                 })
                 .await?;
@@ -784,6 +785,19 @@ fn print_table<const N: usize>(header: [&str; N], rows: &[[String; N]]) {
     }
 }
 
+/// A slug as a title: `street-lights` is "Street Lights".
+fn as_words(slug: &str) -> String {
+    slug.split('-')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut letters = w.chars();
+            let first = letters.next().map(|c| c.to_ascii_uppercase());
+            first.into_iter().chain(letters).collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Hidden prompt on a terminal; otherwise read stdin (for scripts and CI).
 fn read_secret(prompt: &str) -> anyhow::Result<String> {
     if std::io::stdin().is_terminal() {
@@ -801,4 +815,16 @@ fn read_stdin_line() -> anyhow::Result<String> {
         std::io::stdin().read_to_string(&mut buf)?;
     }
     Ok(buf.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_is_named_after_its_slug() {
+        assert_eq!(as_words("street-lights"), "Street Lights");
+        assert_eq!(as_words("gate"), "Gate");
+        assert_eq!(as_words("mill-2"), "Mill 2");
+    }
 }

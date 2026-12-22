@@ -26,9 +26,8 @@ pub enum Kind {
 
 #[derive(Subcommand)]
 pub enum KeysCmd {
-    List {
-        project: String,
-    },
+    /// The keys whose signatures the project's releases are checked with.
+    List { project: String },
     /// Register a P-256 public key (PEM) that signs this project's releases.
     Add {
         project: String,
@@ -36,10 +35,7 @@ pub enum KeysCmd {
         public_key: PathBuf,
     },
     /// Stop accepting new releases signed with it.
-    Revoke {
-        project: String,
-        name: String,
-    },
+    Revoke { project: String, name: String },
 }
 
 #[derive(Subcommand)]
@@ -50,10 +46,7 @@ pub enum ReleasesCmd {
         project: OfProject,
     },
     /// One release: rollout, devices and timeline. RELEASE is an id or target@version.
-    Show {
-        project: String,
-        release: String,
-    },
+    Show { project: String, release: String },
     /// Announce, upload and verify a signed file.
     Upload {
         project: String,
@@ -91,31 +84,21 @@ pub enum ReleasesCmd {
         #[arg(long = "device")]
         devices: Option<Vec<String>>,
     },
+    /// Pause a rollout: devices that haven't installed it yet aren't offered it.
     Pause {
         project: String,
         release: String,
         #[arg(long, default_value = "")]
         reason: String,
     },
-    Resume {
-        project: String,
-        release: String,
-    },
+    /// Go on with a paused rollout.
+    Resume { project: String, release: String },
     /// Stop the rollout for good.
-    Abort {
-        project: String,
-        release: String,
-    },
+    Abort { project: String, release: String },
     /// Skip the soak and offer it to everyone left.
-    Advance {
-        project: String,
-        release: String,
-    },
+    Advance { project: String, release: String },
     /// Delete a release that isn't rolling out.
-    Remove {
-        project: String,
-        release: String,
-    },
+    Remove { project: String, release: String },
     /// Signing keys.
     #[command(subcommand)]
     Keys(KeysCmd),

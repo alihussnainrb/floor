@@ -45,19 +45,12 @@ pub enum JobsCmd {
         #[arg(long, default_value_t = 50)]
         limit: i64,
     },
-    Show {
-        project: String,
-        id: String,
-    },
+    /// One job: its payload, attempts and last error.
+    Show { project: String, id: String },
     /// Put a failed job back in its queue with fresh attempts.
-    Retry {
-        project: String,
-        id: String,
-    },
-    Delete {
-        project: String,
-        id: String,
-    },
+    Retry { project: String, id: String },
+    /// Remove a job from its queue.
+    Delete { project: String, id: String },
     /// Act as a worker: claim jobs, print them, complete them. Stop with Ctrl-C.
     Work {
         project: String,
@@ -96,23 +89,14 @@ pub enum CronCmd {
         #[arg(long)]
         paused: bool,
     },
-    Pause {
-        project: String,
-        name: String,
-    },
-    Resume {
-        project: String,
-        name: String,
-    },
+    /// Stop a schedule from firing, and keep it.
+    Pause { project: String, name: String },
+    /// Let a paused schedule fire again.
+    Resume { project: String, name: String },
     /// Enqueue its job now, without changing the schedule.
-    Run {
-        project: String,
-        name: String,
-    },
-    Delete {
-        project: String,
-        name: String,
-    },
+    Run { project: String, name: String },
+    /// Remove a schedule. Jobs it already queued stay.
+    Delete { project: String, name: String },
 }
 
 fn when(t: Option<time::OffsetDateTime>) -> String {

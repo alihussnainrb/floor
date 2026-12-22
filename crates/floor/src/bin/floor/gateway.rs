@@ -91,15 +91,12 @@ pub enum GatewayCmd {
         #[arg(long)]
         note: Option<String>,
     },
-    Remove {
-        id: String,
-    },
+    /// Remove a route. Its address stops answering.
+    Remove { id: String },
     /// TLS certificates of routed hostnames.
     Certs,
     /// Request a certificate now (renew early, or retry after fixing DNS).
-    Renew {
-        hostname: String,
-    },
+    Renew { hostname: String },
     /// Recent requests, newest first.
     Logs {
         #[arg(long)]

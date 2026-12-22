@@ -14,11 +14,10 @@ use crate::{fmt_time, print_json, print_table, read_secret};
 
 #[derive(Subcommand)]
 pub enum UsersCmd {
+    /// Everyone with an account.
     List,
     /// Show one user. Accepts an email or a user ID.
-    Show {
-        user: String,
-    },
+    Show { user: String },
     /// Create a user. Prefer `floor invite`, which gives them a link to choose their password.
     Create {
         #[arg(long)]
@@ -39,9 +38,7 @@ pub enum UsersCmd {
         password: bool,
     },
     /// Set a user's password (prompts, or reads stdin). Signs them out everywhere.
-    SetPassword {
-        user: String,
-    },
+    SetPassword { user: String },
     /// Replace a user's project roles. No --role removes all of them.
     Roles {
         user: String,
@@ -49,16 +46,12 @@ pub enum UsersCmd {
         roles: Vec<ProjectRole>,
     },
     /// Disable a user and sign them out everywhere.
-    Disable {
-        user: String,
-    },
-    Enable {
-        user: String,
-    },
+    Disable { user: String },
+    /// Let a disabled user sign in again.
+    Enable { user: String },
     /// New invite link (invited users) or password-reset link (active users).
-    Link {
-        user: String,
-    },
+    Link { user: String },
+    /// Delete a user and their sign-ins for good.
     Delete {
         user: String,
         #[arg(long)]
@@ -68,15 +61,16 @@ pub enum UsersCmd {
 
 #[derive(Subcommand)]
 pub enum OrgsCmd {
+    /// Every organization.
     List,
+    /// Create an organization.
     Create {
         slug: String,
         #[arg(long)]
         name: String,
     },
-    Delete {
-        slug: String,
-    },
+    /// Delete an organization.
+    Delete { slug: String },
 }
 
 #[derive(Subcommand)]

@@ -122,7 +122,7 @@ jobs:
   floor:
     uses: alihussnainrb/floor/.github/workflows/floor-deploy.yml@main
     with:
-      floor-url: https://usefloor.dev
+      floor-url: https://app.usefloor.dev
       bun: true            # set up Bun for the dashboard's build command
 ```
 
@@ -149,11 +149,11 @@ Variables and secrets live in Floor, per environment, not in GitHub. Build comma
 
 ```bash
 floor deployments set-var sac VITE_API_URL https://access-control.example.com/api --env production
-floor deployments set-var sac GATE_VENDOR_TOKEN … --env production --secret
+floor deployments set-var sac GATE_VENDOR_TOKEN --env production --secret
 floor deployments vars sac
 ```
 
-Secret values are never shown again and are masked in CI logs. A change applies on the next deploy. In the console: Settings › Variables and secrets.
+Without a value on the command line, `set-var` asks for it or reads it from stdin, which keeps a secret out of your shell history. Secret values are never shown again and are masked in CI logs. A change applies on the next deploy. In the console: Settings › Variables and secrets.
 
 A backend can also read values while it runs with `cx.secret("NAME")`. These are the page's "For apps" section, or `floor secrets set sac NAME` (which reads the value from stdin; add `--plain` for one that isn't sensitive). Each is a secret or a plain value, and a change is read the next call, with no deploy.
 

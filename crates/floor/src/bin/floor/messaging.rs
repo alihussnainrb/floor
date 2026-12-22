@@ -84,14 +84,13 @@ pub enum MessagesCmd {
 
 #[derive(Subcommand)]
 pub enum TemplatesCmd {
+    /// The project's message templates.
     List {
         #[command(flatten)]
         project: OfProject,
     },
-    Show {
-        project: String,
-        name: String,
-    },
+    /// One template, in every language it has.
+    Show { project: String, name: String },
     /// Create a template or save its next version from a JSON file:
     /// {"channel": "email", "content": {"en": {"subject", "text", "html"}, "ur": {…}},
     ///  "variables": [{"name", "required", "sample"}]}
@@ -110,10 +109,8 @@ pub enum TemplatesCmd {
         #[arg(long)]
         lang: Option<String>,
     },
-    Delete {
-        project: String,
-        name: String,
-    },
+    /// Delete a template.
+    Delete { project: String, name: String },
 }
 
 #[derive(Subcommand)]
@@ -128,12 +125,9 @@ pub enum EmailCmd {
         project: Option<String>,
     },
     /// Check a domain's SPF, DKIM and DMARC records now.
-    CheckDomain {
-        domain: String,
-    },
-    RemoveDomain {
-        domain: String,
-    },
+    CheckDomain { domain: String },
+    /// Remove a sending domain.
+    RemoveDomain { domain: String },
     /// Add a From address on one of the sending domains.
     AddSender {
         address: String,
@@ -142,19 +136,18 @@ pub enum EmailCmd {
         #[arg(long)]
         project: Option<String>,
     },
-    RemoveSender {
-        address: String,
-    },
+    /// Remove a sender address.
+    RemoveSender { address: String },
     /// Addresses Floor won't send to.
     Suppressions,
+    /// Stop sending to an address.
     Suppress {
         address: String,
         #[arg(long, default_value = "")]
         detail: String,
     },
-    Unsuppress {
-        address: String,
-    },
+    /// Send to an address again.
+    Unsuppress { address: String },
 }
 
 fn parse_var(s: &str) -> Result<(String, String), String> {

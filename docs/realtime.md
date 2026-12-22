@@ -74,7 +74,7 @@ Browsers can't set headers on `EventSource` or `WebSocket`, so pass the token as
 ## From a browser: server-sent events
 
 ```js
-const url = new URL('https://usefloor.dev/v1/projects/sl/realtime/sse')
+const url = new URL('https://app.usefloor.dev/v1/projects/sl/realtime/sse')
 url.searchParams.set('channels', 'devices,mqtt:sl/+/telemetry,app:alerts')
 url.searchParams.set('access_token', accessToken)
 const events = new EventSource(url)
