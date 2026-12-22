@@ -213,7 +213,7 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
   return (
     <Card aria-labelledby="pd-oidc">
       <CardHeader>
-        <CardTitle id="pd-oidc">Sign-in clients (OIDC)</CardTitle>
+        <CardTitle id="pd-oidc">Sign-in clients</CardTitle>
         <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
           Add client
         </Button>
@@ -222,8 +222,8 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
         {clients.error ? (
           <p className="m-0 text-destructive">{errorMessage(clients.error)}</p>
         ) : list.length === 0 && !clients.isPending ? (
-          <p className="m-0 text-[14px] text-subtle">
-            No clients yet. Add the product's dashboard so its users sign in with their Floor accounts.
+          <p className="m-0 text-[14px] text-muted-foreground">
+            None yet. Add your product&apos;s dashboard here, and people sign in to it with their Floor accounts (OpenID Connect).
           </p>
         ) : (
           <ul className="m-0 list-none p-0">
@@ -263,10 +263,6 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
             ))}
           </ul>
         )}
-        <p className="m-0 text-[14px] text-muted-foreground">
-          Issuer <span className="font-mono">{window.location.origin}</span> · discovery at{' '}
-          <span className="font-mono">/.well-known/openid-configuration</span>
-        </p>
       </CardContent>
 
       <AddClientDialog slug={slug} host={host} open={adding} onOpenChange={setAdding} />

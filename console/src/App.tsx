@@ -80,7 +80,7 @@ import { ReleaseRollout } from '@/pages/releases/ReleaseRollout'
 import { ReleasesList } from '@/pages/releases/ReleasesList'
 import { AuditTab } from '@/pages/settings/AuditTab'
 import { PlatformTab } from '@/pages/settings/PlatformTab'
-import { SignInTab } from '@/pages/settings/SignInTab'
+import { SignInPage } from '@/pages/settings/SignInTab'
 import { TokensPage } from '@/pages/settings/TokensTab'
 import { WebhookPage } from '@/pages/webhooks/WebhookPage'
 import { Webhooks } from '@/pages/webhooks/Webhooks'
@@ -242,14 +242,7 @@ export function App() {
         <Route path="billing" element={<TeamBillingPage />} />
         <Route path="ai-tools" element={<AiToolsPage />} />
         <Route path="ai-tools/:id" element={<AiToolPage />} />
-        <Route
-          path="settings/sign-in"
-          element={
-            <Titled title="Sign-in" description="Your passkeys, and the other ways into this Floor.">
-              <SignInTab />
-            </Titled>
-          }
-        />
+        <Route path="settings/sign-in" element={<SignInPage />} />
         <Route path="settings/tokens" element={<TokensPage />} />
 
         {/* The admin panel: Floor itself, for its super admins */}

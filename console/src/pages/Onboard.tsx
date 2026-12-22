@@ -5,11 +5,12 @@ import type * as React from 'react'
 import { Link, Navigate, useNavigate } from 'react-router'
 
 import { FloorLogo } from '@/components/brand/FloorLogo'
+import { ColorPicker } from '@/components/project/ColorPicker'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { PROJECT_COLORS, projectColor } from '@/lib/colors'
+import { projectColor } from '@/lib/colors'
 import { addPasskey, deviceName, passkeyError, passkeysSupported } from '@/lib/passkeys'
 import { paths } from '@/lib/paths'
 import { keys, useMe } from '@/lib/queries'
@@ -393,25 +394,7 @@ function ProjectStep({ team }: { team: string }) {
         <span id="ob-color" className="text-[14px] font-medium text-heading">
           Colour
         </span>
-        <div role="radiogroup" aria-labelledby="ob-color" className="flex flex-wrap gap-2.5">
-          {PROJECT_COLORS.map((c) => {
-            const on = c.value === pick
-            return (
-              <button
-                key={c.value}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                aria-label={c.label}
-                onClick={() => setColor(c.value)}
-                className={cn('flex size-9 cursor-pointer items-center justify-center rounded-full text-white', on && 'ring-2 ring-offset-2')}
-                style={{ background: c.value, ['--tw-ring-color' as string]: c.value }}
-              >
-                {on ? <CheckIcon className="size-4" aria-hidden="true" /> : null}
-              </button>
-            )
-          })}
-        </div>
+        <ColorPicker labelId="ob-color" value={pick} onChange={setColor} />
       </div>
       <p className="m-0 rounded-[12px] bg-background px-3.5 py-3 text-[14px] text-subtle">
         It comes with sign-in for your app's users, storage, key-value, queues and an MQTT address for

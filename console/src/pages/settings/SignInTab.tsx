@@ -1,21 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { PlusIcon } from 'lucide-react'
+import { LockIcon, MailIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
 
+import { GithubMark } from '@/components/brand/GithubMark'
 import { useConfirm } from '@/components/Confirm'
+import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { SkeletonRows } from '@/components/ui/skeleton'
 import { type Passkey, api, errorMessage } from '@/lib/api'
+import { usePaneCrumb } from '@/lib/crumb'
 import { addPasskey, deviceName, passkeyError, passkeysSupported } from '@/lib/passkeys'
 import { useMe } from '@/lib/queries'
-import { formatDate, formatWhen } from '@/lib/utils'
+import { formatAgo, formatDate } from '@/lib/utils'
 
 const KEY = ['auth', 'passkeys']
 
@@ -77,17 +80,49 @@ function AddPasskeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   )
 }
 
-/** The signed-in operator's ways in: their passkeys (and, below, the others Floor offers). */
-export function SignInTab() {
+/** One way into this Floor besides passkeys, and whether it's on. */
+function Way({ icon, name, note, on }: { icon: React.ReactNode; name: string; note: string; on: boolean }) {
+  return (
+    <li className="flex items-center gap-3.5 border-b border-divider px-4 py-3 last:border-b-0">
+      <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+        {icon}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-[14px] font-medium text-ink">{name}</span>
+        <span className="text-[13.5px] text-muted-foreground">{note}</span>
+      </div>
+      <Badge tone={on ? 'success' : 'neutral'}>{on ? 'On' : 'Off'}</Badge>
+    </li>
+  )
+}
+
+/** The signed-in person's ways in: their passkeys, and the others this Floor offers. */
+export function SignInPage() {
+  usePaneCrumb('Sign-in')
   const me = useMe()
-  const isUser = me.data?.kind === 'user'
+  const user = me.data?.kind === 'user' ? me.data.user : null
+  const isUser = !!user
   const passkeys = useQuery({ queryKey: KEY, queryFn: api.passkeys, enabled: isUser })
   const methods = useQuery({ queryKey: ['auth', 'methods'], queryFn: api.signInMethods, staleTime: 60_000 })
   const qc = useQueryClient()
   const confirm = useConfirm()
   const [adding, setAdding] = useState(false)
   const supported = passkeysSupported()
-  const passkeysOn = methods.data?.passkey === true
+  const m = methods.data
+  const passkeysOn = m?.passkey === true
+  // How to turn a way on is for whoever runs this Floor; anyone else sees only what they can use.
+  const runs = !user || user.operator
+  const why = !m
+    ? null
+    : !passkeysOn
+      ? runs
+        ? 'Passkeys are off on this Floor. Turn them on with passkeys = true under [sign_in] in floord.toml.'
+        : 'Passkeys are off on this Floor.'
+      : !isUser
+        ? 'Passkeys belong to an account: sign in with your own to add one. The admin token belongs to no one.'
+        : !supported
+          ? 'This browser can’t make passkeys.'
+          : null
 
   function remove(p: Passkey) {
     void confirm({
@@ -102,106 +137,109 @@ export function SignInTab() {
     })
   }
 
-  const m = methods.data
   return (
-    <div className="flex flex-col gap-5">
-      <Card>
-        <CardHeader className="flex-wrap items-center justify-between gap-3">
-          <div>
-            <CardTitle>Passkeys</CardTitle>
-            <CardDescription>
-              Sign in with your device’s PIN, fingerprint or face instead of a password. Each one works only on this Floor.
-            </CardDescription>
-          </div>
-          <Button onClick={() => setAdding(true)} disabled={!isUser || !supported || !passkeysOn} aria-describedby={isUser && supported && passkeysOn ? undefined : 'pk-why'}>
-            <PlusIcon className="size-4" aria-hidden="true" />
-            Add a passkey
-          </Button>
-        </CardHeader>
-        {me.data && methods.data && (!isUser || !supported || !passkeysOn) ? (
-          <p id="pk-why" className="m-0 px-4 pb-3 text-[14px] text-muted-foreground">
-            {!passkeysOn
-              ? 'Passkeys are off on this Floor. A super admin turns them on with passkeys = true under [sign_in] in floord.toml.'
-              : !isUser
-                ? 'Passkeys belong to an account: sign in with your own to add one. The admin token belongs to no one.'
-                : 'This browser can’t make passkeys.'}
-          </p>
-        ) : null}
-        {!isUser ? null : passkeys.isPending ? (
-          <SkeletonRows />
-        ) : passkeys.error ? (
-          <div className="px-4 pb-5">
-            <Alert tone="danger">{errorMessage(passkeys.error)}</Alert>
-          </div>
-        ) : passkeys.data.length === 0 ? (
-          <p className="m-0 px-4 pb-5 text-muted-foreground">
-            No passkeys yet. Add one on each device you use, so a lost one doesn’t lock you out.
-          </p>
-        ) : (
-          <Table stackBelow={520}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Passkey</TableHead>
-                <TableHead>Added</TableHead>
-                <TableHead>Last used</TableHead>
-                <TableHead>
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {passkeys.data.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell>
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-heading">{p.name}</span>
-                      {p.synced ? <Badge tone="neutral">Synced</Badge> : null}
-                    </span>
-                  </TableCell>
-                  <TableCell>{formatDate(p.created_at)}</TableCell>
-                  <TableCell>{p.last_used_at ? formatWhen(p.last_used_at) : 'Never'}</TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="danger-outline" size="sm" onClick={() => remove(p)}>
-                      Remove
-                    </Button>
-                  </TableCell>
+    <>
+      <PageHeader
+        title="Sign-in"
+        description={user ? `How you get in as ${user.email}.` : 'The ways into this Floor.'}
+        actions={
+          passkeysOn ? (
+            <Button onClick={() => setAdding(true)} disabled={!!why} aria-describedby={why ? 'pk-why' : undefined}>
+              <PlusIcon className="size-4" aria-hidden="true" />
+              Add a passkey
+            </Button>
+          ) : null
+        }
+      />
+      <div className="flex flex-col gap-5">
+        <Card aria-labelledby="si-passkeys" className="gap-0 overflow-hidden p-0">
+          <CardHeader className="border-b border-divider">
+            <CardTitle id="si-passkeys">Passkeys</CardTitle>
+            <span className="text-[13px] text-muted-foreground">Your device’s PIN, fingerprint or face instead of a password</span>
+          </CardHeader>
+          {why ? (
+            <p id="pk-why" className="m-0 px-4 py-4 text-[14px] text-muted-foreground">
+              {why}
+            </p>
+          ) : null}
+          {!isUser || (!passkeysOn && !passkeys.data?.length) ? null : passkeys.isPending ? (
+            <SkeletonRows rows={2} />
+          ) : passkeys.error ? (
+            <div className="p-4">
+              <Alert tone="danger">{errorMessage(passkeys.error)}</Alert>
+            </div>
+          ) : passkeys.data.length === 0 ? (
+            why ? null : (
+              <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">No passkeys yet. Add one on each device you use, so a lost one doesn’t lock you out.</p>
+            )
+          ) : (
+            <Table stackBelow={560} stack="lines" className="text-[14px]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Passkey</TableHead>
+                  <TableHead>Added</TableHead>
+                  <TableHead>Last used</TableHead>
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
-      <Card>
-        <CardHeader>
-          <div>
-            <CardTitle>Other ways in</CardTitle>
-            <CardDescription>What this Floor offers on its sign-in page, besides your passkeys.</CardDescription>
-          </div>
-        </CardHeader>
-        <ul className="m-0 flex list-none flex-col gap-2 px-4 pb-5 text-[14px]">
-          <li className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-heading">A link by email</span>
-            <Badge tone={m?.email_link ? 'success' : 'neutral'}>{m?.email_link ? 'On' : 'Off'}</Badge>
-            <span className="text-muted-foreground">
-              {m?.email_link ? 'Works once, for 15 minutes.' : 'Needs SMTP and an email sender for all projects.'}
-            </span>
-          </li>
-          <li className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-heading">GitHub</span>
-            <Badge tone={m?.github ? 'success' : 'neutral'}>{m?.github ? 'On' : 'Off'}</Badge>
-            <span className="text-muted-foreground">
-              {m?.github
-                ? 'The first time, it links the GitHub account with your verified email.'
-                : 'Needs a GitHub OAuth app in [sign_in.github].'}
-            </span>
-          </li>
-          <li className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-heading">Email and password</span>
-            <Badge tone="success">On</Badge>
-          </li>
-        </ul>
-      </Card>
+              </TableHeader>
+              <TableBody>
+                {passkeys.data.map((p) => (
+                  <TableRow key={p.id}>
+                    <TableCell>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-heading">{p.name}</span>
+                        {p.synced ? <Badge tone="neutral">Synced</Badge> : null}
+                      </span>
+                    </TableCell>
+                    <TableCell data-prefix="added " className="text-muted-foreground">
+                      {formatDate(p.created_at)}
+                    </TableCell>
+                    <TableCell data-prefix="used " className="text-muted-foreground">
+                      {p.last_used_at ? formatAgo(p.last_used_at) : 'Never'}
+                    </TableCell>
+                    <TableCell data-actions className="text-right">
+                      <Button variant="danger-outline" size="sm" aria-label={`Remove ${p.name}`} onClick={() => remove(p)}>
+                        Remove
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </Card>
+        <Card aria-labelledby="si-ways" className="gap-0 overflow-hidden p-0">
+          <CardHeader className="border-b border-divider">
+            <CardTitle id="si-ways">Other ways in</CardTitle>
+          </CardHeader>
+          {methods.isPending ? (
+            <SkeletonRows rows={3} />
+          ) : (
+            <ul className="m-0 flex list-none flex-col p-0">
+              <Way icon={<LockIcon className="size-4" />} name="Email and password" note="The one you set when you joined. A super admin can send you a link to set a new one." on />
+              {m?.email_link || runs ? (
+                <Way
+                  icon={<MailIcon className="size-4" />}
+                  name="A link by email"
+                  note={m?.email_link ? 'Works once, for 15 minutes.' : 'Needs an email provider that sends for all projects.'}
+                  on={!!m?.email_link}
+                />
+              ) : null}
+              {m?.github || runs ? (
+                <Way
+                  icon={<GithubMark />}
+                  name="GitHub"
+                  note={m?.github ? 'The first time, it links the GitHub account with your verified email.' : 'Needs a GitHub OAuth app under [sign_in.github] in floord.toml.'}
+                  on={!!m?.github}
+                />
+              ) : null}
+            </ul>
+          )}
+        </Card>
+      </div>
       <AddPasskeyDialog open={adding} onOpenChange={setAdding} />
-    </div>
+    </>
   )
 }

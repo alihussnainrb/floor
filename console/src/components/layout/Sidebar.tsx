@@ -621,11 +621,14 @@ export function PaneHeader({
   assistant?: { open: boolean; toggle: () => void }
 }) {
   const home = useHomeName()
+  const { pathname } = useLocation()
   const leaf = usePaneCrumbValue()
   const stepper = usePaneStepperValue()
   const { project } = scope
   const top = scope.root ?? project
-  const crumbs = [group?.label ?? (top ? 'Home' : home), page && page !== group?.label ? page : undefined, leaf].filter(Boolean) as string[]
+  // The pages no sidebar item leads to: New project, and your own account's.
+  const outside = pathname === paths.newProject ? 'Projects' : pathname.startsWith('/settings/') ? 'Your account' : home
+  const crumbs = [group?.label ?? (top ? 'Home' : outside), page && page !== group?.label ? page : undefined, leaf].filter(Boolean) as string[]
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-divider pr-3 pl-5">
       {top ? (

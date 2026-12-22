@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { SkeletonRows } from '@/components/ui/skeleton'
@@ -166,17 +166,7 @@ export function DeploysList() {
 
       <Card aria-label="Deployments" className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
-          <label htmlFor="dl-search" className="sr-only">
-            Search deploys
-          </label>
-          <Input
-            id="dl-search"
-            type="search"
-            placeholder="Commit, message or target"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="max-w-[300px] flex-[1_1_220px]"
-          />
+          <SearchInput aria-label="Search deploys" placeholder="Commit, message or target" value={query} onChange={(e) => setQuery(e.target.value)} />
           <ToggleGroup type="single" variant="segment" size="sm" aria-label="Which deploys" value={which} onValueChange={(v) => v && setWhich(v)}>
             <ToggleGroupItem value="all">All</ToggleGroupItem>
             <ToggleGroupItem value="production">{environment === 'production' ? 'Production' : envLabel({ environment: 'production' } as Deployment, environment)}</ToggleGroupItem>

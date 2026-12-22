@@ -2,6 +2,7 @@ import type * as React from 'react'
 import { Link } from 'react-router'
 
 import { Button } from '@/components/ui/button'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { ApiError, errorMessage } from '@/lib/api'
 
 /**
@@ -24,7 +25,7 @@ export function DetailState({
     return (
       <>
         {crumb}
-        <p className="m-0 text-muted-foreground">Loading {what}…</p>
+        <PageSkeleton />
       </>
     )
   }

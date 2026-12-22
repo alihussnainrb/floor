@@ -29,7 +29,7 @@ import { toast } from '@/components/ui/toast'
 import { SkeletonRows } from '@/components/ui/skeleton'
 import { errorMessage, type TeamInvited, type TeamMember, type TeamRole } from '@/lib/api'
 import { useInviteToTeam, useRemoveFromTeam, useResendTeamInvite, useSetTeamRole, useTeam } from '@/lib/queries'
-import { formatWhen, initials } from '@/lib/utils'
+import { initials, whenIn } from '@/lib/utils'
 
 const ROLES: { value: TeamRole; label: string; blurb: string }[] = [
   { value: 'developer', label: 'Developer', blurb: 'Works on all the team’s projects.' },
@@ -135,9 +135,9 @@ function MemberRow({ m, you, owner }: { m: TeamMember; you: boolean; owner: bool
       </span>
       <span className="flex-[1_1_160px] text-[14px] text-muted-foreground">
         {m.status === 'invited'
-          ? `Invited ${formatWhen(m.created_at)}`
+          ? `Invited ${whenIn(m.created_at)}`
           : m.last_sign_in_at
-            ? `Signed in ${formatWhen(m.last_sign_in_at)}`
+            ? `Signed in ${whenIn(m.last_sign_in_at)}`
             : 'Hasn’t signed in yet'}
       </span>
       <span className="flex items-center gap-1.5">

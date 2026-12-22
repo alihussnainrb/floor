@@ -2496,6 +2496,10 @@ export const api = {
     const [owner, name] = repo.split('/')
     return request<GithubBranches>('GET', `/v1/github/repositories/${enc(owner ?? '')}/${enc(name ?? '')}/branches`)
   },
+  githubFloorToml: (repo: string, branch: string) => {
+    const [owner, name] = repo.split('/')
+    return request<GithubFloorToml>('GET', `/v1/github/repositories/${enc(owner ?? '')}/${enc(name ?? '')}/floor-toml?branch=${enc(branch)}`)
+  },
   linkRepo: (slug: string, body: { repository: string; production_branch: string }) =>
     request<LinkedRepo>('POST', `/v1/projects/${enc(slug)}/repos`, body),
   unlinkRepo: (slug: string, repository: string) =>
@@ -3132,6 +3136,28 @@ export interface GithubBranches {
   /** The default branch first, then the rest by name; at most 100. */
   branches: { name: string; floor_toml: boolean | null }[]
   more: boolean
+}
+
+/** A branch's `floor.toml` and what it deploys, for New project to fill itself in from. */
+export interface GithubFloorToml {
+  repository: string
+  branch: string
+  /** `floor.toml`, or in a folder (`backend/floor.toml`). */
+  path: string
+  text: string
+  /** The short name of the project it deploys to. */
+  project: string | null
+  targets: FloorTomlTarget[]
+  /** Why it couldn't be understood; a deploy would refuse it too. */
+  problem: string | null
+}
+
+export interface FloorTomlTarget {
+  name: string
+  kind: 'backend' | 'site' | 'app' | string
+  hostname: string | null
+  dir: string | null
+  memory_mb: number | null
 }
 
 export interface GithubRepository {

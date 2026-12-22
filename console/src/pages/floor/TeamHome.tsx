@@ -1,14 +1,21 @@
-import { PlusIcon, RocketIcon, SearchIcon } from 'lucide-react'
-import { envName } from '@/components/layout/ScopeSwitcher'
+import { BoxIcon, PlusIcon, RocketIcon } from 'lucide-react'
 import { useState } from 'react'
+import type * as React from 'react'
 import { Link, useSearchParams } from 'react-router'
 
-import { ProjectDot } from '@/components/layout/ScopeSwitcher'
+import { PageHeader } from '@/components/layout/PageHeader'
+import { RailSection } from '@/components/layout/Rail'
+import { ProjectDot, envName } from '@/components/layout/ScopeSwitcher'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { SearchInput } from '@/components/ui/search-input'
+import { Skeleton } from '@/components/ui/skeleton'
 import { type Project, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useAlerts, useDeployments, useDevices, useMe, useOrgs, useProjects, useSuperAdmin } from '@/lib/queries'
-import { cn, formatWhen, initials } from '@/lib/utils'
+import { cn, formatWhen, initials, plural } from '@/lib/utils'
+
+const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))] gap-3'
 
 /** A strip of the fleet: a segment per device (up to 18), online, waiting, then offline. */
 function Strip({ online, waiting, offline }: { online: number; waiting: number; offline: number }) {
@@ -68,11 +75,17 @@ function ProjectCard({ p, environments }: { p: Project; environments: Project[] 
         </span>
       </div>
       <div className="flex flex-col gap-2">
-        <span className="flex items-baseline gap-1.5">
-          <span className="text-[18px] font-semibold tracking-[-0.02em] text-ink tabular-nums">{online.toLocaleString()}</span>
-          <span className="text-faint tabular-nums">
-            {mine.length ? `of ${mine.length.toLocaleString()} devices online` : devices.isPending ? 'devices…' : 'devices yet'}
-          </span>
+        <span className="flex h-[27px] items-baseline gap-1.5 text-faint tabular-nums">
+          {mine.length ? (
+            <>
+              <span className="text-[18px] font-semibold tracking-[-0.02em] text-ink">{online.toLocaleString()}</span>
+              of {plural(mine.length, 'device')} online
+            </>
+          ) : devices.isPending ? (
+            <Skeleton className="my-auto h-4 w-32" />
+          ) : (
+            <span className="my-auto">No devices yet</span>
+          )}
         </span>
         <Strip online={online} waiting={waiting} offline={offline} />
       </div>
@@ -104,7 +117,44 @@ function ProjectCard({ p, environments }: { p: Project; environments: Project[] 
   )
 }
 
-/** The console's home (round 5D): a team's projects as cards, the teams beside them. */
+/** A card's shape while the projects load. */
+function CardSkeleton() {
+  return (
+    <div aria-hidden="true" className="flex flex-col gap-4 rounded-xl border border-border p-4">
+      <div className="flex items-center gap-3">
+        <Skeleton className="size-8 rounded-[9px]" />
+        <div className="flex flex-1 flex-col gap-2">
+          <Skeleton className="h-3.5 w-32" />
+          <Skeleton className="h-3 w-24" />
+        </div>
+      </div>
+      <Skeleton className="h-5 w-40" />
+      <Skeleton className="h-2 w-full" />
+      <Skeleton className="h-3.5 w-3/4" />
+      <Skeleton className="h-3 w-28" />
+    </div>
+  )
+}
+
+/** One team in the filter, with how many projects it has. */
+function TeamRow({ on, onClick, n, children }: { on: boolean; onClick: () => void; n: number; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cn(
+        '-mx-2 flex h-8 cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-2 text-left text-[13.5px] hover:bg-active',
+        on ? 'bg-active font-medium text-ink' : 'text-foreground',
+      )}
+    >
+      {children}
+      <span className="ml-auto text-[12.5px] font-normal text-faint tabular-nums">{n}</span>
+    </button>
+  )
+}
+
+/** The console's home: a team's projects as cards. A super admin, who sees every team's, filters them by team beside. */
 export function TeamHome() {
   const me = useMe()
   const projects = useProjects()
@@ -117,99 +167,102 @@ export function TeamHome() {
   const all = projects.data ?? []
   const roots = all.filter((p) => !p.parent)
   const query = q.trim().toLowerCase()
-  const list = roots.filter(
-    (p) => (!team || p.org === team) && (!query || p.name.toLowerCase().includes(query) || p.slug.includes(query)),
-  )
-  const teams = superAdmin
-    ? (orgs.data ?? []).map((o) => ({ slug: o.slug, name: o.name, n: roots.filter((p) => p.org === o.slug).length }))
-    : user?.org
-      ? [{ slug: user.org.slug, name: user.org.name, n: roots.filter((p) => p.org === user.org?.slug).length }]
-      : []
+  const list = roots.filter((p) => (!team || p.org === team) && (!query || p.name.toLowerCase().includes(query) || p.slug.includes(query)))
+  const teams = superAdmin ? (orgs.data ?? []).map((o) => ({ slug: o.slug, name: o.name, n: roots.filter((p) => p.org === o.slug).length })) : []
   const teamName = team ? (teams.find((t) => t.slug === team)?.name ?? team) : null
   const title = teamName ?? (user && !user.operator && user.customer ? (user.org?.name ?? 'Your team') : 'All projects')
+  // A search and a list of teams are for finding one among many.
+  const many = roots.length > 3 || q !== ''
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="m-0 text-[24px] font-semibold tracking-[-0.022em] text-ink">{title}</h1>
-        <span className="text-faint tabular-nums">{list.length}</span>
-        <span className="flex-1" />
-        <label className="flex h-8 w-[260px] items-center gap-2 rounded-lg border border-border bg-[color-mix(in_oklab,var(--ink)_2%,transparent)] px-2.5 text-faint">
-          <SearchIcon className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="sr-only">Search projects</span>
-          <input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search projects…"
-            className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-ink outline-none placeholder:text-faint"
-          />
-        </label>
-        <Button asChild>
-          <Link to={paths.newProject} className="no-underline">
-            <PlusIcon className="size-4" aria-hidden="true" />
-            New project
-          </Link>
-        </Button>
-      </div>
+      <PageHeader
+        title={title}
+        description={projects.data ? (roots.length ? plural(team ? list.length : roots.length, 'project') : undefined) : 'Loading projects…'}
+        actions={
+          <Button asChild>
+            <Link to={paths.newProject} className="no-underline">
+              <PlusIcon className="size-4" aria-hidden="true" />
+              New project
+            </Link>
+          </Button>
+        }
+      />
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
-        <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
+          {many ? <SearchInput aria-label="Search projects" placeholder="Search projects…" value={q} onChange={(e) => setQ(e.target.value)} className="flex-none sm:w-[320px]" /> : null}
           {projects.error ? (
-            <p className="m-0 text-destructive">{errorMessage(projects.error)}</p>
-          ) : projects.isPending ? (
-            <p className="m-0 text-muted-foreground">Loading projects…</p>
-          ) : list.length === 0 ? (
-            <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed border-border p-6">
-              <p className="m-0 text-subtle">{query || team ? 'No project matches.' : 'No projects yet. Each product gets one.'}</p>
-              <Button variant="secondary" size="sm" asChild>
-                <Link to={paths.newProject}>Make one</Link>
+            <Card className="items-start gap-3 p-6">
+              <h2 className="m-0 text-[17px] font-medium text-heading">The projects didn&apos;t load</h2>
+              <p className="m-0 text-muted-foreground" role="alert">
+                {errorMessage(projects.error)}
+              </p>
+              <Button variant="secondary" size="sm" onClick={() => void projects.refetch()}>
+                Try again
               </Button>
+            </Card>
+          ) : projects.isPending ? (
+            <div role="status" aria-label="Loading projects" className={GRID}>
+              <CardSkeleton />
+              <CardSkeleton />
+              <CardSkeleton />
             </div>
+          ) : list.length === 0 ? (
+            query || team ? (
+              <Card className="items-start gap-3 p-6">
+                <p className="m-0 text-muted-foreground">{query ? `No project matches “${q.trim()}”.` : `${teamName} has no projects yet.`}</p>
+                {query ? (
+                  <Button variant="secondary" size="sm" onClick={() => setQ('')}>
+                    Clear the search
+                  </Button>
+                ) : null}
+              </Card>
+            ) : (
+              <Card className="items-start gap-3 p-6">
+                <span className="grid size-10 place-items-center rounded-lg bg-muted text-muted-foreground" aria-hidden="true">
+                  <BoxIcon className="size-5" />
+                </span>
+                <h2 className="m-0 text-[17px] font-medium text-heading">Make your first project</h2>
+                <p className="m-0 max-w-[540px] text-muted-foreground">
+                  A project is one product: its devices, database, files, messages and deploys, kept apart from the others.
+                </p>
+                <Button asChild>
+                  <Link to={paths.newProject} className="no-underline">
+                    <PlusIcon className="size-4" aria-hidden="true" />
+                    New project
+                  </Link>
+                </Button>
+              </Card>
+            )
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))] gap-3">
+            <div className={GRID}>
               {list.map((p) => (
                 <ProjectCard key={p.id} p={p} environments={all.filter((e) => e.parent === p.slug)} />
               ))}
             </div>
           )}
         </div>
-        {teams.length ? (
-          <aside aria-labelledby="th-teams" className="flex flex-col rounded-xl border border-border px-4 pt-3 pb-1.5">
-            <h2 id="th-teams" className="m-0 mb-1 text-[13.5px] font-medium text-ink">
-              Teams
-            </h2>
-            <button
-              type="button"
-              onClick={() => setParams({})}
-              className={cn(
-                'flex h-9 cursor-pointer items-center gap-2.5 border-0 border-b border-divider bg-transparent p-0 text-left text-[13px] text-foreground hover:text-ink',
-                !team && 'font-medium text-ink',
-              )}
-            >
-              All teams
-              <span className="ml-auto text-[12px] text-faint tabular-nums">{roots.length}</span>
-            </button>
-            {teams.map((t) => (
-              <button
-                key={t.slug}
-                type="button"
-                onClick={() => setParams({ team: t.slug })}
-                className={cn(
-                  'flex h-9 cursor-pointer items-center gap-2.5 border-0 border-b border-divider bg-transparent p-0 text-left text-[13px] text-foreground last:border-b-0 hover:text-ink',
-                  team === t.slug && 'font-medium text-ink',
-                )}
-              >
-                <span
-                  aria-hidden="true"
-                  className="flex size-5 shrink-0 items-center justify-center rounded-[6px] bg-gradient-to-br from-[#3d8a55] to-[#2b6a3f] text-[9px] font-semibold text-white uppercase"
-                >
-                  {initials(t.name).slice(0, 2)}
-                </span>
-                <span className="truncate">{t.name}</span>
-                <span className="ml-auto text-[12px] text-faint tabular-nums">{t.n}</span>
-              </button>
-            ))}
+        {teams.length > 1 ? (
+          <aside aria-label="Teams" className="rail">
+            <RailSection title="Teams">
+              <div className="flex flex-col gap-0.5">
+                <TeamRow on={!team} onClick={() => setParams({})} n={roots.length}>
+                  All teams
+                </TeamRow>
+                {teams.map((t) => (
+                  <TeamRow key={t.slug} on={team === t.slug} onClick={() => setParams({ team: t.slug })} n={t.n}>
+                    <span
+                      aria-hidden="true"
+                      className="flex size-5 shrink-0 items-center justify-center rounded-[6px] bg-gradient-to-br from-[#3d8a55] to-[#2b6a3f] text-[9px] font-semibold text-white uppercase"
+                    >
+                      {initials(t.name).slice(0, 2)}
+                    </span>
+                    <span className="truncate">{t.name}</span>
+                  </TeamRow>
+                ))}
+              </div>
+            </RailSection>
           </aside>
         ) : null}
       </div>

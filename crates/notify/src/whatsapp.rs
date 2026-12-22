@@ -82,12 +82,14 @@ pub struct GraphError {
 }
 
 impl GraphError {
-    fn unreachable(e: &reqwest::Error) -> Self {
-        // reqwest's text has the URL; Floor never puts the token in a URL.
+    fn unreachable(e: reqwest::Error) -> Self {
+        // Without the URL: people read this on the provider's page, and it says nothing to them.
+        // With the cause: reqwest's own text is only "error sending request".
+        let why = anyhow::Error::from(e.without_url());
         Self {
             status: None,
             code: None,
-            message: format!("couldn't reach Meta's Graph API: {e}"),
+            message: format!("couldn't reach Meta's Graph API: {why:#}"),
             details: None,
         }
     }
@@ -143,7 +145,7 @@ async fn call(token: &str, req: reqwest::RequestBuilder) -> std::result::Result<
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| GraphError::unreachable(&e))?;
+        .map_err(|e| GraphError::unreachable(e))?;
     let status = res.status().as_u16();
     let body = res.text().await.unwrap_or_default();
     if (200..300).contains(&status) {
@@ -1145,7 +1147,7 @@ pub(crate) async fn download(
         .timeout(Duration::from_secs(120))
         .send()
         .await
-        .map_err(|e| fail(GraphError::unreachable(&e)))?;
+        .map_err(|e| fail(GraphError::unreachable(e)))?;
     if !res.status().is_success() {
         let status = res.status().as_u16();
         return Err(fail(GraphError {
@@ -1168,7 +1170,7 @@ pub(crate) async fn download(
                 bytes.extend_from_slice(&c);
             }
             Ok(None) => break,
-            Err(e) => return Err(fail(GraphError::unreachable(&e))),
+            Err(e) => return Err(fail(GraphError::unreachable(e))),
         }
     }
     Ok((bytes, meta["mime_type"].as_str().map(media::clean_mimetype)))

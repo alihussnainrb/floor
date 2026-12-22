@@ -11,7 +11,7 @@ import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { UiOutcome } from '@/lib/agent'
 import { FLOOR_COLOR, projectColor } from '@/lib/colors'
-import { BarTitle } from '@/lib/crumb'
+import { BarTitle, usePaneCrumbValue } from '@/lib/crumb'
 import { useMediaQuery } from '@/lib/media'
 import { type NavItem, activeGroup, homeGroups, projectGroups, under } from '@/lib/nav'
 import { pagesOf, resolvePage } from '@/lib/pages'
@@ -140,6 +140,7 @@ async function arrived(path: string) {
 
 export function AppShell() {
   const { slug, project, root, environments, missing } = useScopedProject()
+  const leaf = usePaneCrumbValue()
   const superAdmin = useSuperAdmin()
   const earlyAccess = useEarlyAccessOn(superAdmin === true)
   const { pathname } = useLocation()
@@ -255,7 +256,7 @@ export function AppShell() {
       <div className="flex min-h-screen flex-col">
         <MobileBar key={slug ?? 'floor'} scope={scope} page={at} onSearch={openPalette} assistant={assistantButton} />
         <div className={cn('@container/pane flex flex-1 flex-col px-4 pt-5 pb-12 sm:px-6', bleed && 'px-0 pt-0 pb-0 sm:px-0')}>
-          <BarTitle value={at?.label === 'Home' ? project?.name : at?.label}>{page}</BarTitle>
+          <BarTitle value={!at ? leaf : at.label === 'Home' ? project?.name : at.label}>{page}</BarTitle>
         </div>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
         {assistantSheet}

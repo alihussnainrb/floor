@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 import { projectColor } from '@/components/ProjectAvatar'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { SkeletonRows } from '@/components/ui/skeleton'
@@ -100,19 +100,15 @@ export function AuditTab() {
         </Button>
       </div>
       <form
-        className="flex flex-wrap gap-2.5"
+        className="flex flex-wrap items-center gap-2.5"
         onSubmit={(e) => {
           e.preventDefault()
           reset()
           setQ(draft.trim())
         }}
       >
-        <label htmlFor="sa-q" className="sr-only">
-          Search the audit log
-        </label>
-        <Input
-          id="sa-q"
-          type="search"
+        <SearchInput
+          aria-label="Search the audit log"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => {
@@ -122,9 +118,9 @@ export function AuditTab() {
             }
           }}
           placeholder="Search actions, targets, errors"
-          className="flex-[1_1_260px]"
         />
         <Select
+          pill
           aria-label="Actor"
           value={actor}
           onValueChange={(v) => {
@@ -135,6 +131,7 @@ export function AuditTab() {
           options={[{ value: '', label: 'Any actor' }, ...(actors.data ?? []).map((a) => ({ value: a, label: a }))]}
         />
         <Select
+          pill
           aria-label="Project"
           value={project}
           onValueChange={(v) => {
@@ -148,6 +145,7 @@ export function AuditTab() {
           ]}
         />
         <Select
+          pill
           aria-label="Result"
           value={result}
           onValueChange={(v) => {
@@ -162,6 +160,7 @@ export function AuditTab() {
           ]}
         />
         <Select
+          pill
           aria-label="Time range"
           value={days}
           onValueChange={(v) => {

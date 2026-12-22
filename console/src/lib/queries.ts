@@ -1366,7 +1366,6 @@ export function useEnvironmentDeploys(slugs: string[]) {
   return { repos, deploys }
 }
 
-/** The repositories the Floor GitHub App can read, for New project. */
 export function useGithubBranches(repo: string, enabled: boolean) {
   return useQuery({
     queryKey: ['deploys', 'github', 'branches', repo.toLowerCase()],
@@ -1376,6 +1375,17 @@ export function useGithubBranches(repo: string, enabled: boolean) {
   })
 }
 
+/** What a branch's floor.toml says; asked again only when the page is opened again. */
+export function useGithubFloorToml(repo: string, branch: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['deploys', 'github', 'floor-toml', repo.toLowerCase(), branch],
+    queryFn: () => api.githubFloorToml(repo, branch),
+    enabled: enabled && branch !== '',
+    retry: false,
+  })
+}
+
+/** The repositories the Floor GitHub App can read, for New project. */
 export function useGithubRepositories(enabled = true) {
   return useQuery({ queryKey: ['deploys', 'github', 'repositories'], queryFn: api.githubRepositories, enabled })
 }

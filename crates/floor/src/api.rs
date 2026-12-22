@@ -4401,6 +4401,38 @@ pub struct GithubBranch {
     pub floor_toml: Option<bool>,
 }
 
+/// What a branch's `floor.toml` says, for New project to fill itself in from
+/// (`GET /v1/github/repositories/{owner}/{name}/floor-toml?branch=main`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GithubFloorToml {
+    /// `owner/name`, as it was asked for.
+    pub repository: String,
+    pub branch: String,
+    /// Where the file is: `floor.toml`, or in a folder (`backend/floor.toml`).
+    pub path: String,
+    /// The file itself.
+    pub text: String,
+    /// The project it deploys to, by short name.
+    pub project: Option<String>,
+    /// What it deploys: the backend, then its sites, then its apps.
+    pub targets: Vec<FloorTomlTarget>,
+    /// Why the file couldn't be understood, when it couldn't; the deploy would refuse it too.
+    pub problem: Option<String>,
+}
+
+/// One thing a `floor.toml` deploys.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FloorTomlTarget {
+    pub name: String,
+    /// `backend`, `site` or `app`.
+    pub kind: String,
+    /// Where it answers: `lights.example.com`, or with a path (`lights.example.com/api`).
+    pub hostname: Option<String>,
+    /// The built files, for a site or an app.
+    pub dir: Option<String>,
+    pub memory_mb: Option<i64>,
+}
+
 /// A branch of a repository and the environment it deploys to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GithubRepoLink {
