@@ -9,14 +9,15 @@ config FLOOR_WIFI_PASSWORD
     default ""
 
 config FLOOR_URL
-    string "Floor's URL"
-    default "https://app.usefloor.dev"
+    string "Project's address"
+    default "https://sl.usefloor.dev"
     help
-        The URL Floor knows itself by: token assertions are signed for <url>/v1/devices/token.
+        https://<project>.usefloor.dev, or the public URL of a Floor you run yourself.
+        Token assertions are signed for <url>/v1/devices/token.
 
 config FLOOR_MQTT_URI
-    string "Floor's broker"
-    default "mqtts://app.usefloor.dev:8883"
+    string "MQTT broker"
+    default "mqtts://sl.usefloor.dev:8883"
     help
         mqtts://<host>:8883, or wss://<host>/mqtt where only HTTPS gets out.
 

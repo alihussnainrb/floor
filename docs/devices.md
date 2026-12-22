@@ -171,7 +171,7 @@ so nothing listens on it and no port is opened on its network.
 2. Floor rings the device on `<project>/<device>/connect/ring` (not retained):
 
    ```json
-   { "session": "01a2…", "ticket": "flx_…", "url": "https://app.usefloor.dev/v1/connect/agent",
+   { "session": "01a2…", "ticket": "flx_…", "url": "https://sl.usefloor.dev/v1/connect/agent",
      "kind": "shell", "cols": 120, "rows": 32, "expires_at": "2026-12-18T07:36:00Z" }
    ```
 

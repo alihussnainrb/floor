@@ -57,7 +57,7 @@ static char outbox[8192];           /* readings wait here until Floor has them *
 void floor_task(void)
 {
     floor_options_t opt = {0};
-    opt.url = "https://app.usefloor.dev";
+    opt.url = "https://sl.usefloor.dev";
     opt.project = "sl";
     opt.hardware_id = "SL-GW-0142";
     opt.claim_code = "K4M7-77Q2-X9AB";      /* from the label; NULL to wait for approval */
@@ -178,7 +178,7 @@ Every call returns `FLOOR_OK` (0) or a negative code; `floor_strerror` names it.
 | `FLOOR_ERR_TOO_BIG` | A buffer was too small: raise the matching `FLOOR_*_MAX` |
 | `FLOOR_ERR_STATE` | Not connected yet, or no token |
 
-`opt.url` must be Floor's public URL, the one it knows itself by: the device signs its token request for `<url>/v1/devices/token`.
+`opt.url` must be your project's address, `https://<project>.usefloor.dev`, or the public URL of a Floor you run yourself: the device signs its token request for `<url>/v1/devices/token`, so an IP address or another name is refused.
 
 ## Buffer sizes
 
@@ -206,7 +206,7 @@ FLOOR_PROJECT=sl FLOOR_HARDWARE_ID=SL-GW-0901 FLOOR_CLAIM_CODE=K4M7-77Q2-X9AB \
 
 Its readings wait in a file, so they survive a restart; `FLOOR_OUTBOX` says where.
 
-Without `libpaho-mqtt-dev`, configure with `-DFLOOR_FETCH_PAHO=ON` to download and build paho with the example. `FLOOR_URL` defaults to a Floor on your machine (`http://127.0.0.1:8080`), and `FLOOR_MQTT` to `tcp://127.0.0.1:1883`; use `ssl://<mqtt host>:8883` for a hosted Floor.
+Without `libpaho-mqtt-dev`, configure with `-DFLOOR_FETCH_PAHO=ON` to download and build paho with the example. `FLOOR_URL` defaults to a Floor on your machine (`http://127.0.0.1:8080`), and `FLOOR_MQTT` to `tcp://127.0.0.1:1883`; use `ssl://<project>.usefloor.dev:8883` on Floor's hosted service.
 
 ## Tests
 

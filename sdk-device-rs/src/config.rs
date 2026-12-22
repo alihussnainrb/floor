@@ -24,8 +24,9 @@ pub struct Config {
 }
 
 impl Config {
-    /// `url` is Floor's public URL (`https://app.usefloor.dev`): the device signs its assertions for
-    /// `<url>/v1/devices/token`, so it must be the URL Floor knows itself by.
+    /// `url` is the project's address (`https://sl.usefloor.dev`), or the public URL of a Floor you
+    /// run yourself. The device signs its assertions for `<url>/v1/devices/token`, so an address
+    /// Floor doesn't know (an IP, a second name) is refused.
     pub fn new(
         url: impl Into<String>,
         project: impl Into<String>,
@@ -241,7 +242,7 @@ pub(crate) enum Endpoint {
         host: String,
         port: u16,
     },
-    /// MQTT over WebSocket: the whole URL, e.g. `wss://app.usefloor.dev:443/mqtt`.
+    /// MQTT over WebSocket: the whole URL, e.g. `wss://sl.usefloor.dev:443/mqtt`.
     Ws {
         url: String,
         port: u16,
@@ -290,14 +291,14 @@ mod tests {
 
     #[test]
     fn mqtt_follows_floors_url() {
-        let c = Config::new("https://app.usefloor.dev/", "sl", "GW-1");
-        assert_eq!(c.url, "https://app.usefloor.dev");
-        assert_eq!(c.token_url(), "https://app.usefloor.dev/v1/devices/token");
+        let c = Config::new("https://sl.usefloor.dev/", "sl", "GW-1");
+        assert_eq!(c.url, "https://sl.usefloor.dev");
+        assert_eq!(c.token_url(), "https://sl.usefloor.dev/v1/devices/token");
         assert_eq!(c.prefix(), "sl/GW-1/");
         assert_eq!(
             c.mqtt_endpoint().unwrap(),
             Endpoint::Tls {
-                host: "app.usefloor.dev".into(),
+                host: "sl.usefloor.dev".into(),
                 port: 8883
             }
         );
@@ -320,11 +321,11 @@ mod tests {
         assert!(c.clone().mqtt("mqtts://x").mqtt_endpoint().is_ok());
         assert_eq!(
             c.clone()
-                .mqtt("wss://app.usefloor.dev/mqtt")
+                .mqtt("wss://sl.usefloor.dev/mqtt")
                 .mqtt_endpoint()
                 .unwrap(),
             Endpoint::Wss {
-                url: "wss://app.usefloor.dev:443/mqtt".into(),
+                url: "wss://sl.usefloor.dev:443/mqtt".into(),
                 port: 443
             }
         );
@@ -340,7 +341,7 @@ mod tests {
         );
         assert!(c.clone().mqtt("gopher://x").validate().is_err());
         assert!(
-            Config::new("app.usefloor.dev", "sl", "GW-1")
+            Config::new("sl.usefloor.dev", "sl", "GW-1")
                 .validate()
                 .is_err()
         );

@@ -10,7 +10,7 @@ Both live in Floor's repository and aren't in the ESP Component Registry or the 
 ## Before you start
 
 - **A claim code** from **Fleet › Provisioning**, or none, to let the device in by hand ([Devices and MQTT](/docs/services/devices-and-mqtt)).
-- **Floor's address,** such as `https://app.usefloor.dev`, and its broker at `mqtts://app.usefloor.dev:8883`. Where the network only lets HTTPS out, use `wss://app.usefloor.dev/mqtt` for the broker.
+- **Your project's address,** `https://sl.usefloor.dev` for a project named `sl`, and its broker at `mqtts://sl.usefloor.dev:8883`. If you run Floor yourself, use its public URL. Where the network only lets HTTPS out, use `wss://sl.usefloor.dev/mqtt` for the broker.
 
 ## ESP-IDF
 
@@ -46,7 +46,7 @@ void floor_task(void *arg)
     floor_esp_time_sync("pool.ntp.org", 30000);      /* Floor checks the device's clock */
 
     floor_options_t o = {
-        .url = "https://app.usefloor.dev",
+        .url = "https://sl.usefloor.dev",
         .project = "sl",
         .hardware_id = "SL-SN-0142",
         .claim_code = "K4M7-77Q2-X9AB",
@@ -56,7 +56,7 @@ void floor_task(void *arg)
         .on_config = on_config,
     };
     o.signer = floor_mbedtls_signer(&key);
-    ESP_ERROR_CHECK(floor_esp_init(&esp, &o, "mqtts://app.usefloor.dev:8883") == FLOOR_OK ? ESP_OK : ESP_FAIL);
+    ESP_ERROR_CHECK(floor_esp_init(&esp, &o, "mqtts://sl.usefloor.dev:8883") == FLOOR_OK ? ESP_OK : ESP_FAIL);
     floor_init(&dev, &o);
     floor_outbox_init(&dev, outbox, sizeof outbox);
 
@@ -97,7 +97,7 @@ Install the zip with **Sketch › Include Library › Add .ZIP Library**. Then:
 #include <WiFi.h>
 #include <FloorDevice.h>
 
-FloorDevice device("https://app.usefloor.dev", "mqtts://app.usefloor.dev:8883", "sl");
+FloorDevice device("https://sl.usefloor.dev", "mqtts://sl.usefloor.dev:8883", "sl");
 
 void setup() {
   Serial.begin(115200);

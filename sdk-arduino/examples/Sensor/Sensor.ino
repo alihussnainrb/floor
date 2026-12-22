@@ -7,7 +7,7 @@
 const char *WIFI_SSID = "your-network";
 const char *WIFI_PASSWORD = "your-password";
 
-FloorDevice device("https://app.usefloor.dev", "mqtts://app.usefloor.dev:8883", "sl");
+FloorDevice device("https://sl.usefloor.dev", "mqtts://sl.usefloor.dev:8883", "sl");
 
 int intervalS = 10;
 uint32_t nextReading = 0, nextHealth = 0;

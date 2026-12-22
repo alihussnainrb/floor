@@ -30,7 +30,7 @@ async fn main() -> floor_device::Result<()> {
     let (key, _) = DeviceKey::load_or_create("/var/lib/floor/device.key")?;
 
     let device = Device::new(
-        Config::new("https://app.usefloor.dev", "sl", "SL-GW-0142")
+        Config::new("https://sl.usefloor.dev", "sl", "SL-GW-0142")
             .claim_code("K4M7-77Q2-X9AB")      // from the label; leave it out to wait for approval
             .kind("sl-gateway")
             .firmware_version("3.0.11")
@@ -128,7 +128,7 @@ With the crate's `connect` feature, a person on your team can open a shell on th
 ```rust
 use floor_device::ConnectPolicy;
 
-Config::new("https://app.usefloor.dev", "sl", "SL-GW-0142")
+Config::new("https://sl.usefloor.dev", "sl", "SL-GW-0142")
     .connect(ConnectPolicy::shell("/usr/sbin/runuser").args(["-l", "floor"]).max_sessions(2))
 ```
 
@@ -144,7 +144,7 @@ use serde_json::json;
 
 let mut gw = Gateway::new("/var/lib/floor/keys");    // one key file per device, made on first add
 for node in ["SL-SW-0001", "SL-SW-0002"] {
-    gw.add(Config::new("https://app.usefloor.dev", "sl", node).kind("sl-switch")).await?;
+    gw.add(Config::new("https://sl.usefloor.dev", "sl", node).kind("sl-switch")).await?;
 }
 
 // Publish as one of them:
@@ -180,7 +180,7 @@ A device added without a claim code waits for approval, sending `Event::Waiting`
 | `Reading(reason)` | A reading that isn't a JSON object, or is over 64 KiB |
 | `Api { status, code, message }` | Any other answer from Floor |
 
-The URL must be Floor's public URL, the one it knows itself by, because the device signs its token request for `<url>/v1/devices/token`. The device's clock must be within a minute of Floor's.
+The URL must be your project's address, `https://<project>.usefloor.dev`, or the public URL of a Floor you run yourself. The device signs its token request for `<url>/v1/devices/token`, so an IP address or another name is refused. The device's clock must be within a minute of Floor's.
 
 ## Examples and tests
 

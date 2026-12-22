@@ -4,7 +4,7 @@
  *     #include <WiFi.h>
  *     #include <FloorDevice.h>
  *
- *     FloorDevice device("https://app.usefloor.dev", "mqtts://app.usefloor.dev:8883", "sl");
+ *     FloorDevice device("https://sl.usefloor.dev", "mqtts://sl.usefloor.dev:8883", "sl");
  *
  *     void setup() {
  *       WiFi.begin("ssid", "password");
@@ -88,7 +88,8 @@ private:
 
 class FloorDevice {
 public:
-    /* `url` is Floor's public URL; `mqttUri` its broker ("mqtts://<host>:8883", or
+    /* `url` is the project's address ("https://<project>.usefloor.dev"), or the public URL of a
+     * Floor you run yourself; `mqttUri` the broker there ("mqtts://<host>:8883", or
      * "wss://<host>/mqtt" where only HTTPS gets out); `hardwareId` nullptr for ESP32-<MAC>. */
     FloorDevice(const char *url, const char *mqttUri, const char *project,
                 const char *hardwareId = nullptr);

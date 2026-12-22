@@ -9,7 +9,7 @@ use serde_json::json;
 
 let (key, _) = DeviceKey::load_or_create("/var/lib/floor/device.key")?;
 let device = Device::new(
-    Config::new("https://app.usefloor.dev", "sl", "SL-GW-0142")
+    Config::new("https://sl.usefloor.dev", "sl", "SL-GW-0142")
         .claim_code("K4M7-77Q2-X9AB")
         .kind("sl-gateway")
         .outbox(Outbox::new().spool("/var/lib/floor/outbox")),

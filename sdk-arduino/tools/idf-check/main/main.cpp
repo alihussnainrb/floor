@@ -1,7 +1,7 @@
 // The Sensor sketch's use of the library, without Arduino's own functions.
 #include <FloorDevice.h>
 #include <stdio.h>
-static FloorDevice device("https://app.usefloor.dev", "mqtts://app.usefloor.dev:8883", "sl");
+static FloorDevice device("https://sl.usefloor.dev", "mqtts://sl.usefloor.dev:8883", "sl");
 static int intervalS = 10;
 extern "C" void app_main(void) {
   device.claimCode("K4M7").kind("sl-sensor").firmwareVersion("1.0.0").outbox(8192).subscribe("app/display");
