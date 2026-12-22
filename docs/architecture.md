@@ -21,7 +21,7 @@ Products stay on their current servers until Floor is ready for them, then move 
                    │      │      │       │      │       │
               Postgres  Valkey  MediaMTX  S3 (R2 / Garage)
             (Timescale,                    │
-             PostGIS,          ai worker (Rust + ONNX)
+             PostGIS,
              pgvector)
 ```
 
@@ -258,7 +258,7 @@ Operators sign in with their Floor account (email and password); the floord admi
 | 6 | `runtime`: workers as WASI 0.2 components on Wasmtime embedded in floord (chosen over Spin): `inlights:floor` WIT (log, KV, config and secrets, realtime, queues, a jobs export), `floor-sdk` for Rust, HTTP through gateway `worker` routes, queue and cron jobs, memory, time and concurrency limits, private addresses refused for outbound HTTP, numbered versions with hot swap and rollback, `floor deploy` from `floor.toml`, invocations and logs kept 7 days | Done; retired 2026-11-16 (product code runs as framework backends, [framework.md](framework.md)) |
 | 7a | `media`: cameras over MediaMTX, viewer leases that make on-demand cameras push only while watched (through each device's `media.push` desired config), read-only viewer tokens for WHEP, MediaMTX locked to Floor tokens, live status and bitrate, snapshots through ffmpeg, recording uploaded to blob storage with retention ([docs/media.md](media.md)) | Done |
 | 7b | `releases`: firmware and edge models signed in CI with P-256 keys registered per project, uploaded straight to blob storage and verified by Floor (size, SHA-256, signature), rolled out to a device type on stable or beta in rings with soak, auto-pause on a failure share and per-device timeouts, retained offers on `ota` and progress on `ota/status` ([docs/releases.md](releases.md)) | Done |
-| 7c | `ai`: an LLM gateway on Rig (Claude by default, any OpenAI-compatible endpoint; project or platform keys, refusal fallbacks, effort) and OCR in a separate `floor-ai` worker (PaddleOCR models on ONNX Runtime), with per-request usage and monthly limits ([docs/ai.md](ai.md)) | Done |
+| 7c | `ai`: an LLM gateway on Rig (Claude by default, any OpenAI-compatible endpoint; project or platform keys, refusal fallbacks, effort), with per-request usage and monthly limits ([docs/ai.md](ai.md)) | Done |
 | 8a | Console screens for Workers, Media (live viewing over WHEP with viewer leases) and Releases (rollouts, signing keys) | Done |
 | 8b | `ops`: the audit log of every API change, logs (VictoriaLogs, with floord and workers shipping their own lines) and metrics (VictoriaMetrics, node-exporter, platform state gauges) read through floord, PromQL alert rules sent through Floor's messaging and webhooks, Settings with the admin token switch; console Observability and Settings ([docs/observability.md](observability.md)) | Done |
 | 8c | The first product on Floor (street-lights) | Deferred |

@@ -310,7 +310,7 @@ impl Default for AlertsConfig {
     }
 }
 
-/// Hosted models (through Rig) and OCR (the floor-ai worker) for projects.
+/// Hosted models (through Rig) for projects.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct AiConfig {
@@ -332,10 +332,6 @@ pub struct AiConfig {
     /// `max_tokens`). Models that always reason, such as SubQ Savant, want more than the default;
     /// some older OpenAI-compatible ones refuse more than about 16,000.
     pub assistant_max_tokens: u64,
-    /// The floor-ai worker, e.g. `http://127.0.0.1:8090`; unset turns OCR off.
-    pub ocr_url: Option<String>,
-    /// The token the worker expects (its FLOOR_AI_TOKEN).
-    pub ocr_token: Option<Redacted>,
 }
 
 impl Default for AiConfig {
@@ -348,8 +344,6 @@ impl Default for AiConfig {
             default_model: "claude-opus-5-5".into(),
             fallbacks: true,
             assistant_max_tokens: 16_000,
-            ocr_url: None,
-            ocr_token: None,
         }
     }
 }

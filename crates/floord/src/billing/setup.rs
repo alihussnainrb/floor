@@ -98,7 +98,7 @@ pub async fn run(
         )
     };
     println!(
-        "\nTo do by hand in {vendors}:{approval}\n  - Checkout > Checkout settings > Default payment link: {}/billing",
+        "\nTo do by hand in {vendors}:{approval}\n  - Checkout > Checkout settings > Default payment link: {}/billing\n    (only if it has none: when another product in this account set it, leave it)",
         url.trim_end_matches('/')
     );
     Ok(())

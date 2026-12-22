@@ -8,7 +8,7 @@ apps (browsers). It covers:
 - realtime;
 - WhatsApp, email and push messages;
 - device config and commands;
-- AI chat and OCR;
+- AI chat;
 - camera leases;
 - calling workers;
 - signing users in, and checking Floor's tokens and webhooks.

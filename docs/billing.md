@@ -124,7 +124,10 @@ live account also has to pass Paddle's checks of the business before it can take
    Without `--env-file` it prints the settings instead.
 3. In Paddle, Checkout > Checkout settings, set the default payment link to
    `<public_url>/billing`. Paddle makes no transactions without one, and it's where the links in
-   its emails go. For the live account, first add the domain under Website approval.
+   its emails go. If the account already has one, for another product, leave it: Floor's checkout
+   opens on its own page and doesn't use it, but that product's links do. Paddle's emails to Floor's
+   customers then link to that product, so a live account of its own is better for Floor. For the
+   live account, first add the domain under Website approval.
 4. `[server] hosted = true` in floord.toml, if it isn't yet, and restart floord.
 
 The settings, as floord.toml has them (floord.env: `FLOORD_BILLING__PADDLE__API_KEY` and so on):

@@ -18,7 +18,7 @@ Every handler gets `cx: Cx` first. It's the handle to the caller, the project's 
 | `secret(name)` | A project secret |
 | `notify(Notification::…)` | Email, SMS or push |
 | `upload_url(Upload::…)`, `download_url(key, expires)`, `delete_blob(key)` | Files in blob storage |
-| `chat(Chat::…)`, `ocr(image)` | Floor's AI module |
+| `chat(Chat::…)` | Floor's AI module |
 
 **When a call fails,** Floor refused it or couldn't do it: the error is `Error::Floor`, and a route that returns it with `?` answers 502.
 
@@ -211,13 +211,9 @@ Ask a model through Floor, under the project's key, limits and usage log:
 ```rust
 let answer = cx.chat(Chat::new(format!("Summarise these visits: {list}")).system("Be brief.")).await?;
 let summary = answer.text;
-
-let read = cx.ocr(jpeg_bytes).await?;
-let plate = read.lines.first().map(|l| l.text.clone());
 ```
 
 - **`Chat`** starts with one user message; add turns with `.user(…)` and `.assistant(…)`, and set `.system(…)`, `.model(…)` and `.max_tokens(…)`. Without a model, Floor's default answers. The answer has `text`, `model` and `stop_reason`.
-- **`ocr`** reads text in a JPEG or PNG. It gives `text` (lines joined with newlines) and `lines`, each with `text`, `confidence` and its `box` in pixels.
 
 See [AI](/docs/services/ai).
 
