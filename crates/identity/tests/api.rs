@@ -497,3 +497,166 @@ async fn repeated_wrong_passwords_are_throttled(db: PgPool) {
     let (status, body) = login(&app, "target@example.com", "not the password").await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
 }
+
+/// `team_role` makes an account a console one, in its team, and takes that away again.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_team_role_lets_an_account_use_the_console(db: PgPool) {
+    let app = app(db.clone());
+    let password = "a long password for tests";
+    let user = |email: &str, extra: Value| {
+        let mut body = json!({ "email": email, "name": "Omar", "password": password });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+    for wrong in [
+        json!({ "team_role": "owner" }),
+        json!({ "team_role": "boss", "org": "floor" }),
+    ] {
+        let (status, body) = call(
+            &app,
+            Method::POST,
+            "/users",
+            Some(ADMIN),
+            Some(user("omar@floor.example.com", wrong)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let (status, omar) = call(
+        &app,
+        Method::POST,
+        "/users",
+        Some(ADMIN),
+        Some(user(
+            "omar@floor.example.com",
+            json!({ "team_role": "owner", "org": "floor" }),
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{omar}");
+    assert_eq!(
+        (omar["customer"].as_bool(), omar["team_role"].as_str()),
+        (Some(true), Some("owner"))
+    );
+    let path = format!("/users/{}", omar["id"].as_str().unwrap());
+    let (status, body) = login(&app, "omar@floor.example.com", password).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let session = body["token"].as_str().unwrap().to_owned();
+    let (status, _) = call(&app, Method::GET, "/team", Some(&session), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Something else about them changes: the console stays.
+    let (status, body) = call(
+        &app,
+        Method::PATCH,
+        &path,
+        Some(ADMIN),
+        Some(json!({ "name": "Omar K" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["team_role"], "owner");
+
+    // `null` takes it away, and signs them out.
+    let (status, body) = call(
+        &app,
+        Method::PATCH,
+        &path,
+        Some(ADMIN),
+        Some(json!({ "team_role": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["customer"].as_bool(), &body["team_role"]),
+        (Some(false), &Value::Null)
+    );
+    let (status, _) = call(&app, Method::GET, "/team", Some(&session), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Invites carry it too; the old operator flag is refused there as well.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/invites",
+        Some(ADMIN),
+        Some(json!({ "email": "sam@floor.example.com", "name": "Sam", "operator": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/invites",
+        Some(ADMIN),
+        Some(json!({
+            "email": "sam@floor.example.com", "name": "Sam", "org": "floor", "team_role": "developer"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["user"]["team_role"], "developer");
+}
+
+/// Floor's own team reads the repositories Floor's GitHub App sees and Floor's email relay;
+/// another team doesn't.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn floors_own_team_reaches_its_github_and_email(db: PgPool) {
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap(),
+        "http://floor.test",
+    );
+    let ok = || axum::routing::get(async || "ok");
+    let app = app(db.clone()).merge(
+        Router::new()
+            .route("/github/repositories", ok())
+            .route("/email/domains", ok())
+            .route("/emails", ok())
+            .route("/gateway/routes", ok())
+            .layer(axum::middleware::from_fn_with_state(
+                identity,
+                require_operator,
+            )),
+    );
+    sqlx::query(
+        "INSERT INTO identity.orgs (id, slug, name) VALUES (gen_random_uuid(), 'kestrel', 'Kestrel')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let password = "a long password for tests";
+    for (org, floors) in [("floor", true), ("kestrel", false)] {
+        let email = format!("dev@{org}.example.com");
+        let (status, body) = call(
+            &app,
+            Method::POST,
+            "/users",
+            Some(ADMIN),
+            Some(json!({
+                "email": email, "name": "Dev", "password": password, "org": org, "team_role": "developer"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let (_, body) = login(&app, &email, password).await;
+        let session = body["token"].as_str().unwrap().to_owned();
+        for (path, open) in [
+            ("/github/repositories", floors),
+            ("/email/domains", floors),
+            ("/emails", false),
+            ("/gateway/routes", false),
+        ] {
+            let (status, _) = call(&app, Method::GET, path, Some(&session), None).await;
+            let want = if open {
+                StatusCode::OK
+            } else {
+                StatusCode::FORBIDDEN
+            };
+            assert_eq!(status, want, "{org} {path}");
+        }
+    }
+}

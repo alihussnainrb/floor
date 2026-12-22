@@ -387,3 +387,300 @@ async fn first_super_user_signs_in_with_a_second_factor(db: PgPool) {
     let (status, _) = call(&app, Method::GET, "/admin/superusers", Some(&session), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+const EMAIL: &str = "ali@floor.example.com";
+
+/// A super user with a password and no second factor yet, as the installer makes one.
+async fn installed(db: &PgPool, email: &str) -> uuid::Uuid {
+    assert!(
+        floor_identity::superusers::install(db, email, "Ali", PASSWORD.into())
+            .await
+            .unwrap()
+    );
+    sqlx::query_scalar("SELECT id FROM identity.superusers WHERE email = $1")
+        .bind(email)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+/// Signs in with the password: the session's token and what it needs next.
+async fn sign_in(app: &Router, email: &str) -> (String, String) {
+    let (status, body) = call(
+        app,
+        Method::POST,
+        "/admin/sign-in",
+        None,
+        Some(json!({ "email": email, "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    (
+        body["token"].as_str().unwrap().to_owned(),
+        body["next"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn set_up(app: &Router, session: &str) -> (StatusCode, String) {
+    let (status, body) = call(
+        app,
+        Method::POST,
+        "/admin/mfa/totp/setup",
+        Some(session),
+        None,
+    )
+    .await;
+    (
+        status,
+        body["secret"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+async fn try_code(app: &Router, how: &str, session: &str, code: String) -> StatusCode {
+    call(
+        app,
+        Method::POST,
+        &format!("/admin/mfa/totp{how}"),
+        Some(session),
+        Some(json!({ "code": code })),
+    )
+    .await
+    .0
+}
+
+/// Codes work once: lets a test use this half minute's again.
+async fn forget_last_step(db: &PgPool) {
+    sqlx::query("UPDATE identity.superusers SET totp_last_step = NULL")
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+/// A new authenticator app takes over only once a code from it checks out.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_unfinished_set_up_leaves_the_old_authenticator_on(db: PgPool) {
+    let app = app(db.clone());
+    installed(&db, EMAIL).await;
+    let (session, next) = sign_in(&app, EMAIL).await;
+    assert_eq!(next, "setup_totp");
+    let (_, old) = set_up(&app, &session).await;
+    assert_eq!(
+        try_code(&app, "/confirm", &session, code(&old, 0)).await,
+        StatusCode::OK
+    );
+
+    // Starts on a new phone, and never finishes: the password still isn't enough.
+    let (status, new) = set_up(&app, &session).await;
+    assert_eq!(status, StatusCode::OK);
+    let (pending, next) = sign_in(&app, EMAIL).await;
+    assert_eq!(next, "totp");
+    assert_eq!(set_up(&app, &pending).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        try_code(&app, "/confirm", &pending, code(&new, 0)).await,
+        StatusCode::FORBIDDEN
+    );
+    forget_last_step(&db).await;
+    assert_eq!(
+        try_code(&app, "", &pending, code(&new, 0)).await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        try_code(&app, "", &pending, code(&old, 0)).await,
+        StatusCode::OK
+    );
+
+    // Finishing it swaps them.
+    assert_eq!(
+        try_code(&app, "/confirm", &session, code(&new, 0)).await,
+        StatusCode::OK
+    );
+    let (pending, _) = sign_in(&app, EMAIL).await;
+    forget_last_step(&db).await;
+    assert_eq!(
+        try_code(&app, "", &pending, code(&old, 0)).await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        try_code(&app, "", &pending, code(&new, 0)).await,
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_code_works_once_even_at_the_same_moment(db: PgPool) {
+    let app = app(db.clone());
+    installed(&db, EMAIL).await;
+    let (session, _) = sign_in(&app, EMAIL).await;
+    let (_, secret) = set_up(&app, &session).await;
+    assert_eq!(
+        try_code(&app, "/confirm", &session, code(&secret, 0)).await,
+        StatusCode::OK
+    );
+    let (a, _) = sign_in(&app, EMAIL).await;
+    let (b, _) = sign_in(&app, EMAIL).await;
+    forget_last_step(&db).await;
+    let now = code(&secret, 0);
+    let (a, b) = tokio::join!(
+        try_code(&app, "", &a, now.clone()),
+        try_code(&app, "", &b, now)
+    );
+    let mut both = [a, b];
+    both.sort();
+    assert_eq!(both, [StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY]);
+}
+
+/// Someone copied from an operator with a passkey and no authenticator app: the password alone
+/// doesn't let them (or whoever has it) add one.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_account_with_a_passkey_finishes_with_it(db: PgPool) {
+    let app = app(db.clone());
+    let id = installed(&db, EMAIL).await;
+    sqlx::query(
+        "INSERT INTO identity.superuser_passkeys (id, superuser_id, credential_id, public_key, name)
+         VALUES ($1, $2, 'cred', 'key', 'Laptop')",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(id)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let (pending, next) = sign_in(&app, EMAIL).await;
+    assert_eq!(next, "passkey");
+    assert_eq!(set_up(&app, &pending).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        try_code(&app, "/confirm", &pending, "123456".into()).await,
+        StatusCode::FORBIDDEN
+    );
+    let (status, _) = call(&app, Method::GET, "/admin/superusers", Some(&pending), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A new password doesn't change that; forgetting the passkey, on the server, does.
+    for (forget, next) in [(false, "passkey"), (true, "setup_totp")] {
+        let made = floor_identity::superusers::recover(&db, EMAIL, None, forget)
+            .await
+            .unwrap();
+        assert!(!made.created);
+        let token = made.path.strip_prefix("/admin/welcome#").unwrap();
+        let (status, body) = call(
+            &app,
+            Method::POST,
+            "/admin/links/redeem",
+            None,
+            Some(json!({ "token": token, "password": PASSWORD })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["next"], next);
+        // Either way, who was signed in before isn't any more.
+        let (status, _) = call(&app, Method::GET, "/admin/me", Some(&pending), None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+}
+
+/// `floord superuser`: adding someone, letting a disabled one back in, the installer's way.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_server_can_always_make_a_way_in(db: PgPool) {
+    use floor_identity::superusers::{install, recover};
+    let app = app(db.clone());
+    // Someone new needs a name.
+    assert!(recover(&db, EMAIL, None, false).await.is_err());
+    let made = recover(&db, " Ali@Floor.example.com ", Some("Ali"), false)
+        .await
+        .unwrap();
+    assert!(made.created);
+    let token = made.path.strip_prefix("/admin/welcome#").unwrap();
+    let (status, info) = call(
+        &app,
+        Method::POST,
+        "/admin/links/info",
+        None,
+        Some(json!({ "token": token })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{info}");
+    assert_eq!(
+        (info["email"].as_str(), info["kind"].as_str()),
+        (Some(EMAIL), Some("invite"))
+    );
+
+    // The installer leaves someone who's there already as they are.
+    assert!(
+        !install(&db, EMAIL, "Someone", PASSWORD.into())
+            .await
+            .unwrap()
+    );
+    assert!(
+        install(&db, "sara@floor.example.com", "Sara", "short".into())
+            .await
+            .is_err()
+    );
+    let sara = installed(&db, "sara@floor.example.com").await;
+
+    // Disabled: turned back on, with a link to a new password.
+    sqlx::query("UPDATE identity.superusers SET status = 'disabled' WHERE id = $1")
+        .bind(sara)
+        .execute(&db)
+        .await
+        .unwrap();
+    let back = recover(&db, "sara@floor.example.com", None, false)
+        .await
+        .unwrap();
+    assert!(!back.created);
+    assert_eq!(
+        sign_in(&app, "sara@floor.example.com").await.1,
+        "setup_totp"
+    );
+}
+
+/// Another super user resets a lost phone; nobody resets their own that way.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_super_user_resets_anothers_authenticator(db: PgPool) {
+    let app = app(db.clone());
+    let sara_email = "sara@floor.example.com";
+    let ali = installed(&db, EMAIL).await;
+    let sara = installed(&db, sara_email).await;
+    let mut sessions = Vec::new();
+    for email in [EMAIL, sara_email] {
+        let (session, _) = sign_in(&app, email).await;
+        let (_, secret) = set_up(&app, &session).await;
+        assert_eq!(
+            try_code(&app, "/confirm", &session, code(&secret, 0)).await,
+            StatusCode::OK
+        );
+        sessions.push(session);
+    }
+    let reset = |id: uuid::Uuid, how: Option<Value>| {
+        let (app, session) = (app.clone(), sessions[0].clone());
+        async move {
+            call(
+                &app,
+                Method::POST,
+                &format!("/admin/superusers/{id}/reset"),
+                Some(&session),
+                how,
+            )
+            .await
+        }
+    };
+    let forget = Some(json!({ "forget_authenticator": true }));
+    let (status, _) = reset(ali, forget.clone()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // A password link alone leaves her authenticator app, and her session, on.
+    let (status, body) = reset(sara, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(sign_in(&app, sara_email).await.1, "totp");
+    let me = async |session: &str| {
+        call(&app, Method::GET, "/admin/me", Some(session), None)
+            .await
+            .0
+    };
+    assert_eq!(me(&sessions[1]).await, StatusCode::OK);
+
+    let (status, body) = reset(sara, forget).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(link_token(&body).starts_with("fsk_"));
+    assert_eq!(me(&sessions[1]).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in(&app, sara_email).await.1, "setup_totp");
+}

@@ -216,6 +216,9 @@ pub enum Reach<'a> {
     /// A route of `area` outside any one project that customers may use too (their account,
     /// their team, listing and making projects).
     Shared { area: Area },
+    /// A route of `area` outside any one project that Floor's own team may use too, for its
+    /// projects: what Floor's GitHub App reads, and Floor's email relay.
+    FloorTeam { area: Area },
 }
 
 impl<'a> Reach<'a> {
@@ -256,6 +259,7 @@ fn reaches(
         Reach::Any => return Ok(()),
         Reach::To { area, project } => (area, project, false),
         Reach::Shared { area } => (area, None, true),
+        Reach::FloorTeam { area } => (area, None, false),
     };
     match areas {
         Some(areas) => match areas.get(&area) {
@@ -432,7 +436,8 @@ async fn member(
         // The MCP server and the console's assistant: every call they then make is checked
         // again with the same token, so a customer reaches only their team's projects there too.
         Reach::Any => Ok(principal),
-        Reach::To { project: None, .. } => Err(Error::forbidden(
+        Reach::FloorTeam { .. } if in_floor_team(state, &principal).await? => Ok(principal),
+        Reach::FloorTeam { .. } | Reach::To { project: None, .. } => Err(Error::forbidden(
             "this part of Floor is for Floor's super admins",
         )),
     }
@@ -456,6 +461,32 @@ pub fn member_path(path: &str) -> bool {
         || path.starts_with("/team/")
         || path.starts_with("/access-tokens/")
         || path.starts_with("/auth/cli/")
+}
+
+/// Floor-wide routes Floor's own team uses for its projects: picking a repository Floor's GitHub
+/// App reads, and the email relay's domains.
+fn floor_team_path(path: &str) -> bool {
+    let path = path.strip_prefix("/v1").unwrap_or(path);
+    ["/github/repositories", "/email"].iter().any(|p| {
+        path.strip_prefix(p)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+/// Whether this customer is in Floor's own team (`floor`), the people who run this Floor.
+pub async fn in_floor_team(state: &IdentityState, p: &Principal) -> Result<bool, Error> {
+    let Principal::Member {
+        org_id: Some(org), ..
+    } = p
+    else {
+        return Ok(false);
+    };
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity.orgs WHERE id = $1 AND slug = 'floor')",
+    )
+    .bind(org)
+    .fetch_one(&state.db)
+    .await?)
 }
 
 /// A product token: a service token whose client still exists and still belongs to its project,
@@ -624,6 +655,10 @@ pub async fn require_operator(
             area,
             project: None,
         } if member_path(path) => Reach::Shared { area },
+        Reach::To {
+            area,
+            project: None,
+        } if floor_team_path(path) => Reach::FloorTeam { area },
         r => r,
     };
     let listing = req.method() == axum::http::Method::GET

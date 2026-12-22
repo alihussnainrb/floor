@@ -66,11 +66,13 @@ pub(crate) async fn issue(
 
 /// Create an invited user (no password yet) with their org and roles, plus an invite link.
 pub async fn invite(db: &PgPool, input: CreateInvite, actor: &str) -> Result<Invited> {
+    users::no_operators(input.operator)?;
     let as_user = CreateUser {
         email: input.email,
         name: input.name,
         org: input.org,
-        operator: input.operator,
+        operator: false,
+        team_role: input.team_role,
         password: None,
         roles: input.roles,
     };
@@ -171,6 +173,7 @@ pub async fn info(db: &PgPool, token: &str) -> Result<LinkInfo> {
         name: user.name,
         org: user.org.map(|o| o.name),
         operator: user.operator,
+        customer: user.customer,
         expires_at: link.expires_at,
     })
 }

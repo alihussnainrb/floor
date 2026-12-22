@@ -8,6 +8,8 @@
 //! - `GET /team/billing/receipts/{id}`: a link to a receipt's PDF (owners);
 //! - `POST /team/billing/move-to-free` and `/keep-paid` (owners).
 //!
+//! Changes need the owner's own console session: an access token only reads.
+//!
 //! Super admins: `GET /admin/billing` (every team) and `GET /admin/teams/{slug}/billing`.
 //! Paddle: `POST /billing/paddle`, its webhook (signed).
 
@@ -90,6 +92,24 @@ fn owners_only(c: &Caller) -> Result<()> {
             "only your team's owners see and change billing; ask one of them",
         ))
     }
+}
+
+/// The owner themselves, signed in to the console: an access token (the CLI, a script, an AI
+/// tool) may read billing but not change what the team pays.
+fn changes_billing(p: &Principal, c: &Caller) -> Result<()> {
+    owners_only(c)?;
+    if matches!(
+        p,
+        Principal::Member {
+            via_token: true,
+            ..
+        }
+    ) {
+        return Err(Error::forbidden(
+            "change billing in the console: an access token can only read it",
+        ));
+    }
+    Ok(())
 }
 
 fn not_hosted(s: &BillingState) -> Result<()> {
@@ -292,7 +312,7 @@ async fn set_limit(
 ) -> Result<Json<Value>> {
     not_hosted(&s)?;
     let c = caller(&s, &p).await?;
-    owners_only(&c)?;
+    changes_billing(&p, &c)?;
     if let Some(l) = body.limit_cents
         && !(0..=100_000_000).contains(&l)
     {
@@ -340,7 +360,7 @@ async fn change_card(
 ) -> Result<Json<Value>> {
     not_hosted(&s)?;
     let c = caller(&s, &p).await?;
-    owners_only(&c)?;
+    changes_billing(&p, &c)?;
     let (paddle, sub) = subscription(&s, &c).await?;
     let txn = paddle.card_change(&sub).await?;
     Ok(Json(json!({
@@ -356,7 +376,7 @@ async fn move_to_free(
 ) -> Result<Json<Value>> {
     not_hosted(&s)?;
     let c = caller(&s, &p).await?;
-    owners_only(&c)?;
+    changes_billing(&p, &c)?;
     let (paddle, sub) = subscription(&s, &c).await?;
     let at = paddle.cancel_at_period_end(&sub).await?;
     sqlx::query("UPDATE billing.accounts SET cancel_at = $2, updated_at = now() WHERE org_id = $1")
@@ -399,7 +419,7 @@ async fn keep_paid(
 ) -> Result<Json<Value>> {
     not_hosted(&s)?;
     let c = caller(&s, &p).await?;
-    owners_only(&c)?;
+    changes_billing(&p, &c)?;
     let (paddle, sub) = subscription(&s, &c).await?;
     paddle.keep(&sub).await?;
     sqlx::query(

@@ -110,7 +110,8 @@ export interface User {
 export interface UpdateUser {
   name?: string
   org?: string | null
-  operator?: boolean
+  /** Their role in their team, which lets them use the console; null takes the console away. */
+  team_role?: 'owner' | 'developer' | null
   status?: 'active' | 'disabled'
 }
 
@@ -123,7 +124,8 @@ export interface CreateInvite {
   email: string
   name: string
   org: string | null
-  operator: boolean
+  /** With a team: they use the console for its projects. Without: products only. */
+  team_role?: 'owner' | 'developer'
   roles: ProjectRole[]
 }
 
@@ -138,7 +140,8 @@ export interface LinkInfo {
   email: string
   name: string
   org: string | null
-  operator: boolean
+  /** The account uses the console, not only products. */
+  customer?: boolean
   expires_at: string
 }
 
@@ -1556,8 +1559,8 @@ export class ApiError extends Error {
 }
 
 
-/** What an admin panel session needs before it opens: a code, setting an app up, or nothing. */
-export type AdminNext = 'totp' | 'setup_totp' | 'done'
+/** What an admin panel session needs before it opens: a code, a passkey, setting an app up, or nothing. */
+export type AdminNext = 'totp' | 'passkey' | 'setup_totp' | 'done'
 
 export interface AdminSignedIn {
   token: string
@@ -2005,7 +2008,9 @@ export const api = {
   addSuperUser: (email: string, name: string) =>
     request<{ superuser: SuperUser; link: string; expires_at: string }>('POST', '/v1/admin/superusers', { email, name }),
   setSuperUserStatus: (id: string, status: 'active' | 'disabled') => request<SuperUser>('PATCH', `/v1/admin/superusers/${enc(id)}`, { status }),
-  superUserLink: (id: string) => request<{ link: string; expires_at: string }>('POST', `/v1/admin/superusers/${enc(id)}/reset`),
+  /** `forgetAuthenticator`: they lost their phone, so their authenticator app and passkeys go too. */
+  superUserLink: (id: string, forgetAuthenticator = false) =>
+    request<{ link: string; expires_at: string }>('POST', `/v1/admin/superusers/${enc(id)}/reset`, { forget_authenticator: forgetAuthenticator }),
   superUserTokens: () => request<SuperUserToken[]>('GET', '/v1/admin/tokens'),
   addSuperUserToken: (name: string, scope: 'read' | 'write', expires_in_days: number) =>
     request<SuperUserToken & { token: string }>('POST', '/v1/admin/tokens', { name, scope, expires_in_days }),

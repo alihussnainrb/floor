@@ -11,6 +11,7 @@ import { Fact, PageWithRail, Panel, PersonChip, Rail, RailSection } from '@/comp
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -194,6 +195,74 @@ function TokenDialog({ open, onOpenChange, onMade }: { open: boolean; onOpenChan
   )
 }
 
+/** A link back in for someone else: a new password, and a new authenticator app if they lost theirs. */
+function ResetDialog({ user, onClose, onLink }: { user: SuperUser | null; onClose: () => void; onLink: (link: string) => void }) {
+  const qc = useQueryClient()
+  const [lost, setLost] = useState(false)
+  const reset = useMutation({
+    mutationFn: (id: string) => api.superUserLink(id, lost),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ['superusers'] })
+      close()
+      onLink(r.link)
+    },
+  })
+  function close() {
+    setLost(false)
+    reset.reset()
+    onClose()
+  }
+  const second = user ? secondFactor(user) : 'None'
+  return (
+    <Dialog open={!!user} onOpenChange={(o) => (o ? null : close())}>
+      <DialogContent>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (user) reset.mutate(user.id)
+          }}
+          className="flex flex-col gap-4"
+        >
+          <DialogHeader>
+            <DialogTitle>Reset {user?.name}'s sign-in</DialogTitle>
+          </DialogHeader>
+          <p className="m-0 text-[14px] text-subtle">You'll get a link to send them yourself. With it they choose a new password, which signs them out everywhere.</p>
+          {second !== 'None' ? (
+            <label htmlFor="su-lost" className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-inner p-3">
+              <Checkbox id="su-lost" checked={lost} onCheckedChange={(v) => setLost(v === true)} className="mt-0.5" />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-[14px] text-foreground">They lost their phone or passkey too</span>
+                <span className="text-[13px] text-muted-foreground">
+                  Removes {second.toLowerCase()} and signs them out now. The link sets up a new authenticator app. Check it's really them asking first.
+                </span>
+              </span>
+            </label>
+          ) : null}
+          {reset.error ? (
+            <p className="m-0 text-[14px] text-destructive" role="alert">
+              {errorMessage(reset.error)}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={reset.isPending} data-agent-confirm="resets a super user's sign-in">
+              {reset.isPending ? 'Making…' : 'Get the reset link'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** What they finish signing in with, after the password: "Authenticator app, 1 passkey". */
+function secondFactor(u: SuperUser): string {
+  const has = [u.totp ? 'Authenticator app' : null, u.passkeys ? `${u.passkeys} ${u.passkeys === 1 ? 'passkey' : 'passkeys'}` : null]
+  return has.filter(Boolean).join(', ') || 'None'
+}
+
 export function SuperUsers() {
   const qc = useQueryClient()
   const me = useMe()
@@ -202,6 +271,7 @@ export function SuperUsers() {
   const tokens = useQuery({ queryKey: ['superuser-tokens'], queryFn: api.superUserTokens, enabled: !!myId })
   const [adding, setAdding] = useState(false)
   const [making, setMaking] = useState(false)
+  const [resetting, setResetting] = useState<SuperUser | null>(null)
   const [link, setLink] = useState<string | null>(null)
   const [secret, setSecret] = useState<string | null>(null)
 
@@ -210,7 +280,7 @@ export function SuperUsers() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['superusers'] }),
     onError: (e) => toast.error(errorMessage(e)),
   })
-  const reset = useMutation({
+  const invite = useMutation({
     mutationFn: (id: string) => api.superUserLink(id),
     onSuccess: (r) => setLink(r.link),
     onError: (e) => toast.error(errorMessage(e)),
@@ -241,6 +311,12 @@ export function SuperUsers() {
               <Fact label="Password and a code">The code comes from an authenticator app, set up at the first sign-in.</Fact>
               <Fact label="Or a passkey">It counts as both.</Fact>
               <Fact label="Sessions">12 hours at most, and 30 minutes without use.</Fact>
+            </RailSection>
+            <RailSection title="Locked out">
+              <p className="m-0 text-[13px] text-muted-foreground">
+                Another super user resets their sign-in here. With nobody left to ask, run <code className="font-mono text-[12px]">sudo floor-superuser &lt;email&gt;</code> on
+                Floor's server for a link.
+              </p>
             </RailSection>
             <RailSection title="Careful changes">
               <p className="m-0 text-[13px] text-muted-foreground">
@@ -283,17 +359,20 @@ export function SuperUsers() {
                     <Status u={u} />
                   </TableCell>
                   <TableCell className="text-muted-foreground">
-                    {[u.totp ? 'Authenticator app' : null, u.passkeys ? `${u.passkeys} ${u.passkeys === 1 ? 'passkey' : 'passkeys'}` : null]
-                      .filter(Boolean)
-                      .join(', ') || 'None'}
+                    {secondFactor(u)}
                   </TableCell>
                   <TableCell className="text-muted-foreground">{u.last_sign_in_at ? formatAgo(u.last_sign_in_at) : 'Never'}</TableCell>
                   <TableCell className="text-right">
                     {u.id === myId ? null : (
                       <div className="flex justify-end gap-2">
                         {u.status !== 'disabled' ? (
-                          <Button variant="secondary" size="sm" onClick={() => reset.mutate(u.id)} disabled={reset.isPending}>
-                            {u.status === 'invited' ? 'New invite link' : 'Reset link'}
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => (u.status === 'invited' ? invite.mutate(u.id) : setResetting(u))}
+                            disabled={invite.isPending}
+                          >
+                            {u.status === 'invited' ? 'New invite link' : 'Reset sign-in'}
                           </Button>
                         ) : null}
                         <Button
@@ -371,6 +450,7 @@ export function SuperUsers() {
       </PageWithRail>
 
       <AddDialog open={adding} onOpenChange={setAdding} onLink={setLink} />
+      <ResetDialog user={resetting} onClose={() => setResetting(null)} onLink={setLink} />
       <TokenDialog open={making} onOpenChange={setMaking} onMade={setSecret} />
       <Once
         title="Send this link"

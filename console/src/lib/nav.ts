@@ -47,7 +47,7 @@ export interface NavGroup {
 
 /**
  * The project pages a customer can open: those that read only the project's own API
- * (`/v1/projects/{slug}/…`). Email domains (Floor's relay) stay super admins' for now.
+ * (`/v1/projects/{slug}/…`). Email domains (Floor's relay) are Floor's own team's for now.
  */
 const CUSTOMER_PAGES = new Set([
   '',
@@ -85,7 +85,7 @@ const CUSTOMER_PAGES = new Set([
 
 /**
  * `root` is the project an environment belongs to: its Environments page lives there. A
- * customer (`customer`) sees only the pages that work for them.
+ * customer (`customer`) sees only the pages that work for them; Floor's own team sees all.
  */
 export function projectGroups(slug: string, root = slug, customer = false): NavGroup[] {
   const all = allProjectGroups(slug, root)

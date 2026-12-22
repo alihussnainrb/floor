@@ -44,7 +44,7 @@ function useDone() {
  * authenticator app (set one up the first time), or a passkey, which counts as both.
  */
 export function AdminSignIn() {
-  const { token } = useAuth()
+  const { token, signOut } = useAuth()
   // A session from this tab that hasn't finished signing in picks up where it stopped.
   const resumable = token?.startsWith('fsu_') ? token : null
   const resume = useQuery({
@@ -59,12 +59,24 @@ export function AdminSignIn() {
 
   const started = (r: AdminSignedIn) => (r.next === 'done' ? done(r.token) : setPending({ token: r.token, next: r.next }))
 
+  function restart() {
+    // Picked up from this tab: that session goes, or it would be picked up again.
+    if (!pending) signOut()
+    setPending(null)
+  }
+
   if (resumable && resume.isPending) return null
   // Signed in already: nothing to finish.
   if (current?.next === 'done') return <Navigate to={paths.admin} replace />
   if (!current) return <PasswordStep onStarted={started} />
-  if (current.next === 'totp') return <CodeStep token={current.token} onDone={() => done(current.token)} onRestart={() => setPending(null)} />
-  return <SetupStep token={current.token} onDone={() => done(current.token)} />
+  return <NextStep token={current.token} next={current.next} onDone={done} onRestart={restart} />
+}
+
+/** What's left after the password: a code, a passkey, or setting an authenticator app up. */
+function NextStep({ token, next, onDone, onRestart }: { token: string; next: AdminNext; onDone: (token: string) => void; onRestart: () => void }) {
+  if (next === 'totp') return <CodeStep token={token} onDone={() => onDone(token)} onRestart={onRestart} />
+  if (next === 'passkey') return <PasskeyStep onDone={onDone} onRestart={onRestart} />
+  return <SetupStep token={token} onDone={() => onDone(token)} />
 }
 
 function PasswordStep({ onStarted }: { onStarted: (r: AdminSignedIn) => void }) {
@@ -135,7 +147,8 @@ function PasswordStep({ onStarted }: { onStarted: (r: AdminSignedIn) => void }) 
           {busy === 'password' ? 'Checking…' : 'Continue'}
         </Button>
         <p className="m-0 border-t border-divider pt-4 text-[13px] text-subtle">
-          Locked out? Another super user can send you a reset link. Break-glass:{' '}
+          Locked out? Another super user can reset your sign-in, or run{' '}
+          <code className="font-mono text-[12px] text-foreground">sudo floor-superuser &lt;your email&gt;</code> on Floor's server. Break-glass:{' '}
           <Link to="/login" className="font-medium text-brand hover:text-primary-hover">
             the admin token
           </Link>
@@ -206,6 +219,58 @@ function CodeStep({ token, onDone, onRestart }: { token: string; onDone: () => v
           </button>
         </div>
       </form>
+    </AuthLayout>
+  )
+}
+
+/** An account with a passkey and no authenticator app: the passkey is the second factor. */
+function PasskeyStep({ onDone, onRestart }: { onDone: (token: string) => void; onRestart: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const supported = passkeysSupported()
+
+  async function use() {
+    setBusy(true)
+    setError(null)
+    try {
+      onDone((await adminSignInWithPasskey()).token)
+    } catch (err) {
+      setError(passkeyError(err) ?? errorMessage(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <AuthLayout logo>
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-1.5">
+          <h1 className={title}>Use your passkey</h1>
+          <p className={lead}>
+            {supported
+              ? 'Your password is right. This account has a passkey, so finish with it.'
+              : "Your password is right. This account has a passkey, and this browser can't use passkeys: open the admin panel in one that can."}
+          </p>
+        </div>
+        <Alert error={error} />
+        {supported ? (
+          <Button type="button" className={big} onClick={use} disabled={busy} autoFocus>
+            {busy ? 'Waiting for your passkey…' : 'Continue with your passkey'}
+          </Button>
+        ) : null}
+        <div className="flex flex-col gap-3 border-t border-divider pt-4">
+          <p className="m-0 text-[13px] text-subtle">
+            Lost it? Another super user can reset your sign-in under Super users. On Floor's server, run{' '}
+            <code className="font-mono text-[12px] text-foreground">sudo floor-superuser &lt;your email&gt; --forget-authenticator</code>.
+          </p>
+          <button
+            type="button"
+            className="cursor-pointer self-end border-0 bg-transparent p-0 text-[14px] font-medium text-brand hover:text-primary-hover"
+            onClick={onRestart}
+          >
+            Use another account
+          </button>
+        </div>
+      </div>
     </AuthLayout>
   )
 }
@@ -289,13 +354,11 @@ export function AdminWelcome() {
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState<AdminSignedIn | null>(null)
   const done = useDone()
+  const navigate = useNavigate()
 
   if (pending) {
-    return pending.next === 'totp' ? (
-      <CodeStep token={pending.token} onDone={() => done(pending.token)} onRestart={() => setPending(null)} />
-    ) : (
-      <SetupStep token={pending.token} onDone={() => done(pending.token)} />
-    )
+    // The link is used up, so starting over is the sign-in page.
+    return <NextStep token={pending.token} next={pending.next} onDone={done} onRestart={() => navigate(paths.adminSignIn, { replace: true })} />
   }
 
   async function submit(e: React.FormEvent) {
@@ -331,7 +394,7 @@ export function AdminWelcome() {
           <h1 className={title}>{info.data.kind === 'invite' ? `Welcome, ${info.data.name}` : 'Choose a new password'}</h1>
           <p className={lead}>
             {info.data.kind === 'invite' ? 'You were added as a super user of this Floor. ' : ''}
-            Choose a password for <span className="font-medium text-foreground">{info.data.email}</span>. Next you'll add Floor to your authenticator app.
+            Choose a password for <span className="font-medium text-foreground">{info.data.email}</span>. Next is your authenticator app or passkey.
           </p>
         </div>
         <div className="flex flex-col gap-1.5">

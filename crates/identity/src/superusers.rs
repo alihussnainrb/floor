@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use axum::body::Bytes;
 use axum::extract::{Path, Request, State};
 use axum::http::header::USER_AGENT;
 use axum::http::{HeaderMap, StatusCode};
@@ -279,6 +280,9 @@ struct SignedIn {
 enum Next2 {
     /// Enter the code from the authenticator app.
     Totp,
+    /// Finish with a passkey (`POST /admin/sign-in/passkey`): the account has one, and no
+    /// authenticator app.
+    Passkey,
     /// Set an authenticator app up first (no second factor yet).
     SetupTotp,
     /// Signed in.
@@ -453,10 +457,14 @@ async fn about(db: &PgPool, id: Uuid, mfa: bool) -> Result<Me> {
     .await?;
     let (email, name, totp, passkeys, github) =
         row.ok_or_else(|| Error::not_found("super user not found"))?;
-    let next = match (mfa, totp) {
-        (true, _) => Next2::Done,
-        (false, true) => Next2::Totp,
-        (false, false) => Next2::SetupTotp,
+    let next = if mfa {
+        Next2::Done
+    } else if totp {
+        Next2::Totp
+    } else if passkeys > 0 {
+        Next2::Passkey
+    } else {
+        Next2::SetupTotp
     };
     Ok(Me {
         id,
@@ -576,55 +584,28 @@ fn seal_name(id: Uuid) -> String {
     format!("superuser-totp:{id}")
 }
 
-async fn totp_secret(s: &IdentityState, id: Uuid) -> Result<Option<(Vec<u8>, bool, Option<i64>)>> {
-    // The sealed secret, its key id, confirmed, the last step used.
-    type Row = (Option<Vec<u8>>, Option<i16>, bool, Option<i64>);
-    let row: Option<Row> = sqlx::query_as(
-        "SELECT totp_secret_sealed, totp_key_id, totp_confirmed_at IS NOT NULL, totp_last_step
-           FROM identity.superusers WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&s.db)
-    .await?;
-    let Some((Some(bytes), Some(key_id), confirmed, last)) = row else {
-        return Ok(None);
-    };
-    let sealed = floor_core::crypto::Sealed { key_id, bytes };
-    let secret = s
-        .secrets
-        .open(Uuid::nil(), &seal_name(id), &sealed)
-        .map_err(|e| Error::Internal(e.context("opening a TOTP secret")))?;
-    Ok(Some((secret, confirmed, last)))
+fn open_secret(s: &IdentityState, id: Uuid, bytes: Vec<u8>, key_id: i16) -> Result<Vec<u8>> {
+    s.secrets
+        .open(
+            Uuid::nil(),
+            &seal_name(id),
+            &floor_core::crypto::Sealed { key_id, bytes },
+        )
+        .map_err(|e| Error::Internal(e.context("opening a TOTP secret")))
 }
 
-/// Check a code, at most [`MAX_TRIES`] in 15 minutes, each code once.
-async fn check_code(
-    s: &IdentityState,
-    id: Uuid,
-    secret: &[u8],
-    last: Option<i64>,
-    code: &str,
-) -> Result<()> {
-    let key = format!("superuser-totp:{id}");
-    s.limiter.begin(&key, MAX_TRIES).await?;
+/// The step `code` is right for. At most [`MAX_TRIES`] tries in 15 minutes, until one is right
+/// (the caller clears [`tries_key`]).
+async fn right_step(s: &IdentityState, id: Uuid, secret: &[u8], code: &str) -> Result<i64> {
+    s.limiter.begin(&tries_key(id), MAX_TRIES).await?;
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let Some(step) = totp_step(secret, code, now) else {
-        return Err(Error::invalid(
-            "that code isn't right; check your authenticator app and try again",
-        ));
-    };
-    if last.is_some_and(|l| step <= l) {
-        return Err(Error::invalid(
-            "that code was used already; wait for the next one",
-        ));
-    }
-    sqlx::query("UPDATE identity.superusers SET totp_last_step = $2 WHERE id = $1")
-        .bind(id)
-        .bind(step)
-        .execute(&s.db)
-        .await?;
-    s.limiter.clear(&key).await;
-    Ok(())
+    totp_step(secret, code, now).ok_or_else(|| {
+        Error::invalid("that code isn't right; check your authenticator app and try again")
+    })
+}
+
+fn tries_key(id: Uuid) -> String {
+    format!("superuser-totp:{id}")
 }
 
 #[derive(Deserialize)]
@@ -637,12 +618,38 @@ async fn check_totp(
     Extension(me): Extension<Session>,
     Json(body): Json<Code>,
 ) -> Result<Json<Me>> {
-    let Some((secret, true, last)) = totp_secret(&s, me.superuser_id).await? else {
+    let id = me.superuser_id;
+    let row: Option<(Vec<u8>, i16)> = sqlx::query_as(
+        "SELECT totp_secret_sealed, totp_key_id FROM identity.superusers
+          WHERE id = $1 AND totp_confirmed_at IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&s.db)
+    .await?;
+    let Some((sealed, key_id)) = row else {
         return Err(Error::invalid("set up an authenticator app first"));
     };
-    check_code(&s, me.superuser_id, &secret, last, &body.code).await?;
-    finish(&s.db, me.id, me.superuser_id).await?;
-    Ok(Json(about(&s.db, me.superuser_id, true).await?))
+    let secret = open_secret(&s, id, sealed.clone(), key_id)?;
+    let step = right_step(&s, id, &secret, &body.code).await?;
+    // Each code works once, also when two requests bring it at the same moment.
+    let used = sqlx::query(
+        "UPDATE identity.superusers SET totp_last_step = $2
+          WHERE id = $1 AND totp_secret_sealed = $3
+            AND (totp_last_step IS NULL OR totp_last_step < $2)",
+    )
+    .bind(id)
+    .bind(step)
+    .bind(sealed)
+    .execute(&s.db)
+    .await?;
+    if used.rows_affected() == 0 {
+        return Err(Error::invalid(
+            "that code was used already; wait for the next one",
+        ));
+    }
+    s.limiter.clear(&tries_key(id)).await;
+    finish(&s.db, me.id, id).await?;
+    Ok(Json(about(&s.db, id, true).await?))
 }
 
 #[derive(Serialize)]
@@ -653,31 +660,44 @@ struct TotpSetup {
     uri: String,
 }
 
-async fn setup_totp(
-    State(s): State<IdentityState>,
-    Extension(me): Extension<Session>,
-) -> Result<Json<TotpSetup>> {
-    // A password alone mustn't replace a working second factor.
-    if let Some((_, true, _)) = totp_secret(&s, me.superuser_id).await?
-        && me
-            .mfa_at
-            .is_none_or(|at| at < OffsetDateTime::now_utc() - FRESH)
+/// A password alone mustn't add or replace a second factor on an account that has one: an
+/// authenticator app or a passkey has to be checked in the last 15 minutes.
+async fn may_set_up(s: &IdentityState, me: &Session) -> Result<()> {
+    if me
+        .mfa_at
+        .is_some_and(|at| at > OffsetDateTime::now_utc() - FRESH)
     {
+        return Ok(());
+    }
+    let now = about(&s.db, me.superuser_id, false).await?;
+    if now.totp {
         return Err(Error::forbidden(
             "you have an authenticator app already; sign in with it to set up a new one",
         ));
     }
+    if now.passkeys > 0 {
+        return Err(Error::forbidden(
+            "you have a passkey; sign in with it to set up an authenticator app",
+        ));
+    }
+    Ok(())
+}
+
+async fn setup_totp(
+    State(s): State<IdentityState>,
+    Extension(me): Extension<Session>,
+) -> Result<Json<TotpSetup>> {
+    may_set_up(&s, &me).await?;
     let mut secret = [0u8; 20];
     getrandom::fill(&mut secret).map_err(|e| anyhow::anyhow!("os rng: {e}"))?;
     let sealed = s
         .secrets
         .seal(Uuid::nil(), &seal_name(me.superuser_id), &secret)
         .map_err(Error::Internal)?;
-    // Unconfirmed until a code from the app checks out; the old one (if any) stops then.
+    // Kept apart until a code from the app checks out; the one in use (if any) works till then.
     sqlx::query(
         "UPDATE identity.superusers
-            SET totp_secret_sealed = $2, totp_key_id = $3, totp_confirmed_at = NULL,
-                totp_last_step = NULL, updated_at = now()
+            SET totp_pending_sealed = $2, totp_pending_key_id = $3, updated_at = now()
           WHERE id = $1",
     )
     .bind(me.superuser_id)
@@ -699,18 +719,43 @@ async fn confirm_totp(
     Extension(me): Extension<Session>,
     Json(body): Json<Code>,
 ) -> Result<Json<Me>> {
-    let Some((secret, false, last)) = totp_secret(&s, me.superuser_id).await? else {
+    may_set_up(&s, &me).await?;
+    let id = me.superuser_id;
+    let row: Option<(Vec<u8>, i16)> = sqlx::query_as(
+        "SELECT totp_pending_sealed, totp_pending_key_id FROM identity.superusers
+          WHERE id = $1 AND totp_pending_sealed IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&s.db)
+    .await?;
+    let Some((sealed, key_id)) = row else {
         return Err(Error::invalid(
             "start setting up an authenticator app first",
         ));
     };
-    check_code(&s, me.superuser_id, &secret, last, &body.code).await?;
-    sqlx::query("UPDATE identity.superusers SET totp_confirmed_at = now(), updated_at = now() WHERE id = $1")
-        .bind(me.superuser_id)
-        .execute(&s.db)
-        .await?;
-    finish(&s.db, me.id, me.superuser_id).await?;
-    Ok(Json(about(&s.db, me.superuser_id, true).await?))
+    let secret = open_secret(&s, id, sealed.clone(), key_id)?;
+    let step = right_step(&s, id, &secret, &body.code).await?;
+    // It takes over from the one in use, unless another set-up began meanwhile.
+    let swapped = sqlx::query(
+        "UPDATE identity.superusers
+            SET totp_secret_sealed = totp_pending_sealed, totp_key_id = totp_pending_key_id,
+                totp_confirmed_at = now(), totp_last_step = $3,
+                totp_pending_sealed = NULL, totp_pending_key_id = NULL, updated_at = now()
+          WHERE id = $1 AND totp_pending_sealed = $2",
+    )
+    .bind(id)
+    .bind(sealed)
+    .bind(step)
+    .execute(&s.db)
+    .await?;
+    if swapped.rows_affected() == 0 {
+        return Err(Error::conflict(
+            "this set-up was started again somewhere else; use the newest key",
+        ));
+    }
+    s.limiter.clear(&tries_key(id)).await;
+    finish(&s.db, me.id, id).await?;
+    Ok(Json(about(&s.db, id, true).await?))
 }
 
 // --- invite and reset links ---------------------------------------------------------------------
@@ -722,25 +767,151 @@ async fn issue_link(
     by: &str,
 ) -> Result<(String, OffsetDateTime)> {
     let token = tokens::generate(LINK_PREFIX)?;
-    let expires_at = OffsetDateTime::now_utc() + LINK;
+    // Both times from this clock: the table checks them against each other, and the database's
+    // can be a little off.
+    let now = OffsetDateTime::now_utc();
+    let expires_at = now + LINK;
     // A new link replaces any unused one.
     sqlx::query("DELETE FROM identity.superuser_links WHERE superuser_id = $1 AND used_at IS NULL")
         .bind(superuser_id)
         .execute(db)
         .await?;
     sqlx::query(
-        "INSERT INTO identity.superuser_links (id, superuser_id, kind, token_hash, created_by, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO identity.superuser_links (id, superuser_id, kind, token_hash, created_by, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(Uuid::now_v7())
     .bind(superuser_id)
     .bind(kind)
     .bind(tokens::hash(&token))
     .bind(by)
+    .bind(now)
     .bind(expires_at)
     .execute(db)
     .await?;
     Ok((token, expires_at))
+}
+
+/// A way in from the server itself, for `floord superuser`: the first super user of a new Floor,
+/// or someone who lost their password, passkey or phone when nobody else can send them a link.
+/// Whoever can run it already has floord's config and database.
+pub struct Recovery {
+    /// Open it on the admin panel's address: `/admin/welcome#<token>`.
+    pub path: String,
+    pub expires_at: OffsetDateTime,
+    /// There was no such super user, so one was made.
+    pub created: bool,
+}
+
+/// A one-time link for the super user with `email`, made (with `name`) if there's none. A
+/// disabled one is turned back on. `forget_authenticator` also drops their authenticator app and
+/// passkeys, so the link sets a new one up; their sessions and tokens end at once.
+pub async fn recover(
+    db: &PgPool,
+    email: &str,
+    name: Option<&str>,
+    forget_authenticator: bool,
+) -> Result<Recovery> {
+    const BY: &str = "floord superuser";
+    let email = validate::normalize_email(email);
+    validate::email(&email)?;
+    let found: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, status FROM identity.superusers WHERE email = $1")
+            .bind(&email)
+            .fetch_optional(db)
+            .await?;
+    let (id, kind, created) = match found {
+        Some((id, status)) => {
+            if status == "disabled" {
+                sqlx::query(
+                    "UPDATE identity.superusers SET status = 'active', updated_at = now() WHERE id = $1",
+                )
+                .bind(id)
+                .execute(db)
+                .await?;
+            }
+            if forget_authenticator {
+                forget_second_factors(db, id).await?;
+                end_everything(db, id).await?;
+            }
+            let kind = if status == "invited" {
+                "invite"
+            } else {
+                "reset"
+            };
+            (id, kind, false)
+        }
+        None => {
+            let name = name
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .ok_or_else(|| {
+                    Error::invalid(format!(
+                        "{email} isn't a super user; give a name to add them"
+                    ))
+                })?;
+            validate::person_name(name)?;
+            let id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO identity.superusers (id, email, name, status, created_by)
+                 VALUES ($1, $2, $3, 'invited', $4)",
+            )
+            .bind(id)
+            .bind(&email)
+            .bind(name)
+            .bind(BY)
+            .execute(db)
+            .await?;
+            (id, "invite", true)
+        }
+    };
+    let (token, expires_at) = issue_link(db, id, kind, BY).await?;
+    Ok(Recovery {
+        path: format!("/admin/welcome#{token}"),
+        expires_at,
+        created,
+    })
+}
+
+/// The first super user of a new Floor, with the password its installer asked for: they sign in
+/// and set up an authenticator app. `false` when there is one with that email already (left as
+/// it is).
+pub async fn install(db: &PgPool, email: &str, name: &str, plain: String) -> Result<bool> {
+    let email = validate::normalize_email(email);
+    validate::email(&email)?;
+    validate::person_name(name)?;
+    validate::password(&plain)?;
+    let hash = password::hash_blocking(plain).await?;
+    let made = sqlx::query(
+        "INSERT INTO identity.superusers (id, email, name, status, password_hash, created_by)
+         VALUES ($1, $2, $3, 'active', $4, 'floord superuser') ON CONFLICT (email) DO NOTHING",
+    )
+    .bind(Uuid::now_v7())
+    .bind(&email)
+    .bind(name.trim())
+    .bind(hash)
+    .execute(db)
+    .await?;
+    Ok(made.rows_affected() == 1)
+}
+
+/// Their authenticator app and passkeys no longer sign them in: the next sign-in sets one up.
+async fn forget_second_factors(db: &PgPool, superuser_id: Uuid) -> Result<()> {
+    sqlx::query(
+        "UPDATE identity.superusers
+            SET totp_secret_sealed = NULL, totp_key_id = NULL, totp_confirmed_at = NULL,
+                totp_last_step = NULL, totp_pending_sealed = NULL, totp_pending_key_id = NULL,
+                updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(superuser_id)
+    .execute(db)
+    .await?;
+    sqlx::query("DELETE FROM identity.superuser_passkeys WHERE superuser_id = $1")
+        .bind(superuser_id)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 /// Where a link opens: the admin panel's welcome page, the token in the hash (never sent to a
@@ -1044,16 +1215,39 @@ struct Reset {
     expires_at: OffsetDateTime,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ResetHow {
+    /// They lost their phone: drop their authenticator app and passkeys too, and sign them out.
+    forget_authenticator: bool,
+}
+
 async fn reset_link(
     State(s): State<IdentityState>,
     Extension(p): Extension<Principal>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    body: Bytes,
 ) -> Result<Json<Reset>> {
-    let (_, by) = fresh(&s, &p).await?;
+    // No body is fine: a password link only.
+    let how: ResetHow = if body.is_empty() {
+        ResetHow::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|e| Error::invalid(format!("the body: {e}")))?
+    };
+    let (me, by) = fresh(&s, &p).await?;
     let one = get_one(&s.db, id).await?;
     if one.status == "disabled" {
         return Err(Error::invalid("turn this super user back on first"));
+    }
+    if how.forget_authenticator {
+        if id == me {
+            return Err(Error::invalid(
+                "another super user must reset your authenticator app",
+            ));
+        }
+        forget_second_factors(&s.db, id).await?;
+        end_everything(&s.db, id).await?;
     }
     let kind = if one.status == "invited" {
         "invite"

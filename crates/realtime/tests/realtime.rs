@@ -239,6 +239,15 @@ async fn new_projects_scope_channels_by_organization(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    // Long-lived access tokens, a customer's or a super user's, don't go in a URL.
+    for prefix in ["flp_", "fsa_"] {
+        let (status, _) = sse(
+            &app,
+            &format!("/v1/projects/sl/realtime/sse?channels=devices&access_token={prefix}x"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{prefix}");
+    }
     let member = user_token_with(&db, "sl", json!({ "org_id": org_a, "roles": ["guard"] })).await;
     let (status, mut body) = sse(
         &app,
