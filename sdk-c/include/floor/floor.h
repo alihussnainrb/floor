@@ -11,7 +11,8 @@
  *     paho, libmosquitto, lwIP);
  *   - a signer (`floor_signer_t`): the device's P-256 key (ports/mbedtls, ports/openssl, or a
  *     secure element);
- *   - a clock (`now`), in unix seconds, kept in sync with NTP, GPS or an RTC.
+ *   - a clock (`now`), in unix seconds, kept in sync with NTP, GPS or an RTC; better also
+ *     `now_ms` and `uptime_ms`.
  *
  * Calls aren't thread-safe: call them from one task, or guard the device with a mutex.
  */
@@ -50,8 +51,9 @@ extern "C" {
 #define FLOOR_BATCH_MAX 100 /* readings in one telemetry/batch message (Floor takes up to 500) */
 #endif
 #ifndef FLOOR_BATCH_BYTES
-#define FLOOR_BATCH_BYTES 8192 /* bytes in one telemetry/batch message; keep it under your
-                                  MQTT client's buffer */
+#define FLOOR_BATCH_BYTES 8192 /* the most bytes in one telemetry/batch message; keep it under
+                                  your MQTT client's buffer. Batches start at a quarter of it,
+                                  grow on a link that keeps up and shrink on one that doesn't. */
 #endif
 #ifndef FLOOR_FLUSH_PER_TICK
 #define FLOOR_FLUSH_PER_TICK 4 /* batches floor_tick sends from the outbox each time */
@@ -59,6 +61,11 @@ extern "C" {
 #ifndef FLOOR_OUTBOX_MAX_AGE
 #define FLOOR_OUTBOX_MAX_AGE (6 * 24 * 3600) /* seconds: Floor files readings over 7 days old at
                                                 the time they arrive, so older ones are dropped */
+#endif
+#ifndef FLOOR_ACK_TIMEOUT
+#define FLOOR_ACK_TIMEOUT 120 /* seconds a batch may wait for its acknowledgment before the
+                                 connection is taken for broken (floord answers once it has
+                                 stored, so not at once while its database restarts) */
 #endif
 
 /* Errors: every function returns FLOOR_OK (0) or one of these. */
@@ -100,9 +107,17 @@ typedef struct floor_transport {
     int (*mqtt_connect)(void *ctx, const char *client_id, const char *username,
                         const char *password);
     int (*mqtt_subscribe)(void *ctx, const char *topic, int qos);
+    /* With `qos` 1 return 0 only once the broker acknowledged it, if your client can tell. */
     int (*mqtt_publish)(void *ctx, const char *topic, const void *payload, size_t len,
                         int qos, int retain);
     void (*mqtt_disconnect)(void *ctx);
+    /* Optional, both or neither: telemetry from the outbox without waiting. mqtt_send hands a
+     * QoS 1 publish to your client and returns its id (above 0), or -1; mqtt_acked returns 1
+     * once the broker has acknowledged that one, 0 while it hasn't, and -1 when the client gave
+     * up on it (it's sent again). Without them telemetry goes through mqtt_publish, and waits
+     * as long as that does. */
+    int (*mqtt_send)(void *ctx, const char *topic, const void *payload, size_t len);
+    int (*mqtt_acked)(void *ctx, int id);
 } floor_transport_t;
 
 /*
@@ -139,7 +154,8 @@ typedef struct floor_desired {
  * answer, open a WebSocket to `url`?session=<session>&ticket=<ticket> within 60 seconds and
  * pipe a pseudo-terminal: binary frames are terminal bytes both ways, text frames are JSON
  * ({"type":"resize","cols","rows"} in, {"type":"exit","code"} out). See docs/devices.md. Only
- * answer when the device's own policy allows it, and only to `url`s on your Floor. */
+ * answer when the device's own policy allows it. The SDK has checked that `url` is on this
+ * device's Floor (opt.url) and that the ring hasn't expired. */
 typedef struct floor_connect_ring {
     char session[64];
     char ticket[96];
@@ -153,7 +169,7 @@ typedef struct floor_connect_ring {
 typedef struct floor_outbox_stats {
     size_t queued;       /* readings waiting */
     size_t queued_bytes;
-    uint32_t sent;       /* readings sent from the outbox */
+    uint32_t sent;       /* readings Floor acknowledged */
     uint32_t dropped_full; /* dropped for room, oldest first */
     uint32_t dropped_old;  /* dropped for being older than FLOOR_OUTBOX_MAX_AGE */
 } floor_outbox_stats_t;
@@ -186,7 +202,14 @@ typedef struct floor_options {
 
     floor_transport_t transport;
     floor_signer_t signer;
-    int64_t (*now)(void *user); /* unix seconds */
+    int64_t (*now)(void *user); /* unix seconds; before 2024 means the clock isn't set yet */
+    /* Optional: unix milliseconds. Without it readings are stamped with `now` and, within one
+     * second, a millisecond apart. */
+    int64_t (*now_ms)(void *user);
+    /* Optional: milliseconds since power-on, never set back while running (and counting through
+     * deep sleep, if the outbox survives that). With it, readings taken before the clock is set
+     * get their right time once it is; without it they're dropped. */
+    int64_t (*uptime_ms)(void *user);
 
     /* Called from floor_handle_message. Any of them may be NULL. */
     void (*on_command)(struct floor_device *dev, const floor_command_t *cmd, void *user);
@@ -223,13 +246,21 @@ typedef struct floor_device {
     char org[64];             /* the Auth organization's slug, from the claim ("" when none) */
     int64_t renew_at;         /* when floor_tick renews the token (5-15 min before it ends) */
     uint32_t seed;            /* for jitter: differs between devices */
-    unsigned attempts;        /* failed connects since the last one that worked */
+    unsigned attempts;        /* failed or short-lived connections since the last good one */
     int was_connected;        /* the last connection was up before it dropped */
-    int64_t flush_after;      /* don't send the outbox's backlog before this (unix seconds) */
-    /* The outbox (floor_outbox_init): ",{reading},{reading}..." plus a spare byte. */
+    int64_t up_since;         /* when it came up (ms, floor_clock) */
+    int64_t flush_after;      /* don't send the outbox's backlog before this (ms, floor_clock) */
+    int64_t last_stamp;       /* the last "ts" given out, so no two readings share one */
+    /* The outbox (floor_outbox_init): ",{reading},{reading}..." plus a spare byte, behind a
+     * small header that says what's in it. */
     char *outbox;
     size_t outbox_cap, outbox_len, outbox_count;
     floor_outbox_stats_t outbox_stats;
+    size_t batch_bytes;       /* how big the next batch may be */
+    /* The batch waiting for its acknowledgment: the first fly_len bytes of the outbox. */
+    int fly_id;
+    size_t fly_len, fly_count;
+    int64_t fly_since;
 } floor_device_t;
 
 /* Check the options and set the device up. Strings in `opt` must outlive the device. */
@@ -247,8 +278,10 @@ int floor_fetch_token(floor_device_t *dev);
  * cmd, config, ota and opt.subscribe. Desired settings and any release offer arrive at once. */
 int floor_connect(floor_device_t *dev);
 
-/* Call every few seconds: 5 minutes before the token ends, it gets a new one and connects
- * again with it (the broker closes connections whose token ended). */
+/* Call it often, a few times a second while the outbox has a backlog: it takes acknowledgments,
+ * sends what waits, and 5 to 15 minutes before the token ends gets a new one and connects again
+ * with it (the broker closes connections whose token ended). An error means the renewal failed;
+ * the connection stays, and it's tried again half a minute to a minute later. */
 int floor_tick(floor_device_t *dev);
 
 /* Tell the SDK the MQTT connection dropped; call floor_connect again after
@@ -258,22 +291,27 @@ void floor_connection_lost(floor_device_t *dev);
 /* How long to wait before the next floor_connect, in milliseconds, with jitter so a fleet
  * doesn't come back in lockstep: after a connection that was up drops, a random time up to
  * 5 s (floord restarted: everyone dropped at once); after a failed connect, 1 s doubling to
- * 60 s, each somewhere between half and all of it. floor_connect resets it when it works. */
+ * 60 s, each somewhere between half and all of it. A connection that lasted less than a minute
+ * counts as both, since floord bans a device that keeps connecting. Call it once per drop. */
 uint32_t floor_retry_delay_ms(floor_device_t *dev);
 
-/* Keep telemetry while offline in `buf` (a static array: 4-16 KB is typical on an ESP32).
- * Without it floor_publish_telemetry fails with FLOOR_ERR_STATE offline. With it:
- *   - every reading gets "ts" (unix ms from opt.now) unless it has one;
- *   - online with nothing waiting it goes out at once; otherwise it waits here, oldest
- *     dropped first when full;
- *   - floor_tick sends what waits as telemetry/batch messages (QoS 1, up to FLOOR_BATCH_MAX
- *     readings or FLOOR_BATCH_BYTES each, FLOOR_FLUSH_PER_TICK per tick), starting a random
- *     0-3 s after a connect. A batch leaves the outbox once your client accepted the publish;
- *     a QoS 1 publish your client loses with the connection is lost, so prefer a client that
- *     resends (esp-mqtt does). Keep `buf` in RTC memory to survive deep sleep. */
+/* Keep telemetry in `buf` until Floor has it (4-16 KB is typical on an ESP32). Without it
+ * floor_publish_telemetry sends at QoS 0 and fails with FLOOR_ERR_STATE offline. With it:
+ *   - every reading gets "ts" (unix ms) unless it has one, and waits here, online too: a
+ *     connection that just died still looks alive for up to a minute;
+ *   - when it's full the oldest reading is dropped, and one that doesn't fit at all, or in
+ *     FLOOR_BATCH_BYTES, is refused with FLOOR_ERR_TOO_BIG;
+ *   - floor_publish_telemetry and floor_tick send what waits at QoS 1, one message in flight,
+ *     several readings as one telemetry/batch. Readings leave the outbox once acknowledged (or
+ *     once mqtt_publish returned 0: see floor_transport_t). A backlog starts a random 0-3 s
+ *     after the connect.
+ * What `buf` holds from before is kept if it's whole: put it in memory that survives deep sleep
+ * or a reset (RTC_DATA_ATTR, RTC_NOINIT_ATTR) and so do the readings. Call it after
+ * floor_init. */
 int floor_outbox_init(floor_device_t *dev, void *buf, size_t cap);
 floor_outbox_stats_t floor_outbox_stats(const floor_device_t *dev);
-/* Send up to `max_batches` batches now (floor_tick calls it). Returns how many went out. */
+/* Take acknowledgments and send up to `max_batches` messages now (floor_tick calls it).
+ * Returns how many went out. */
 int floor_outbox_flush(floor_device_t *dev, int max_batches);
 
 void floor_disconnect(floor_device_t *dev);
@@ -288,8 +326,9 @@ int floor_handle_message(floor_device_t *dev, const char *topic, const uint8_t *
 int floor_publish(floor_device_t *dev, const char *subtopic, const void *payload, size_t len,
                   int qos, int retain);
 
-/* A JSON object of readings, e.g. {"temp_c":21.5}; may carry "ts" (unix seconds or ms). QoS 0.
- * With an outbox it's stamped with "ts" and kept while offline (floor_outbox_init). */
+/* A JSON object of readings, e.g. {"temp_c":21.5}; may carry "ts" (unix seconds or ms, or
+ * RFC 3339). With an outbox it's stamped with "ts" and kept until Floor has it
+ * (floor_outbox_init): FLOOR_OK means kept. Without one it goes out at QoS 0. */
 int floor_publish_telemetry(floor_device_t *dev, const char *json);
 
 /* A JSON object for the console: rssi_dbm, uptime_s, free_heap_kb, temp_c... Once a minute. QoS 0. */
@@ -333,6 +372,12 @@ int floor_der_to_raw(const uint8_t *der, size_t len, uint8_t rs[64]);
 
 /* Validate a hardware ID the way Floor does. Returns 1 when it's good. */
 int floor_valid_hardware_id(const char *id);
+
+/* "2026-12-18T07:36:00.123Z" (or with "+05:00") in unix ms. Returns 0, or -1. */
+int floor_parse_time(const char *s, int64_t *ms);
+
+/* Whether two URLs have the same scheme, host and port (ws counts as http, wss as https). */
+int floor_same_origin(const char *a, const char *b);
 
 #ifdef __cplusplus
 }

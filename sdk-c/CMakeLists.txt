@@ -13,7 +13,7 @@ if(ESP_PLATFORM OR CMAKE_BUILD_EARLY_EXPANSION OR COMMAND idf_component_register
          "ports/esp-idf/floor_esp.c"
     INCLUDE_DIRS "include" "ports/mbedtls" "ports/esp-idf"
     REQUIRES mbedtls mqtt esp_http_client nvs_flash lwip
-    PRIV_REQUIRES esp-tls)
+    PRIV_REQUIRES esp-tls esp_timer)
   return()
 endif()
 

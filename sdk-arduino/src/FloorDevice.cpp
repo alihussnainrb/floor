@@ -149,6 +149,13 @@ FloorDevice &FloorDevice::outbox(size_t bytes)
     return *this;
 }
 
+FloorDevice &FloorDevice::outbox(void *memory, size_t bytes)
+{
+    outbox_ = memory;
+    outboxBytes_ = bytes;
+    return *this;
+}
+
 FloorDevice &FloorDevice::ntpServer(const char *server)
 {
     ntp_ = server;
@@ -227,10 +234,15 @@ bool FloorDevice::begin()
     esp_err_t e;
     if (begun_)
         return true;
+    if (ready_)
+        return claim();
+    /* Not erased when that fails: the device key is in there, and Floor doesn't let the same
+     * hardware ID in with another one. */
     e = nvs_flash_init();
-    if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        nvs_flash_erase();
-        nvs_flash_init();
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "NVS, where the device key is, can't be read: %s", esp_err_to_name(e));
+        lastError_ = FLOOR_ERR_CRYPTO;
+        return false;
     }
     if (!hwid_[0]) {
         uint8_t mac[6];
@@ -259,15 +271,31 @@ bool FloorDevice::begin()
     o.on_ota = otaThunk;
     o.on_message = messageThunk;
     o.user = this;
-    floor_esp_init(&esp_, &o, mqttUri_);
-    if ((lastError_ = floor_init(&dev_, &o)) != FLOOR_OK) {
+    if (!outbox_ && outboxBytes_)
+        outbox_ = malloc(outboxBytes_);
+    if (!outbox_ && outboxBytes_) {
+        ESP_LOGE(TAG, "no memory for an outbox of %u bytes", (unsigned)outboxBytes_);
+        lastError_ = FLOOR_ERR_TOO_BIG;
+        return false;
+    }
+    if ((lastError_ = floor_esp_init(&esp_, &o, mqttUri_)) != FLOOR_OK) {
         ESP_LOGE(TAG, "init: %s", floor_strerror(lastError_));
         return false;
     }
-    if (outboxBytes_ >= 64 && (outbox_ = (char *)malloc(outboxBytes_)) != nullptr)
-        floor_outbox_init(&dev_, outbox_, outboxBytes_);
+    if ((lastError_ = floor_init(&dev_, &o)) != FLOOR_OK ||
+        (outboxBytes_ &&
+         (lastError_ = floor_outbox_init(&dev_, outbox_, outboxBytes_)) != FLOOR_OK)) {
+        ESP_LOGE(TAG, "init: %s", floor_strerror(lastError_));
+        floor_esp_free(&esp_);
+        return false;
+    }
+    ready_ = true;
+    return claim();
+}
 
-    /* Claim: harmless when it's claimed already. A network error is retried by loop(). */
+bool FloorDevice::claim()
+{
+    /* Harmless when it's claimed already. A network error is retried by loop(). */
     lastError_ = floor_claim(&dev_);
     if (lastError_ == FLOOR_ERR_REFUSED || lastError_ == FLOOR_ERR_CONFLICT) {
         ESP_LOGE(TAG, "claim refused: %s", floor_strerror(lastError_));
@@ -288,7 +316,8 @@ void FloorDevice::loop()
     if (!dev_.connected) {
         if ((int32_t)(now_ms() - nextTryMs_) < 0)
             return;
-        if (dev_.status == FLOOR_UNCLAIMED && floor_claim(&dev_) != FLOOR_OK) {
+        if (dev_.status == FLOOR_UNCLAIMED &&
+            (lastError_ = floor_claim(&dev_)) != FLOOR_OK) {
             nextTryMs_ = now_ms() + floor_retry_delay_ms(&dev_);
             return;
         }

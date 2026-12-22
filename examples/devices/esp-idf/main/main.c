@@ -109,23 +109,62 @@ static void on_ota(floor_device_t *d, const floor_ota_offer_t *offer, void *user
     floor_report_ota(d, offer->release, "failed", -1, NULL, "this example doesn't install updates");
 }
 
+/* One attempt to get online: claim if that hasn't worked yet, then connect. Returns how long to
+ * wait before the next one, in ms (0 once connected, -1 for never). */
+static int64_t get_online(void)
+{
+    int rc;
+    uint32_t wait;
+    /* The token needs a true clock. SNTP sets it once there's a network. */
+    if (floor_esp_time_sync("pool.ntp.org", 0) != FLOOR_OK)
+        return 1000;
+    if (dev.status == FLOOR_UNCLAIMED) {
+        /* Harmless when it's already claimed. */
+        rc = floor_claim(&dev);
+        if (rc == FLOOR_ERR_REFUSED || rc == FLOOR_ERR_CONFLICT) {
+            ESP_LOGE(TAG, "claim refused: %s", floor_strerror(rc));
+            return 3600 * 1000; /* until somebody changes something on Floor */
+        }
+        if (rc != FLOOR_OK) {
+            ESP_LOGW(TAG, "claim: %s (HTTP %d)", floor_strerror(rc), dev.http_status);
+            return floor_retry_delay_ms(&dev);
+        }
+        /* Show the fingerprint so an operator can check it before letting a device without a
+         * claim code in. */
+        ESP_LOGI(TAG, "%s claimed, %s, key %s%s%s", hardware_id,
+                 dev.status == FLOOR_ACTIVE ? "active" : "waiting for approval",
+                 dev.key_fingerprint, dev.org[0] ? ", organization " : "", dev.org);
+    }
+    rc = floor_connect(&dev);
+    if (rc == FLOOR_OK) {
+        ESP_LOGI(TAG, "connected; %u readings wait in the outbox",
+                 (unsigned)floor_outbox_stats(&dev).queued);
+        return 0;
+    }
+    if (rc == FLOOR_ERR_PENDING) {
+        ESP_LOGI(TAG, "waiting for approval");
+        return 120 * 1000;
+    }
+    if (rc == FLOOR_ERR_REVOKED) {
+        ESP_LOGE(TAG, "revoked: claim again after a factory reset");
+        return -1;
+    }
+    wait = floor_retry_delay_ms(&dev);
+    ESP_LOGW(TAG, "connect: %s; again in %" PRIu32 " ms", floor_strerror(rc), wait);
+    return wait;
+}
+
 void app_main(void)
 {
     floor_options_t o;
     uint8_t mac[6];
     int rc;
-    int64_t next_reading = 0, next_health = 0;
+    int64_t next_reading = 0, next_health = 0, next_try = 0;
 
-    esp_err_t e = nvs_flash_init();
-    if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        e = nvs_flash_init();
-    }
-    ESP_ERROR_CHECK(e);
+    /* The device key is in NVS. Many examples erase it all when this fails; that would throw
+     * the key away, and Floor doesn't let the same hardware ID in with another one. */
+    ESP_ERROR_CHECK(nvs_flash_init());
     wifi_start();
-    xEventGroupWaitBits(wifi, WIFI_UP, pdFALSE, pdTRUE, portMAX_DELAY);
-    if (floor_esp_time_sync("pool.ntp.org", 30000) != FLOOR_OK)
-        ESP_LOGW(TAG, "no clock yet; tokens will be refused until it's set");
 
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(hardware_id, sizeof hardware_id, "%s%02X%02X%02X%02X%02X%02X",
@@ -146,54 +185,29 @@ void app_main(void)
     o.on_command = on_command;
     o.on_config = on_config;
     o.on_ota = on_ota;
-    floor_esp_init(&esp, &o, CONFIG_FLOOR_MQTT_URI);
-    if ((rc = floor_init(&dev, &o)) != FLOOR_OK) {
+    if ((rc = floor_esp_init(&esp, &o, CONFIG_FLOOR_MQTT_URI)) != FLOOR_OK ||
+        (rc = floor_init(&dev, &o)) != FLOOR_OK) {
         ESP_LOGE(TAG, "init: %s", floor_strerror(rc));
         return;
     }
     floor_outbox_init(&dev, outbox, sizeof outbox);
 
-    /* Claim (harmless when it's already claimed). Show the fingerprint so an operator can
-     * check it before letting a device without a claim code in. */
-    while ((rc = floor_claim(&dev)) != FLOOR_OK) {
-        ESP_LOGW(TAG, "claim: %s (HTTP %d)", floor_strerror(rc), dev.http_status);
-        if (rc == FLOOR_ERR_REFUSED || rc == FLOOR_ERR_CONFLICT)
-            return;
-        vTaskDelay(pdMS_TO_TICKS(floor_retry_delay_ms(&dev)));
-    }
-    ESP_LOGI(TAG, "%s claimed, %s, key %s%s%s", hardware_id,
-             dev.status == FLOOR_ACTIVE ? "active" : "waiting for approval", dev.key_fingerprint,
-             dev.org[0] ? ", organization " : "", dev.org);
-
+    /* Readings are taken from the first second, online or not: the outbox keeps them. */
     for (;;) {
-        int64_t now = esp_timer_get_time() / 1000000;
-        if (!dev.connected) {
-            rc = floor_connect(&dev);
-            if (rc == FLOOR_ERR_PENDING) {
-                ESP_LOGI(TAG, "waiting for approval");
-                vTaskDelay(pdMS_TO_TICKS(120000));
-                continue;
-            }
-            if (rc == FLOOR_ERR_REVOKED) {
-                ESP_LOGE(TAG, "revoked: claim again after a factory reset");
-                return;
-            }
-            if (rc != FLOOR_OK) {
-                uint32_t wait = floor_retry_delay_ms(&dev);
-                ESP_LOGW(TAG, "connect: %s; again in %" PRIu32 " ms", floor_strerror(rc), wait);
-                vTaskDelay(pdMS_TO_TICKS(wait));
-                continue;
-            }
-            ESP_LOGI(TAG, "connected; %u readings wait in the outbox",
-                     (unsigned)floor_outbox_stats(&dev).queued);
+        int64_t now = esp_timer_get_time() / 1000;
+        int was;
+        if (!dev.connected && next_try >= 0 && now >= next_try &&
+            (xEventGroupGetBits(wifi) & WIFI_UP)) {
+            int64_t wait = get_online();
+            now = esp_timer_get_time() / 1000;
+            next_try = wait < 0 ? -1 : now + wait;
         }
-        /* Readings go out, or into the outbox while offline. */
         if (now >= next_reading) {
             char r[96];
             snprintf(r, sizeof r, "{\"temp_c\":%.1f,\"uptime_s\":%" PRId64 "}",
-                     20.0 + (double)(now % 50) / 10.0, now);
+                     20.0 + (double)(now / 1000 % 50) / 10.0, now / 1000);
             floor_publish_telemetry(&dev, r);
-            next_reading = now + interval_s;
+            next_reading = now + interval_s * 1000;
         }
         if (now >= next_health && dev.connected) {
             char h[160];
@@ -201,11 +215,14 @@ void app_main(void)
             snprintf(h, sizeof h,
                      "{\"uptime_s\":%" PRId64 ",\"free_heap_kb\":%" PRIu32
                      ",\"outbox\":%u,\"outbox_dropped\":%" PRIu32 "}",
-                     now, esp_get_free_heap_size() / 1024, (unsigned)st.queued,
+                     now / 1000, esp_get_free_heap_size() / 1024, (unsigned)st.queued,
                      st.dropped_full + st.dropped_old);
             floor_publish_health(&dev, h);
-            next_health = now + 60;
+            next_health = now + 60000;
         }
+        was = dev.connected;
         floor_esp_poll(&esp, &dev, 500);
+        if (was && !dev.connected)
+            next_try = esp_timer_get_time() / 1000 + floor_retry_delay_ms(&dev);
     }
 }

@@ -17,13 +17,18 @@
  *     }
  *
  *     void loop() {
- *       device.loop();          // connects (with backoff), hears Floor, renews the token
- *       device.telemetry("{\"temp_c\":21.5}");  // kept while offline, sent in batches later
- *       delay(10000);
+ *       static uint32_t last = 0;
+ *       device.loop();          // connects (with backoff), hears Floor, sends what waits
+ *       if (millis() - last >= 10000) {
+ *         last = millis();
+ *         device.telemetry("{\"temp_c\":21.5}");  // kept until Floor has it
+ *       }
+ *       delay(10);
  *     }
  *
  * The hardware ID is "ESP32-" and the Wi-Fi MAC address unless you give one. The device key is
- * made on first boot and kept in NVS; resetKey() forgets it (factory reset).
+ * made on first boot and kept in NVS; resetKey() forgets it (factory reset). Don't erase NVS
+ * otherwise: Floor doesn't let the same hardware ID in with another key.
  */
 #pragma once
 
@@ -91,8 +96,11 @@ public:
     FloorDevice &claimCode(const char *code);
     FloorDevice &kind(const char *deviceType);
     FloorDevice &firmwareVersion(const char *version);
-    /* Keep up to `bytes` of telemetry while offline (4096 by default; 0 for none). */
+    /* Keep up to `bytes` of telemetry until Floor has it (4096 by default; 0 for none). Give it
+     * memory that outlives deep sleep (RTC_DATA_ATTR static char box[4096]) and so do the
+     * readings. */
     FloorDevice &outbox(size_t bytes);
+    FloorDevice &outbox(void *memory, size_t bytes);
     FloorDevice &ntpServer(const char *server);
 
     FloorDevice &onCommand(std::function<void(FloorCommand &)> cb);
@@ -103,13 +111,16 @@ public:
     FloorDevice &onMessage(std::function<void(const char *subtopic, const uint8_t *, size_t)> cb);
     FloorDevice &subscribe(const char *subtopic);
 
-    /* Load or make the key, set the clock, claim. False on a hard refusal (see lastError()). */
+    /* Load or make the key, set the clock (waits up to 30 s), claim. False when it can't go on:
+     * no key, no memory or a refused claim (see lastError()). Calling it again tries again. */
     bool begin();
     /* Call often: connects when it's time (after a jittered backoff, without blocking the
-     * wait), hands Floor's messages to your callbacks and renews the token. */
+     * wait), hands Floor's messages to your callbacks, sends what the outbox holds and renews
+     * the token. */
     void loop();
 
-    /* JSON object of readings; stamped with "ts". Kept in the outbox while offline. */
+    /* JSON object of readings; stamped with "ts". True once it's in the outbox, where it stays
+     * until Floor has it. */
     bool telemetry(const char *json);
     /* JSON object for the console: rssi_dbm, uptime_s, free_heap_kb, temp_c... */
     bool health(const char *json);
@@ -134,6 +145,7 @@ public:
     bool resetKey();
 
 private:
+    bool claim();
     static void commandThunk(floor_device_t *, const floor_command_t *, void *);
     static void configThunk(floor_device_t *, const floor_desired_t *, void *);
     static void otaThunk(floor_device_t *, const floor_ota_offer_t *, void *);
@@ -145,7 +157,7 @@ private:
     const char *subs_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
     int nsubs_ = 0;
     size_t outboxBytes_ = 4096;
-    char *outbox_ = nullptr;
+    void *outbox_ = nullptr;
     std::function<void(FloorCommand &)> onCommand_;
     std::function<void(FloorSettings &)> onSettings_;
     std::function<void(const floor_ota_offer_t *)> onRelease_;
@@ -153,7 +165,7 @@ private:
     floor_esp_t esp_;
     floor_mbedtls_key_t key_;
     floor_device_t dev_;
-    bool begun_ = false;
+    bool ready_ = false, begun_ = false;
     int lastError_ = FLOOR_OK;
     uint32_t nextTryMs_ = 0;
 };

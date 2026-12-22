@@ -1,0 +1,2 @@
+/usr/bin/ar qc libfloor_port_openssl.a CMakeFiles/floor_port_openssl.dir/ports/openssl/floor_openssl.c.o
+/usr/bin/ranlib libfloor_port_openssl.a
