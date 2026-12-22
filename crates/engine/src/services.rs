@@ -283,7 +283,7 @@ impl FloorServices {
                 }
                 self.realtime
                     .bridge
-                    .publish_raw(&topic, &payload, retain)
+                    .publish_for_backend(&topic, &payload, retain)
                     .await
                     .map_err(msg)?;
                 Ok(Reply::Done)
@@ -947,6 +947,7 @@ impl FloorServices {
                         .collect()
                 })
                 .unwrap_or_default(),
+            email_verified: claims["email_verified"].as_bool().unwrap_or_default(),
         })
     }
 }

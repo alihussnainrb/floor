@@ -7,45 +7,6 @@ use std::sync::Arc;
 use crate::error::{Error, Result};
 use crate::validate;
 
-/// Names a customer can't have while projects share a domain: at `login.<domain>` they'd pass
-/// for Floor itself.
-const KEPT: &[&str] = &[
-    "account",
-    "accounts",
-    "admin",
-    "api",
-    "app",
-    "auth",
-    "billing",
-    "blog",
-    "cdn",
-    "console",
-    "dashboard",
-    "docs",
-    "files",
-    "floor",
-    "help",
-    "login",
-    "mail",
-    "media",
-    "mqtt",
-    "ns1",
-    "ns2",
-    "pay",
-    "payments",
-    "secure",
-    "security",
-    "sign-in",
-    "signin",
-    "smtp",
-    "sso",
-    "static",
-    "status",
-    "support",
-    "usefloor",
-    "www",
-];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectsDomain(Arc<str>);
 
@@ -95,15 +56,10 @@ impl ProjectsDomain {
         self.0.contains('.').then(|| format!("*.{}", self.0))
     }
 
-    /// Whether a customer may call a project `slug`. An `xn--` name shows in other letters, so
-    /// it could look like any site's.
+    /// Whether the project `slug` gets an address here: at `login.<domain>` it would pass for
+    /// Floor itself.
     pub fn check_slug(&self, slug: &str) -> Result<()> {
-        if KEPT.contains(&slug) || slug.starts_with("xn--") {
-            return Err(Error::invalid(format!(
-                "{slug:?} is kept for Floor itself; pick another name"
-            )));
-        }
-        Ok(())
+        validate::free_slug(slug)
     }
 }
 
@@ -145,7 +101,6 @@ mod tests {
     fn some_names_are_floors() {
         let d = ProjectsDomain::new("localhost", &[]).unwrap();
         assert!(d.check_slug("login").is_err());
-        assert!(d.check_slug("xn--pple-43d").is_err());
         assert!(d.check_slug("gate").is_ok());
     }
 }

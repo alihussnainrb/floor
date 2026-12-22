@@ -6,6 +6,7 @@ use floor::api::{AuthAccessToken, AuthOrgSettings, AuthSession};
 use floor_core::{Error, Result, crypto::Sealed};
 use floor_identity::{keys, tokens};
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -133,6 +134,8 @@ pub fn claims(
         "jti": Uuid::now_v7(), "project": project.slug, "org": user.org,
         "roles": user.role.iter().collect::<Vec<_>>(), "email": user.email,
         "name": user.name, "username": user.username, "phone": user.phone,
+        "email_verified": user.email_confirmed_at.is_some(),
+        "phone_number_verified": user.phone_confirmed_at.is_some(),
         "token_use": "access", "pool": "project", "sid": session,
     });
     if orgs.on {
@@ -399,6 +402,42 @@ pub async fn caller(s: &AuthState, project: &Project, bearer: &str) -> Result<(R
         return Err(Error::Unauthorized);
     }
     Ok((row, session))
+}
+
+/// An access token's claims with the person's role and organization as they are now: something
+/// that stays open for longer than one request asks again. A token of a Floor account comes back
+/// as it is. `None` once the session or the account has ended.
+pub async fn standing(db: &PgPool, mut claims: Value) -> Result<Option<Value>> {
+    if claims["pool"] != "project" {
+        return Ok(Some(claims));
+    }
+    let id = |k: &str| claims[k].as_str().and_then(|v| v.parse::<Uuid>().ok());
+    let (Some(user), Some(session)) = (id("sub"), id("sid")) else {
+        return Ok(None);
+    };
+    let org = id("org_id");
+    let row: Option<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT u.project_id, u.role
+           FROM auth.users u JOIN auth.sessions s ON s.user_id = u.id
+          WHERE u.id = $1 AND s.id = $2 AND u.status = 'active'
+            AND s.revoked_at IS NULL AND s.expires_at > now()",
+    )
+    .bind(user)
+    .bind(session)
+    .fetch_optional(db)
+    .await?;
+    let Some((project, role)) = row else {
+        return Ok(None);
+    };
+    claims["roles"] = json!(role.iter().collect::<Vec<_>>());
+    if let Some(org) = org {
+        let active = orgs::active_of(db, project, org, user).await?;
+        claims["org"] = json!(active.as_ref().map(|a| &a.slug));
+        claims["org_id"] = json!(active.as_ref().map(|a| a.id));
+        claims["org_role"] = json!(active.as_ref().map(|a| &a.role));
+        claims["org_permissions"] = json!(active.map(|a| a.permissions).unwrap_or_default());
+    }
+    Ok(Some(claims))
 }
 
 pub async fn revoke(s: &AuthState, session: Uuid) -> Result<()> {

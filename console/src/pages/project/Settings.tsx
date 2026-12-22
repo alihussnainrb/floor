@@ -388,8 +388,8 @@ export function Settings() {
         <div className="flex-[1_1_300px]">
           <h2 className="m-0 text-base font-medium">Delete this project</h2>
           <p className="m-0 mt-0.5 text-subtle">
-            Its devices stop signing in, and its addresses and secrets go. Delete its database and cache
-            first. This can&apos;t be undone.
+            Its apps and sites stop, its devices are signed out, and its files, releases and secrets are
+            deleted. Delete its database and cache first. This can&apos;t be undone.
           </p>
         </div>
         <Button variant="danger-outline" onClick={() => setDeleting(true)}>
@@ -400,7 +400,7 @@ export function Settings() {
         open={deleting}
         onOpenChange={setDeleting}
         title={`Delete ${project.name}?`}
-        description="The project, its addresses and every secret are deleted. Apps using it lose access."
+        description="Its apps stop, and its files, releases, devices, addresses and secrets are deleted for good."
         confirmLabel="Delete the project"
         typeToConfirm={project.slug}
         onConfirm={async () => {

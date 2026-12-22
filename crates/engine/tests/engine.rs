@@ -315,6 +315,30 @@ async fn bad_tokens_and_filters_are_refused() {
     assert!(matches!(e, Error::Refused(_)), "{e:?}");
 }
 
+#[tokio::test]
+async fn a_deleted_projects_backends_are_cut_off() {
+    let w = world(256);
+    let (_sac, mut rx) = w.ready_backend("a").await;
+    let (sl, mut other) = w.backend(w.token("sl", None), vec![], "b").await.unwrap();
+    sl.ready().await.unwrap();
+    w.engine.on_mqtt("sac/dev-1/events", b"unacked", false);
+    next(&mut rx).await;
+
+    w.fake.deleted.lock().unwrap().push(w.project_id);
+    w.engine.forget_project("sac");
+    settle().await;
+
+    assert!(rx.recv().await.is_none(), "its link is closed");
+    let s = w.engine.status("sac");
+    assert_eq!((s.backends.len(), s.waiting), (0, 0));
+    // Nothing waits for a backend that will never come.
+    w.engine.on_mqtt("sac/dev-1/events", b"late", false);
+    assert_eq!(w.engine.status("sac").waiting, 0);
+    // Another project's goes on.
+    nothing(&mut other).await;
+    assert_eq!(w.engine.status("sl").backends.len(), 1);
+}
+
 /// The agent on a device opens a shell to whatever address a ring names, so only Floor rings.
 #[tokio::test]
 async fn a_connect_ring_is_not_heard_by_backends() {

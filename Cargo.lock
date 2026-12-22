@@ -1823,6 +1823,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "floor-auth",
  "floor-core",
  "floor-data",
  "floor-devices",

@@ -241,6 +241,26 @@ async fn database_lifecycle(db: PgPool) {
         .await
         .unwrap();
     assert!(sim > 0.5);
+    // A function with a built-in's name could run as the admin while an extension installs: none
+    // is added until it's gone. Any other function is fine.
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.touched() RETURNS int LANGUAGE sql AS 'SELECT 1';
+         CREATE FUNCTION public.quote_ident(varchar) RETURNS text LANGUAGE sql AS 'SELECT $1::text'",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let more = json!({ "add_extensions": ["citext"] });
+    let (status, body) = call(&app, Method::PATCH, &base, Some(ADMIN), more.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("quote_ident"), "{body}");
+    sqlx::raw_sql("DROP FUNCTION public.quote_ident(varchar)")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let (status, body) = call(&app, Method::PATCH, &base, Some(ADMIN), more).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["extensions"], json!(["pg_trgm", "citext"]));
     let is_super: bool =
         sqlx::query_scalar("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
             .fetch_one(&mut c)
@@ -636,6 +656,51 @@ async fn kv_lifecycle(db: PgPool) {
         .find(|n| n["project"] == slug.as_str())
         .unwrap();
     assert_eq!(mine["keys"], 3);
+}
+
+/// A deleted project's files and unfinished uploads go; another's, whose name starts alike, stay.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_deleted_projects_files_go(db: PgPool) {
+    use floor_data::blob;
+
+    if s3_env().is_none() {
+        eprintln!("S3_* not set; skipping");
+        return;
+    }
+    let s = test_state(&db);
+    let slug = project(&db).await;
+    let other = format!("{slug}-2");
+    let input = CreateProject {
+        slug: other.clone(),
+        name: "Another".into(),
+        hostnames: vec![],
+    };
+    floor_core::projects::create(&db, input).await.unwrap();
+    for project in [&slug, &other] {
+        for key in ["a.txt", "photos/b.txt"] {
+            blob::put_bytes(&s, project, key, b"x".to_vec(), "text/plain")
+                .await
+                .unwrap();
+        }
+    }
+    let part = serde_json::from_value(json!({ "key": "clip.mp4", "size": 5 * 1024 * 1024 }));
+    let up = blob::create_multipart(&s, &slug, part.unwrap())
+        .await
+        .unwrap();
+
+    floor_core::projects::delete(&db, &slug).await.unwrap();
+    let due = floor_core::projects::leftovers(&db).await.unwrap();
+    let uploads = &due[0].leftovers.uploads;
+    assert_eq!(uploads, &[(up.upload_id, "clip.mp4".to_owned())]);
+    assert_eq!(blob::forget_project(&s, &slug, uploads).await.unwrap(), 2);
+    // Done over (floord was restarted half way): nothing left, and no error.
+    assert_eq!(blob::forget_project(&s, &slug, uploads).await.unwrap(), 0);
+    // Never the whole bucket.
+    assert!(blob::forget_project(&s, "", &[]).await.is_err());
+
+    let kept = blob::list(&s, &other, None, None, None).await.unwrap();
+    assert_eq!(kept.objects.len(), 2);
+    assert_eq!(blob::forget_project(&s, &other, &[]).await.unwrap(), 2);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -1807,4 +1872,95 @@ async fn sql_editor_reads_writes_and_holds_writes_for_a_commit(db: PgPool) {
         json!(null),
     )
     .await;
+}
+
+/// One project's SQL can't fill Floor's memory or take every place there is to run a statement.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn sql_editor_keeps_one_project_within_its_share(db: PgPool) {
+    let app = app(db.clone());
+    let slug = project(&db).await;
+    let base = format!("/v1/projects/{slug}");
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/database"),
+        Some(ADMIN),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let run = |sql: &str, write: bool| {
+        let (app, url) = (app.clone(), format!("{base}/sql/run"));
+        let body = json!({ "sql": sql, "write": write });
+        async move { call(&app, Method::POST, &url, Some(ADMIN), body).await }
+    };
+
+    // One value of 200 MB: refused, whatever carries it. A long one that fits is cut.
+    let huge = "repeat('x', 200000000)";
+    for sql in [
+        format!("select {huge}"),
+        format!("do $$ begin raise exception '%', {huge}; end $$"),
+        format!("do $$ begin raise warning '%', {huge}; end $$"),
+    ] {
+        let (status, body) = run(&sql, false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let e = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(e.contains("more than 32 MB"), "{sql}: {e}");
+    }
+    let (_, body) = run("select repeat('x', 20000000)", false).await;
+    assert_eq!(
+        body["rows"][0][0].as_str().unwrap().chars().count(),
+        10_001,
+        "{}",
+        body["error"]
+    );
+
+    // A long table: its first rows, and that there are more.
+    let (_, body) = run(
+        "select g, repeat('y', 1000) from generate_series(1, 200000) g",
+        false,
+    )
+    .await;
+    assert_eq!(body["rows"].as_array().unwrap().len(), 1000);
+    assert_eq!(body["truncated"], true);
+    assert_eq!(body["more"], true);
+    let counted = body["row_count"].as_u64().unwrap();
+    assert!((1000..200_000).contains(&counted), "{counted}");
+
+    // A write cut that way changes nothing.
+    let (_, body) = run("create table notes (body text)", true).await;
+    let id = body["pending"]["id"].as_str().unwrap().to_owned();
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/pending/{id}/commit"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = run(
+        &format!("insert into notes select {huge} returning body"),
+        true,
+    )
+    .await;
+    assert!(body["error"].is_object(), "{}", body["error"]);
+    assert!(body["pending"].is_null());
+    let (_, body) = run("select count(*) from notes", false).await;
+    assert_eq!(body["rows"][0][0], "0");
+
+    // Three at once, and the fourth waits its turn.
+    let slow: Vec<_> = (0..3)
+        .map(|_| tokio::spawn(run("select pg_sleep(3)", false)))
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let (status, body) = run("select 1", false).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    for s in slow {
+        let (status, body) = s.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["error"].is_null(), "{body}");
+    }
+    let (status, _) = run("select 1", false).await;
+    assert_eq!(status, StatusCode::OK);
 }

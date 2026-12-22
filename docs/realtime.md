@@ -71,6 +71,10 @@ Backends can listen too, over their link (`cx.subscribe`): see [framework.md](fr
 Browsers can't set headers on `EventSource` or `WebSocket`, so pass the token as
 `?access_token=`. Access tokens last 15 minutes: reconnect with a fresh one when it expires.
 
+An open connection follows changes. New channel rules count from the next message; every minute
+Floor reads the person's role and organization again, and ends the stream when they were signed
+out or may no longer hear one of its channels (a WebSocket closes with `4001` or `4003`).
+
 ## From a browser: server-sent events
 
 ```js

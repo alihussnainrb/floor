@@ -39,8 +39,8 @@ that was rolled since keeps its session (a 401 `unauthorized` means signed out).
 | `GET settings` | The methods that are on and the sign-up mode, for drawing the sign-in page |
 | `POST signup` | An account. With a password, signs in (or sends a confirm link); without one, sends a code |
 | `POST token` | `grant_type: password` (email or username) or `refresh_token`, and returns a session |
-| `POST code` | Sends a code (or a link) to an email or phone. The answer is the same whether or not there's an account |
-| `POST verify` | Takes a code with its email or phone, or a link's `token`, and returns a session |
+| `POST code` | Sends a code (or a link) to an email or phone. The answer is the same whether or not there's an account. With the person's access token and the phone number they gave at sign-up, the code confirms the number |
+| `POST verify` | Takes a code with its email or phone, or a link's `token`, and returns a session. A code that was asked for signed in needs the access token here too |
 | `POST recover` | Emails a reset link (the same answer for unknown emails) |
 | `POST reset` | Takes the link's token and a new password, signs in, and ends the person's other sessions |
 | `POST invite/accept` | Takes the invite's token, a password (when a password method is on) and a name, and returns a session |
@@ -49,7 +49,7 @@ that was rolled since keeps its session (a 401 `unauthorized` means signed out).
 | `GET .well-known/jwks.json` | The keys that sign the tokens |
 
 **A session:**
-- **The access token** is a Floor JWT: `aud` and `project` are the project, `roles` the person's role, `token_use: "access"`, `pool: "project"`, and `sid` the session. A backend reads it as before: `cx.user()`, `cx.can()`.
+- **The access token** is a Floor JWT: `aud` and `project` are the project, `roles` the person's role, `token_use: "access"`, `pool: "project"`, and `sid` the session. `email_verified` and `phone_number_verified` say whether the person showed that the `email` and the `phone` beside them are theirs. A backend reads it as before: `cx.user()`, `cx.can()`.
 - **The refresh token** (`far_…`) rotates on each use. The one before it, used again, means a copy exists, so the session ends. For 30 seconds after a refresh it still gets the current one instead: that's two tabs refreshing together, or a phone that lost the answer and asked again.
 
 **Links** (confirm, reset, invite, magic link):
@@ -58,11 +58,15 @@ that was rolled since keeps its session (a 401 `unauthorized` means signed out).
 
 **An address someone else signed up with:** a sign-up's password isn't trusted until its email or phone is confirmed. When the first proof is a sign-in code, a magic link or an organization's invitation, the password set before it is removed and the account's sessions end, because whoever set it may not own the address. The person can choose a password of their own then (`PATCH user`). It shows as `password_removed` in the project's Auth events. A confirm link keeps the password: it went out with that sign-up.
 
+- **An email that isn't confirmed** is only what someone typed, and with `confirm_email` off they're signed in with it. Don't give rights by it: check `email_verified` (`cx.user()?.email_verified`). A backend's grant waits for the proof by itself (below).
+- **A phone number beside an email** is a claim until a code confirms it (`phone_confirmed`). It signs nobody in and stops nobody: the number's owner signs in by phone code to an account of their own. The person who gave it confirms it while signed in, once their email is confirmed: `POST code`, then `POST verify`, with the access token (`auth.sendCode` and `auth.verifyCode` send it).
+
 **Limits:**
 - 30 calls a minute from one address, as Floor's gateway sees it.
 - 3 codes or reset emails an hour per email or phone.
 - A code works for 10 minutes, with 5 tries.
-- 5 wrong passwords lock the account for 15 minutes (counted in the database).
+- 5 wrong passwords lock the account for 15 minutes (counted in the database). After that the count
+  starts again.
 
 ## Messages
 
@@ -185,7 +189,10 @@ Under `/v1/projects/{slug}/auth/…`, for operators:
 `cx.grant`, `cx.person`, `cx.disable_person` and `cx.enable_person` work on the project's own
 users (`floor_auth::backend`). A grant to an address the project lacks makes the account and an
 invite link to the project's first redirect URL, which the backend sends; Floor sends nothing.
-Taking a role away keeps the account and ends its sessions. With organizations on, a grant's
+Someone who signed up with the address and never confirmed it counts as new too, since anyone can
+type somebody else's address: the grant answers with an invite link and leaves the account as it
+is, and the role and `org` are theirs with the first proof of the address (that link, a sign-in
+code, a confirm or a reset link). Taking a role away keeps the account and ends its sessions. With organizations on, a grant's
 `org` makes the person a member of it with the default role (the organization is made if new).
 
 ## Moving over

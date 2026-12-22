@@ -11,6 +11,7 @@
 pub mod backups;
 pub mod blob;
 pub mod caches;
+mod capped;
 pub mod coord;
 pub mod databases;
 pub mod editor;
@@ -116,7 +117,7 @@ impl DataState {
             ingest: Arc::default(),
             cache_keys: Arc::default(),
             cache_writes: Arc::default(),
-            editor: Arc::new(editor::Editor::new()),
+            editor: Arc::default(),
         })
     }
 

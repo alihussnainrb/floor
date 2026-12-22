@@ -6,7 +6,8 @@
 //!    Floor redirects straight back with a code. Otherwise the request is parked and the
 //!    browser goes to the hosted sign-in page (`/signin?request=…`, rendered by the console).
 //! 3. The sign-in page posts the password to `/v1/oidc/requests/{id}/login`, which sets the
-//!    SSO cookie and answers with the redirect back to the product.
+//!    SSO cookie and answers with the redirect back to the product. (An AI tool's request is
+//!    answered on the console's allow page instead: `crate::ai_tools`.)
 //! 4. The product exchanges the code at `/oauth/token` for an access token, an ID token and a
 //!    rotating refresh token, and verifies tokens against `/.well-known/jwks.json`.
 //!
@@ -441,7 +442,7 @@ async fn authorize_inner(
     };
 
     // Already signed in to Floor in this browser, with access to this project? (An AI tool
-    // always gets the sign-in page: the password is the operator's consent.)
+    // always gets the console's allow page: someone has to say what it may reach.)
     if !platform
         && q.prompt.as_deref() != Some("login")
         && let Some(cookie) = sso_cookie(headers)
@@ -587,14 +588,18 @@ async fn sign_in_request(
     body: OidcLogin,
 ) -> Result<Response> {
     let r = pending(&s.db, id).await?;
+    // A password alone doesn't let an AI tool in: the person says what it may reach on the
+    // console's page, signed in there (crate::ai_tools).
+    let (Some(_), Some(product)) = (r.client.project_id, r.client.project_name.as_deref()) else {
+        return Err(Error::invalid(format!(
+            "AI tools are allowed in Floor's console: open /ai/allow?request={id}"
+        )));
+    };
     let (email, creds) = check_password(&s, &headers, &body.email, body.password).await?;
     if access_for(&s.db, creds.id, &r.client).await?.is_none() {
-        return Err(Error::forbidden(match &r.client.project_name {
-            Some(name) => format!(
-                "your account doesn't have access to {name}; ask your administrator to add you"
-            ),
-            None => "only platform operators can sign AI tools in to Floor".to_owned(),
-        }));
+        return Err(Error::forbidden(format!(
+            "your account doesn't have access to {product}; ask your administrator to add you"
+        )));
     }
 
     let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok());
@@ -626,11 +631,7 @@ async fn sign_in_request(
         &mut tx,
         creds.id,
         "signed_in",
-        &format!(
-            "{} ({})",
-            r.client.project_name.as_deref().unwrap_or("Floor, AI tool"),
-            r.client.client_id
-        ),
+        &format!("{product} ({})", r.client.client_id),
         &email,
     )
     .await?;
@@ -1220,6 +1221,8 @@ async fn user_tokens(
             "exp": now + ACCESS_TTL, "jti": Uuid::now_v7(), "scope": scope,
             "client_id": client.client_id, "project": client.project_slug, "org": org,
             "roles": [role], "email": user.email, "name": user.name, "token_use": "access",
+            // An account is only active once a link sent there was opened, or an operator set it up.
+            "email_verified": true,
         }),
     )?;
     let mut id_claims = json!({
@@ -1232,6 +1235,7 @@ async fn user_tokens(
     }
     if has_scope(scope, "email") {
         id_claims["email"] = json!(user.email);
+        id_claims["email_verified"] = json!(true);
     }
     if has_scope(scope, "profile") {
         id_claims["name"] = json!(user.name);
@@ -1273,7 +1277,7 @@ async fn userinfo(State(s): State<IdentityState>, headers: HeaderMap) -> Respons
     };
     match users::get(&s.db, user_id).await {
         Ok(user) if user.status == floor::api::UserStatus::Active => Json(json!({
-            "sub": user.id, "email": user.email, "name": user.name,
+            "sub": user.id, "email": user.email, "email_verified": true, "name": user.name,
             "org": user.org.map(|o| o.slug), "project": claims["project"],
             "roles": user.roles.iter()
                 .filter(|r| Some(r.project.as_str()) == claims["project"].as_str())

@@ -72,9 +72,6 @@ async fn create_project(
     let org = match team {
         Some(Extension(TeamScope { org_id: Some(org) })) => {
             customer_hostnames(&body.hostnames, &[])?;
-            if let Some(Extension(d)) = &domain {
-                d.check_slug(&body.slug)?;
-            }
             if let Some(cap) = crate::meter::project_cap(org) {
                 let have: i64 = sqlx::query_scalar(
                     "SELECT count(*) FROM core.projects WHERE org_id = $1 AND parent_id IS NULL",

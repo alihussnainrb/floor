@@ -81,7 +81,7 @@ link-local (cloud metadata), CGNAT and unique-local IPv6.
   `[webhooks] allow_private_endpoints = true`. Never set it in production: any project's token
   could then point Floor at its own network.
 
-Deliveries run in parallel, 64 at a time across all projects and at most 4 per endpoint, so an
+Deliveries run in parallel, 64 at a time across all projects and at most 16 per project and 4 per endpoint, so an
 endpoint that never answers slows only its own deliveries.
 
 ## Managing endpoints

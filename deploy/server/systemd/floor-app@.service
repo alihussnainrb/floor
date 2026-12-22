@@ -41,6 +41,8 @@ TasksMax=256
 
 ProtectSystem=strict
 ProtectHome=yes
+# The folders of running functions (0700 already).
+InaccessiblePaths=-/run/floorfn
 # /tmp and /var/tmp in memory (tmpfs), counted in MemoryMax, so an app can't fill the disk.
 # systemd 256+ (Debian 13); older versions ignore it and keep a private /tmp on disk.
 PrivateTmp=disconnected

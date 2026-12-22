@@ -368,9 +368,41 @@ async fn install_extensions(s: &DataState, name: &str, extensions: &[String]) ->
             .options([("search_path", "pg_catalog")]),
     )
     .await?;
+    // An extension's setup script runs as the admin and finds functions in public too. One the
+    // project made there with a built-in's name could be picked instead of the built-in: such a
+    // database gets no extension, and nobody adds one while the scripts run.
+    let mut tx = conn.begin().await?;
+    exec(
+        &mut *tx,
+        "SET LOCAL lock_timeout = '10s'; \
+         LOCK TABLE pg_catalog.pg_proc, pg_catalog.pg_operator IN SHARE MODE"
+            .into(),
+    )
+    .await?;
+    let shadows: Vec<String> = sqlx::query_scalar(
+        "SELECT p.oid::regprocedure::text FROM pg_proc p
+          WHERE p.pronamespace = 'public'::regnamespace AND p.proowner <> current_user::regrole
+            AND EXISTS (SELECT 1 FROM pg_proc b WHERE b.proname = p.proname
+                           AND b.pronamespace = 'pg_catalog'::regnamespace)
+          UNION ALL
+         SELECT 'operator ' || o.oid::regoperator::text FROM pg_operator o
+          WHERE o.oprnamespace = 'public'::regnamespace AND o.oprowner <> current_user::regrole
+            AND EXISTS (SELECT 1 FROM pg_operator b WHERE b.oprname = o.oprname
+                           AND b.oprnamespace = 'pg_catalog'::regnamespace)
+          ORDER BY 1 LIMIT 5",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if !shadows.is_empty() {
+        return Err(Error::conflict(format!(
+            "this database has {} in its public schema, with the name of something built into \
+             Postgres; move or rename it before adding an extension",
+            shadows.join(", ")
+        )));
+    }
     for e in extensions {
         exec(
-            &mut conn,
+            &mut *tx,
             format!(
                 "CREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA public CASCADE",
                 ident(e)
@@ -378,6 +410,7 @@ async fn install_extensions(s: &DataState, name: &str, extensions: &[String]) ->
         )
         .await?;
     }
+    tx.commit().await?;
     conn.close().await?;
     Ok(())
 }

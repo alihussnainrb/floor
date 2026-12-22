@@ -20,6 +20,76 @@ pub fn slug(s: &str) -> Result<()> {
     }
 }
 
+/// Names a customer's project can't have: addresses and mailboxes people take for Floor's own.
+const RESERVED_SLUGS: &[&str] = &[
+    "abuse",
+    "account",
+    "accounts",
+    "admin",
+    "api",
+    "app",
+    "apps",
+    "assets",
+    "auth",
+    "billing",
+    "blog",
+    "cdn",
+    "console",
+    "dashboard",
+    "docs",
+    "email",
+    "files",
+    "floor",
+    "floord",
+    "ftp",
+    "help",
+    "hostmaster",
+    "imap",
+    "internal",
+    "legal",
+    "login",
+    "mail",
+    "media",
+    "mqtt",
+    "ns1",
+    "ns2",
+    "oauth",
+    "pay",
+    "payments",
+    "pop",
+    "postgres",
+    "postmaster",
+    "public",
+    "root",
+    "secure",
+    "security",
+    "sign-in",
+    "signin",
+    "signup",
+    "smtp",
+    "sso",
+    "static",
+    "status",
+    "support",
+    "system",
+    "usefloor",
+    "webhooks",
+    "webmaster",
+    "ws",
+    "www",
+];
+
+/// Whether a customer may name a project `s` ([`slug`] says whether anyone may). An `xn--` name
+/// shows in other letters in a browser, so it could look like any site's.
+pub fn free_slug(s: &str) -> Result<()> {
+    if RESERVED_SLUGS.contains(&s) || s.starts_with("xn--") {
+        return Err(Error::invalid(format!(
+            "{s:?} is kept for Floor itself; pick another name for the project"
+        )));
+    }
+    Ok(())
+}
+
 pub fn project_name(s: &str) -> Result<()> {
     let len = s.chars().count();
     if (1..=100).contains(&len) && !s.trim().is_empty() {
@@ -171,6 +241,15 @@ mod tests {
         for bad in ["s", "Sl", "1sl", "sl-", "s_l", "", &"a".repeat(33)] {
             assert!(slug(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn names_kept_for_floor() {
+        for bad in ["admin", "api", "www", "floor", "xn--pple-43d"] {
+            assert!(slug(bad).is_ok() && free_slug(bad).is_err(), "{bad}");
+        }
+        assert!(free_slug("admin-portal").is_ok());
+        assert!(RESERVED_SLUGS.is_sorted());
     }
 
     #[test]

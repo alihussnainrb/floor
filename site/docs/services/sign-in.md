@@ -103,6 +103,8 @@ cx.grant(Access::remove("imran@example.com")).await?;   // no role; their sessio
 cx.disable_person("imran@example.com").await?;          // can't sign in at all
 ```
 
+Someone who already signed up with the email but never confirmed it gets a link too, and their role once they confirm: anyone can type somebody else's email.
+
 See [`cx.grant`](/docs/reference/cx#cxgrant). **Organizations** group the users from one customer (a residency, a company). A token carries the organization's slug, and a backend keeps each customer's rows apart with it (`cx.org()`, below).
 
 ### Organizations, roles and permissions
@@ -177,7 +179,7 @@ pub async fn get(cx: Cx) -> Result<Json<Me>> {
 
 | `cx.` | Gives |
 |---|---|
-| `user()` | the caller: `sub` (the user's id, stable; use it as a foreign key), `kind` (`user`, `service` or `device`), `roles`, `org`, `email`, `name`, `expires_at`, and `org_id`, `org_role`, `org_permissions`. A 401 when nobody is signed in |
+| `user()` | the caller: `sub` (the user's id, stable; use it as a foreign key), `kind` (`user`, `service` or `device`), `roles`, `org`, `email`, `name`, `expires_at`, `org_id`, `org_role`, `org_permissions`, and `email_verified`. A 401 when nobody is signed in |
 | `org()` | the caller's organization slug (their active one); a 403 when they aren't in one |
 | `org_id()`, `org_role()`, `org_permissions()` | the active organization's id, the caller's role there and what it allows |
 | `can("gates:open")` | whether the caller's roles allow it, or their role in the active organization does |
@@ -191,6 +193,8 @@ let visits: Vec<Visit> = sqlx::query_as("select … from visits where organizati
     .fetch_all(cx.db())
     .await?;
 ```
+
+Unless your project confirms emails before the first sign-in, `email` is only what the person typed. Check `email_verified` before you give anything to someone because of their address (a colleague's domain, an address on a list).
 
 ## Service clients
 
@@ -219,7 +223,7 @@ A Floor backend checks tokens for you. A server that isn't one can check them it
 import { verifyToken } from '@usefloor/floor'
 
 const claims = await verifyToken(token, { issuer: 'https://app.usefloor.dev', project: 'sac' })
-// claims.sub, claims.roles, claims.org, claims.email, claims.token_use
+// claims.sub, claims.roles, claims.org, claims.email, claims.email_verified, claims.token_use
 ```
 
 It checks the signature, issuer, expiry and project, and accepts only people's access tokens unless you pass `uses: ['access', 'service']`.

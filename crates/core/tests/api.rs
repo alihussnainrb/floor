@@ -495,7 +495,15 @@ async fn a_deleted_projects_slug_stays_with_its_team(db: PgPool) {
         projects::create_environment(&db, "pumps", env(), None).await
     ));
 
-    // Its own team takes it back, and may delete it again.
+    // Its own team takes it back once what's left of it is cleared, and may delete it again.
+    let e = projects::create_for(&db, new("meters"), Some(kestrel)).await;
+    assert!(
+        matches!(&e, Err(floor_core::Error::Conflict(m)) if m.contains("try again")),
+        "{e:?}"
+    );
+    for d in projects::leftovers(&db).await.unwrap() {
+        projects::cleaned(&db, &d).await.unwrap();
+    }
     projects::create_for(&db, new("meters"), Some(kestrel))
         .await
         .unwrap();
@@ -509,4 +517,106 @@ async fn a_deleted_projects_slug_stays_with_its_team(db: PgPool) {
     projects::create_for(&db, new("nope"), Some(heron))
         .await
         .unwrap();
+}
+
+/// What floord has to clear after a deletion, when, and that it never clears a project in use.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_deleted_project_is_cleared_twice(db: PgPool) {
+    use floor::api::CreateProject;
+    use floor_core::projects::{self, Leftovers};
+    use uuid::Uuid;
+
+    let make = async || {
+        let input = CreateProject {
+            slug: "meters".into(),
+            name: "Meters".into(),
+            hostnames: vec![],
+        };
+        projects::create(&db, input).await.map(|p| p.id)
+    };
+    let sql = async |q: &'static str| sqlx::query(q).execute(&db).await.unwrap().rows_affected();
+    let id = make().await.unwrap();
+    assert_eq!(projects::leftovers(&db).await.unwrap(), []);
+
+    // An app that was deployed twice, a site (its files go by the project's name), an upload
+    // that wasn't finished, and an upload link that works for two more days.
+    let mut apps = Vec::new();
+    for (name, kind, times) in [("api", "app", 2), ("web", "site", 1)] {
+        let target = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO deploys.targets (id, project_id, name, kind) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(target)
+        .bind(id)
+        .bind(name)
+        .bind(kind)
+        .execute(&db)
+        .await
+        .unwrap();
+        for _ in 0..times {
+            let deployment = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO deploys.deployments (id, target_id, environment, status, created_by)
+                 VALUES ($1, $2, 'production', 'ready', 'test')",
+            )
+            .bind(deployment)
+            .bind(target)
+            .execute(&db)
+            .await
+            .unwrap();
+            if kind == "app" {
+                apps.push(deployment);
+            }
+        }
+    }
+    sql(
+        "INSERT INTO data.blob_uploads (upload_id, project_id, key, size, part_size)
+         SELECT 'up-1', id, 'clips/a.mp4', 10, 10 FROM core.projects",
+    )
+    .await;
+    sql(
+        "INSERT INTO data.blob_reservations (project_id, size, expires_at)
+         SELECT id, 10, now() + interval '2 days' FROM core.projects",
+    )
+    .await;
+
+    projects::delete(&db, "meters").await.unwrap();
+    let due = projects::leftovers(&db).await.unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!((due[0].slug.as_str(), due[0].again), ("meters", false));
+    let mut left = due[0].leftovers.clone();
+    left.apps.sort();
+    let uploads = vec![("up-1".to_owned(), "clips/a.mp4".to_owned())];
+    assert_eq!(left, Leftovers { apps, uploads });
+    // Until it's cleared it's handed out again, and nobody has the name.
+    assert_eq!(projects::leftovers(&db).await.unwrap(), due);
+    assert!(make().await.is_err());
+
+    projects::cleaned(&db, &due[0]).await.unwrap();
+    assert_eq!(projects::leftovers(&db).await.unwrap(), []);
+
+    // Once more when the last link has run out, not after an hour.
+    let soon =
+        "SELECT 1 FROM core.retired_slugs WHERE clean_again_at < now() + interval '47 hours'";
+    assert_eq!(sql(soon).await, 0);
+    let late = "UPDATE core.retired_slugs SET clean_again_at = now() - interval '1 minute'";
+    sql(late).await;
+    let again = projects::leftovers(&db).await.unwrap();
+    assert!(again[0].again);
+    assert_eq!(again[0].leftovers, due[0].leftovers);
+    assert!(make().await.is_err(), "held back while it's cleared again");
+    projects::cleaned(&db, &again[0]).await.unwrap();
+    assert_eq!(projects::leftovers(&db).await.unwrap(), []);
+
+    // A name in use is never cleared: not the second time, and not when an older floord, which
+    // didn't hold names back, let someone have it.
+    make().await.unwrap();
+    projects::delete(&db, "meters").await.unwrap();
+    let due = projects::leftovers(&db).await.unwrap();
+    projects::cleaned(&db, &due[0]).await.unwrap();
+    make().await.unwrap();
+    sql(late).await;
+    assert_eq!(projects::leftovers(&db).await.unwrap(), []);
+    sql("UPDATE core.retired_slugs SET cleaned_at = NULL").await;
+    assert_eq!(projects::leftovers(&db).await.unwrap(), []);
 }

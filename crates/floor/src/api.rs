@@ -481,8 +481,8 @@ pub struct ClientSecret {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthRequestInfo {
     pub client_name: String,
-    /// An AI tool (MCP client) asking to work with Floor itself, not a product's app: only
-    /// platform operators can sign it in. `project_*` are empty then.
+    /// An AI tool (MCP client) asking to work with Floor itself, not a product's app: answered on
+    /// the console's allow page, not here. `project_*` are empty then.
     #[serde(default)]
     pub platform: bool,
     /// For a platform client: `floor:read` or `floor:write`.
@@ -4716,7 +4716,11 @@ pub struct AuthUser {
     #[serde(default)]
     pub role: Option<String>,
     pub status: AuthUserStatus,
+    /// They showed the email is theirs, by a code or a link sent there.
     pub email_confirmed: bool,
+    /// The same for the phone number.
+    #[serde(default)]
+    pub phone_confirmed: bool,
     pub has_password: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -5494,6 +5498,9 @@ pub struct SqlResult {
     /// Rows the statement returned, beyond those in `rows` when `truncated`.
     pub row_count: u64,
     pub truncated: bool,
+    /// The answer was cut at 32 MB: there are more rows than `row_count`.
+    #[serde(default)]
+    pub more: bool,
     /// Rows an INSERT, UPDATE or DELETE touched.
     pub rows_affected: u64,
     pub ms: u64,
