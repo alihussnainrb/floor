@@ -49,7 +49,7 @@ pub fn public_router(state: IdentityState) -> Router {
 
 /// Super admins, on the hosted service: the requests and the setting. (A customer makes their
 /// team in [`crate::team`].)
-pub fn operator_router(state: IdentityState) -> Router {
+pub fn admin_router(state: IdentityState) -> Router {
     if !state.hosted {
         return Router::new();
     }

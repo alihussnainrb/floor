@@ -154,7 +154,7 @@ pub async fn jobs(client: &Client, cmd: JobsCmd, json: bool) -> anyhow::Result<(
         JobsCmd::Queues { project } => {
             let list: Vec<QueueStats> = match &project {
                 Some(p) => client.get(&format!("/v1/projects/{p}/queues")).await?,
-                None => client.get("/v1/queues").await?,
+                None => client.get("/v1/admin/queues").await?,
             };
             if json {
                 return print_json(&list);
@@ -366,7 +366,7 @@ pub async fn cron(client: &Client, cmd: CronCmd, json: bool) -> anyhow::Result<(
                     vec![],
                 ),
                 None => {
-                    let o: CronOverview = client.get("/v1/cron").await?;
+                    let o: CronOverview = client.get("/v1/admin/cron").await?;
                     if json {
                         return print_json(&o);
                     }

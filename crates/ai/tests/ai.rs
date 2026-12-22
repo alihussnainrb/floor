@@ -197,7 +197,8 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
     let project = floor_ai::http::project_router(ai.clone()).layer(
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
-    let v1 = floor_ai::http::operator_router(ai.clone())
+    let v1 = Router::new()
+        .nest("/admin", floor_ai::http::admin_router(ai.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity,
             require_operator,
@@ -390,7 +391,7 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
     let (status, l) = call(
         &app,
         Method::PUT,
-        "/v1/ai/limits/sl",
+        "/v1/admin/ai/limits/sl",
         Body::from(json!({"monthly_tokens": 100, "monthly_images": 1}).to_string()),
         "application/json",
     )
@@ -421,7 +422,7 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
     let (_, ov) = call(
         &app,
         Method::GET,
-        "/v1/ai",
+        "/v1/admin/ai",
         Body::empty(),
         "application/json",
     )

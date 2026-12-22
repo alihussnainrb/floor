@@ -147,7 +147,7 @@ pub async fn db(client: &Client, cmd: DbCmd, json: bool) -> anyhow::Result<()> {
     let base = |p: &str| format!("/v1/projects/{p}/database");
     match cmd {
         DbCmd::List => {
-            let s: DatabaseServer = client.get("/v1/databases").await?;
+            let s: DatabaseServer = client.get("/v1/admin/databases").await?;
             if json {
                 return print_json(&s);
             }
@@ -293,7 +293,7 @@ pub async fn cache(client: &Client, cmd: CacheCmd, json: bool) -> anyhow::Result
     let base = |p: &str| format!("/v1/projects/{p}/cache");
     match cmd {
         CacheCmd::List => {
-            let s: CacheServer = client.get("/v1/caches").await?;
+            let s: CacheServer = client.get("/v1/admin/caches").await?;
             if json {
                 return print_json(&s);
             }

@@ -161,7 +161,7 @@ fn query(pairs: &[(&str, Option<String>)]) -> String {
 pub async fn kv(client: &Client, cmd: KvCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         KvCmd::Namespaces => {
-            let list: Vec<KvNamespace> = client.get("/v1/kv").await?;
+            let list: Vec<KvNamespace> = client.get("/v1/admin/kv").await?;
             if json {
                 return print_json(&list);
             }
@@ -508,9 +508,9 @@ pub async fn blob(client: &Client, cmd: BlobCmd, json: bool) -> anyhow::Result<(
     match cmd {
         BlobCmd::Info { scan } => {
             let s: BlobStore = if scan {
-                client.post_empty("/v1/blobs/scan").await?
+                client.post_empty("/v1/admin/blobs/scan").await?
             } else {
-                client.get("/v1/blobs").await?
+                client.get("/v1/admin/blobs").await?
             };
             if json {
                 return print_json(&s);

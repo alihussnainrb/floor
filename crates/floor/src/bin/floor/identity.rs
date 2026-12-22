@@ -135,7 +135,7 @@ async fn resolve(client: &Client, user: &str) -> anyhow::Result<Uuid> {
         return Ok(id);
     }
     let email = user.trim().to_lowercase();
-    let users: Vec<User> = client.get("/v1/users").await?;
+    let users: Vec<User> = client.get("/v1/admin/users").await?;
     users
         .into_iter()
         .find(|u| u.email == email)
@@ -206,7 +206,7 @@ pub async fn users(
 ) -> anyhow::Result<()> {
     match cmd {
         UsersCmd::List => {
-            let list: Vec<User> = client.get("/v1/users").await?;
+            let list: Vec<User> = client.get("/v1/admin/users").await?;
             if json {
                 return print_json(&list);
             }
@@ -226,7 +226,7 @@ pub async fn users(
         }
         UsersCmd::Show { user } => {
             let id = resolve(client, &user).await?;
-            show_user(&client.get(&format!("/v1/users/{id}")).await?, json)?;
+            show_user(&client.get(&format!("/v1/admin/users/{id}")).await?, json)?;
         }
         UsersCmd::Create {
             email,
@@ -250,7 +250,7 @@ pub async fn users(
                 password,
                 roles,
             };
-            let u: User = client.call(Method::POST, "/v1/users", &body).await?;
+            let u: User = client.call(Method::POST, "/v1/admin/users", &body).await?;
             show_user(&u, json)?;
         }
         UsersCmd::SetPassword { user } => {
@@ -259,7 +259,7 @@ pub async fn users(
             client
                 .no_content(
                     Method::PUT,
-                    &format!("/v1/users/{id}/password"),
+                    &format!("/v1/admin/users/{id}/password"),
                     Some(&SetPassword { password }),
                 )
                 .await?;
@@ -270,7 +270,7 @@ pub async fn users(
             let u: User = client
                 .call(
                     Method::PUT,
-                    &format!("/v1/users/{id}/roles"),
+                    &format!("/v1/admin/users/{id}/roles"),
                     &SetRoles { roles },
                 )
                 .await?;
@@ -280,7 +280,9 @@ pub async fn users(
         UsersCmd::Enable { user } => set_status(client, &user, UserStatus::Active, json).await?,
         UsersCmd::Link { user } => {
             let id = resolve(client, &user).await?;
-            let link: Link = client.post_empty(&format!("/v1/users/{id}/link")).await?;
+            let link: Link = client
+                .post_empty(&format!("/v1/admin/users/{id}/link"))
+                .await?;
             if json {
                 return print_json(&link);
             }
@@ -292,7 +294,7 @@ pub async fn users(
             }
             let id = resolve(client, &user).await?;
             client
-                .no_content::<()>(Method::DELETE, &format!("/v1/users/{id}"), None)
+                .no_content::<()>(Method::DELETE, &format!("/v1/admin/users/{id}"), None)
                 .await?;
             println!("Deleted {user}");
         }
@@ -312,7 +314,7 @@ async fn set_status(
         ..Default::default()
     };
     let u: User = client
-        .call(Method::PATCH, &format!("/v1/users/{id}"), &body)
+        .call(Method::PATCH, &format!("/v1/admin/users/{id}"), &body)
         .await?;
     show_user(&u, json)
 }
@@ -320,7 +322,7 @@ async fn set_status(
 pub async fn orgs(client: &Client, cmd: OrgsCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         OrgsCmd::List => {
-            let list: Vec<Org> = client.get("/v1/orgs").await?;
+            let list: Vec<Org> = client.get("/v1/admin/orgs").await?;
             if json {
                 return print_json(&list);
             }
@@ -339,7 +341,7 @@ pub async fn orgs(client: &Client, cmd: OrgsCmd, json: bool) -> anyhow::Result<(
         }
         OrgsCmd::Create { slug, name } => {
             let o: Org = client
-                .call(Method::POST, "/v1/orgs", &CreateOrg { slug, name })
+                .call(Method::POST, "/v1/admin/orgs", &CreateOrg { slug, name })
                 .await?;
             if json {
                 return print_json(&o);
@@ -348,7 +350,7 @@ pub async fn orgs(client: &Client, cmd: OrgsCmd, json: bool) -> anyhow::Result<(
         }
         OrgsCmd::Delete { slug } => {
             client
-                .no_content::<()>(Method::DELETE, &format!("/v1/orgs/{slug}"), None)
+                .no_content::<()>(Method::DELETE, &format!("/v1/admin/orgs/{slug}"), None)
                 .await?;
             println!("Deleted organization {slug}");
         }
@@ -404,7 +406,9 @@ pub async fn invite(
         team_role: args.team_role,
         roles: args.roles,
     };
-    let invited: Invited = client.call(Method::POST, "/v1/invites", &body).await?;
+    let invited: Invited = client
+        .call(Method::POST, "/v1/admin/invites", &body)
+        .await?;
     if json {
         return print_json(&invited);
     }

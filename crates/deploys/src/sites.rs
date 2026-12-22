@@ -307,7 +307,8 @@ fn auth_project(path: &str) -> Option<&str> {
     Some(rest.split('/').next().unwrap_or(rest))
 }
 
-fn host_of(req: &Request) -> Option<String> {
+/// The host a request is for, lowercase and without its port.
+pub fn host_of(req: &Request) -> Option<String> {
     let raw = req
         .headers()
         .get("x-forwarded-host")

@@ -27,6 +27,10 @@ fn app(db: PgPool) -> Router {
     );
     let core = CoreState { db, secrets };
     floor_core::http::router(core)
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),

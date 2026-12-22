@@ -25,10 +25,12 @@ const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 fn api(db: PgPool, gw: GatewayState) -> Router {
     let secrets = SecretBox::from_base64(KEY).unwrap();
     let identity = IdentityState::new(db, AdminToken::new(ADMIN), secrets, "http://floor.test");
-    let v1 = floor_gateway::http::operator_router(gw).layer(axum::middleware::from_fn_with_state(
-        identity,
-        require_operator,
-    ));
+    let v1 = Router::new()
+        .nest("/admin", floor_gateway::http::admin_router(gw))
+        .layer(axum::middleware::from_fn_with_state(
+            identity,
+            require_operator,
+        ));
     Router::new().nest("/v1", v1)
 }
 
@@ -144,7 +146,13 @@ fn client(ports: &Ports) -> reqwest::Client {
 
 async fn wait_for_certs(app: &Router, n: usize) {
     for _ in 0..100 {
-        let (_, certs) = call(app, Method::GET, "/v1/gateway/certificates", Value::Null).await;
+        let (_, certs) = call(
+            app,
+            Method::GET,
+            "/v1/admin/domains/certificates",
+            Value::Null,
+        )
+        .await;
         let active = certs
             .as_array()
             .map(|a| a.iter().filter(|c| c["status"] == "active").count())
@@ -190,7 +198,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        "/v1/gateway/routes",
+        "/v1/admin/domains/routes",
         json!({"hostname": "sl.test", "kind": "upstream", "upstreams": [up]}),
     )
     .await;
@@ -204,7 +212,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        "/v1/gateway/routes",
+        "/v1/admin/domains/routes",
         json!({"hostname": "other.test", "project": "sl", "kind": "upstream", "upstreams": [up]}),
     )
     .await;
@@ -214,7 +222,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, route) = call(
         &app,
         Method::POST,
-        "/v1/gateway/routes",
+        "/v1/admin/domains/routes",
         json!({"hostname": "sl.test", "project": "sl", "kind": "upstream", "upstreams": [up]}),
     )
     .await;
@@ -222,7 +230,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        "/v1/gateway/routes",
+        "/v1/admin/domains/routes",
         json!({"hostname": "sl.test", "path_prefix": "/api", "project": "sl", "kind": "upstream",
                "upstreams": [up], "strip_prefix": true, "rate_limit": 2}),
     )
@@ -231,7 +239,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        "/v1/gateway/routes",
+        "/v1/admin/domains/routes",
         json!({"hostname": "sl.test", "path_prefix": "/api", "project": "sl", "kind": "upstream",
                "upstreams": [up]}),
     )
@@ -244,7 +252,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
         json!({"hostname": "floor.test", "kind": "floor"}),
         json!({"hostname": "mqtt.test", "kind": "mqtt"}),
     ] {
-        let (status, r) = call(&app, Method::POST, "/v1/gateway/routes", body).await;
+        let (status, r) = call(&app, Method::POST, "/v1/admin/domains/routes", body).await;
         assert_eq!(status, StatusCode::CREATED, "{r}");
     }
 
@@ -252,7 +260,13 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     gw.spawn_workers();
     let server = tokio::spawn(gw.clone().serve(stop_rx));
     wait_for_certs(&app, 4).await;
-    let (_, certs) = call(&app, Method::GET, "/v1/gateway/certificates", Value::Null).await;
+    let (_, certs) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/domains/certificates",
+        Value::Null,
+    )
+    .await;
     assert_eq!(certs[0]["issuer"], "self-signed (development)");
 
     let c = client(&ports);
@@ -371,7 +385,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::PATCH,
-        &format!("/v1/gateway/routes/{id}"),
+        &format!("/v1/admin/domains/routes/{id}"),
         json!({"upstreams": [dead]}),
     )
     .await;
@@ -383,7 +397,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (_, r) = call(
         &app,
         Method::GET,
-        &format!("/v1/gateway/routes/{id}"),
+        &format!("/v1/admin/domains/routes/{id}"),
         Value::Null,
     )
     .await;
@@ -415,7 +429,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (_, recent) = call(
         &app,
         Method::GET,
-        "/v1/gateway/requests?host=sl.test",
+        "/v1/admin/domains/requests?host=sl.test",
         Value::Null,
     )
     .await;
@@ -429,7 +443,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (_, errors) = call(
         &app,
         Method::GET,
-        "/v1/gateway/requests?errors=true",
+        "/v1/admin/domains/requests?errors=true",
         Value::Null,
     )
     .await;
@@ -440,7 +454,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
             .iter()
             .all(|r| r["status"].as_u64().unwrap() >= 400)
     );
-    let (_, overview) = call(&app, Method::GET, "/v1/gateway", Value::Null).await;
+    let (_, overview) = call(&app, Method::GET, "/v1/admin/domains", Value::Null).await;
     assert_eq!(overview["routes"], 5);
     assert_eq!(overview["certificates_active"], 4);
     assert_eq!(overview["certificates"], "self_signed");
@@ -460,7 +474,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (_, routes) = call(
         &app,
         Method::GET,
-        "/v1/gateway/routes?project=sl",
+        "/v1/admin/domains/routes?project=sl",
         Value::Null,
     )
     .await;
@@ -492,7 +506,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (_, series) = call(
         &app,
         Method::GET,
-        "/v1/gateway/traffic?hours=1",
+        "/v1/admin/domains/traffic?hours=1",
         Value::Null,
     )
     .await;

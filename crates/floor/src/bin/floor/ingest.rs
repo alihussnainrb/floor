@@ -93,7 +93,7 @@ pub async fn ingest(client: &Client, cmd: IngestCmd, json: bool) -> anyhow::Resu
         IngestCmd::List { project } => {
             let list: Vec<IngestRule> = match &project {
                 Some(p) => client.get(&format!("/v1/projects/{p}/ingest")).await?,
-                None => client.get("/v1/ingest").await?,
+                None => client.get("/v1/admin/ingest").await?,
             };
             if json {
                 return print_json(&list);

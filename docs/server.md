@@ -187,7 +187,9 @@ or `FLOOR_ADMIN_HOST=admin.usefloor.dev` when install.sh writes the config) move
 `/admin` pages to their own host: there the console opens on `/admin` and keeps only the panel
 and the account pages, and `/admin` on the main console sends you over. It is the same floord
 serving the same console, so the host needs its own DNS record and gateway route (install.sh
-makes the route) - and its origin joins the sign-in origins automatically. The sign-in itself is
+makes the route) - and its origin joins the sign-in origins automatically. The admin API
+(`/v1/admin/…`) and super users' tokens then work on that host only, so the floor CLI needs
+`FLOOR_ENDPOINT=https://admin.usefloor.dev` for a super user's token. The sign-in itself is
 per host, and the accounts are different ones: super users there, teams' people on the console.
 A super user's passkey works on the admin host when that is `server.public_url`'s hostname or
 under it (`admin.usefloor.dev` under `usefloor.dev`), or when `[sign_in] passkey_rp_id` names

@@ -190,7 +190,7 @@ pub async fn releases(client: &Client, cmd: ReleasesCmd, json: bool) -> anyhow::
         ReleasesCmd::List { project } => {
             let path = match &project {
                 Some(p) => format!("/v1/projects/{p}/releases"),
-                None => "/v1/releases".into(),
+                None => "/v1/admin/releases".into(),
             };
             let list: Vec<Release> = client.get(&path).await?;
             if json {

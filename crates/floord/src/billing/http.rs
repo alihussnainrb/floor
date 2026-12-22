@@ -43,8 +43,8 @@ pub fn team_router(state: BillingState) -> Router {
 
 pub fn admin_router(state: BillingState) -> Router {
     Router::new()
-        .route("/admin/billing", get(admin_billing))
-        .route("/admin/teams/{slug}/billing", get(admin_team))
+        .route("/billing", get(admin_billing))
+        .route("/teams/{slug}/billing", get(admin_team))
         .with_state(state)
 }
 

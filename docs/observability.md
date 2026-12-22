@@ -30,8 +30,8 @@ through the API. The parts:
 ## Logs
 
 ```http
-GET /v1/logs?query="timed out" source:floord.webhooks&project=sl&levels=warn,error&minutes=60&limit=200
-GET /v1/logs/hits?query=…&minutes=60     # counts over time by level, and per source and level
+GET /v1/admin/logs?query="timed out" source:floord.webhooks&project=sl&levels=warn,error&minutes=60&limit=200
+GET /v1/admin/logs/hits?query=…&minutes=60     # counts over time by level, and per source and level
 GET /v1/projects/{slug}/logs?query=…     # one project's lines (its team may read them)
 GET /v1/projects/{slug}/logs/hits?…
 ```
@@ -56,8 +56,8 @@ GET /v1/projects/{slug}/logs/hits?…
 ## Metrics
 
 ```http
-GET /v1/metrics/query_range?query=sum(rate(floor_http_requests_total[5m]))&minutes=360
-GET /v1/metrics/query?query=floor_devices
+GET /v1/admin/metrics/query_range?query=sum(rate(floor_http_requests_total[5m]))&minutes=360
+GET /v1/admin/metrics/query?query=floor_devices
 ```
 
 Both answer in the Prometheus API's shape. A range has at most 2,000 points and reaches back as
@@ -135,11 +135,11 @@ fires, no false resolves. Rules that ship with Floor (turn them off; they can't 
   stops the messages but still shows the alert.
 
 ```http
-GET    /v1/alerts                        # active, resolved today, rules, recipients
-PUT    /v1/alerts/rules/{name}           # create or change; the query is tried first
-DELETE /v1/alerts/rules/{name}
-POST   /v1/alerts/{id}/acknowledge
-POST   /v1/alerts/{id}/silence           {"minutes": 60}
+GET    /v1/admin/alerts                        # active, resolved today, rules, recipients
+PUT    /v1/admin/alerts/rules/{name}           # create or change; the query is tried first
+DELETE /v1/admin/alerts/rules/{name}
+POST   /v1/admin/alerts/{id}/acknowledge
+POST   /v1/admin/alerts/{id}/silence           {"minutes": 60}
 GET    /v1/projects/{slug}/alerts        # its alerts and the rules, without the recipients
 ```
 
@@ -161,8 +161,8 @@ If Floor itself is down, nothing inside it can say so: point an outside uptime c
   - device token refreshes.
 
 ```http
-GET /v1/audit?q=rollout&actor=ali@example.com&project=sl&result=refused&since=2026-11-01T00:00:00Z&limit=200&before=<id>
-GET /v1/audit/actors
+GET /v1/admin/audit?q=rollout&actor=ali@example.com&project=sl&result=refused&since=2026-11-01T00:00:00Z&limit=200&before=<id>
+GET /v1/admin/audit/actors
 ```
 
 Actions read like the route: `releases.rollout.pause`, `workers.set`, `signing-keys.delete`,
@@ -170,7 +170,7 @@ Actions read like the route: `releases.rollout.pause`, `workers.set`, `signing-k
 
 ## Settings
 
-`GET /v1/settings` covers:
+`GET /v1/admin/settings` covers:
 - the version, uptime, server and database;
 - the services Floor reaches (blob storage, backups, email relay, MediaMTX, AI) and
   whether they answer, and whether metrics are being sampled and logs can be read;
@@ -181,7 +181,7 @@ Actions read like the route: `releases.rollout.pause`, `workers.set`, `signing-k
 accounts:
 
 ```http
-PUT /v1/settings/admin-token   {"enabled": false}
+PUT /v1/admin/settings/admin-token   {"enabled": false}
 ```
 
 - **Who can turn it off:** only a signed-in operator, which proves their own account works. Floor

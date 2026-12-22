@@ -75,11 +75,11 @@ pub fn session_router(state: IdentityState) -> Router {
 /// Managing super users and their tokens, behind `require_operator` with the other admin routes.
 pub fn admin_routes() -> Router<IdentityState> {
     Router::new()
-        .route("/admin/superusers", get(list).post(create))
-        .route("/admin/superusers/{id}", patch(update))
-        .route("/admin/superusers/{id}/reset", post(reset_link))
-        .route("/admin/tokens", get(list_tokens).post(create_token))
-        .route("/admin/tokens/{id}", axum::routing::delete(revoke_token))
+        .route("/superusers", get(list).post(create))
+        .route("/superusers/{id}", patch(update))
+        .route("/superusers/{id}/reset", post(reset_link))
+        .route("/tokens", get(list_tokens).post(create_token))
+        .route("/tokens/{id}", axum::routing::delete(revoke_token))
 }
 
 // --- sessions and tokens -----------------------------------------------------------------------

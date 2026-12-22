@@ -102,6 +102,7 @@ fn app(db: PgPool, notify: NotifyState) -> Router {
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
     let v1 = floor_core::http::router(CoreState { db, secrets })
+        .nest("/admin", floor_notify::http::admin_router(notify.clone()))
         .merge(floor_notify::http::operator_router(notify))
         .layer(axum::middleware::from_fn_with_state(
             identity,
@@ -338,7 +339,7 @@ async fn sends_signed_template_email(db: PgPool) {
     assert_eq!(status, StatusCode::ACCEPTED, "{test}");
     assert_eq!(test["subject"], "Fault at SL-GW-0217");
 
-    let (_, stats) = call(&app, Method::GET, "/v1/messages/stats", json!({})).await;
+    let (_, stats) = call(&app, Method::GET, "/v1/admin/messages/stats", json!({})).await;
     assert_eq!(stats["sent"], 3);
     assert_eq!(stats["queued"], 1);
     let (_, overview) = call(&app, Method::GET, "/v1/email", json!({})).await;
@@ -400,7 +401,7 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/v1/messages/{}", m["id"].as_str().unwrap()),
+        &format!("/v1/admin/messages/{}", m["id"].as_str().unwrap()),
         json!({}),
     )
     .await;
@@ -455,7 +456,7 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/v1/messages/{}", m["id"].as_str().unwrap()),
+        &format!("/v1/admin/messages/{}", m["id"].as_str().unwrap()),
         json!({}),
     )
     .await;
@@ -473,7 +474,7 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/v1/messages/{}", m["id"].as_str().unwrap()),
+        &format!("/v1/admin/messages/{}", m["id"].as_str().unwrap()),
         json!({}),
     )
     .await;
@@ -505,7 +506,7 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/v1/messages/{}", m["id"].as_str().unwrap()),
+        &format!("/v1/admin/messages/{}", m["id"].as_str().unwrap()),
         json!({}),
     )
     .await;
@@ -642,10 +643,10 @@ async fn customers_see_only_their_teams_messages(db: PgPool) {
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
     }
     for path in [
-        "/v1/messages".to_owned(),
-        "/v1/messages/stats".to_owned(),
-        "/v1/templates".to_owned(),
-        format!("/v1/messages/{theirs}"),
+        "/v1/admin/messages".to_owned(),
+        "/v1/admin/messages/stats".to_owned(),
+        "/v1/admin/templates".to_owned(),
+        format!("/v1/admin/messages/{theirs}"),
         "/v1/email".to_owned(),
     ] {
         let (status, _) = call_as(&app, Method::GET, &path, &kim).await;

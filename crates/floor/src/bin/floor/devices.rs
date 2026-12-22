@@ -176,13 +176,13 @@ fn describe_command(c: &Command) -> String {
 
 async fn resolve(client: &Client, device: &str) -> anyhow::Result<Device> {
     if let Ok(id) = device.parse::<uuid::Uuid>() {
-        return client.get(&format!("/v1/devices/{id}")).await;
+        return client.get(&format!("/v1/admin/devices/{id}")).await;
     }
     let (project, hw) = device
         .split_once('/')
         .context("give a device ID or project/HARDWARE-ID")?;
     let list: Vec<Device> = client
-        .get(&format!("/v1/devices?project={project}"))
+        .get(&format!("/v1/admin/devices?project={project}"))
         .await?;
     list.into_iter()
         .find(|d| d.hardware_id == hw)
@@ -229,7 +229,9 @@ pub async fn devices(
             if let Some(s) = &status {
                 q.push(format!("status={s}"));
             }
-            let list: Vec<Device> = client.get(&format!("/v1/devices?{}", q.join("&"))).await?;
+            let list: Vec<Device> = client
+                .get(&format!("/v1/admin/devices?{}", q.join("&")))
+                .await?;
             if json {
                 return print_json(&list);
             }
@@ -390,14 +392,14 @@ pub async fn devices(
         DevicesCmd::Approve { device } => {
             let d = resolve(client, &device).await?;
             let d: Device = client
-                .post_empty(&format!("/v1/devices/{}/approve", d.id))
+                .post_empty(&format!("/v1/admin/devices/{}/approve", d.id))
                 .await?;
             show(&d, json)?;
         }
         DevicesCmd::Revoke { device } => {
             let d = resolve(client, &device).await?;
             let d: Device = client
-                .post_empty(&format!("/v1/devices/{}/revoke", d.id))
+                .post_empty(&format!("/v1/admin/devices/{}/revoke", d.id))
                 .await?;
             show(&d, json)?;
         }
@@ -407,7 +409,7 @@ pub async fn devices(
             }
             let d = resolve(client, &device).await?;
             client
-                .no_content::<()>(Method::DELETE, &format!("/v1/devices/{}", d.id), None)
+                .no_content::<()>(Method::DELETE, &format!("/v1/admin/devices/{}", d.id), None)
                 .await?;
             println!("Deleted {}/{}", d.project, d.hardware_id);
         }

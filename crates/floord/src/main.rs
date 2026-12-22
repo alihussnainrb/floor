@@ -1,6 +1,7 @@
 mod admin;
 mod billing;
 mod config;
+mod hosts;
 mod mailer;
 mod sampler;
 mod server;

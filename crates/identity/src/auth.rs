@@ -438,7 +438,7 @@ async fn member(
         Reach::Any => Ok(principal),
         Reach::FloorTeam { .. } if in_floor_team(state, &principal).await? => Ok(principal),
         Reach::FloorTeam { .. } | Reach::To { project: None, .. } => Err(Error::forbidden(
-            "this part of Floor is for Floor's super admins",
+            "this part of Floor is for its super users",
         )),
     }
 }
@@ -686,6 +686,29 @@ pub async fn require_operator(
         }
         Err(e) => e.into_response(),
     }
+}
+
+/// Middleware for Floor's own API (`/v1/admin`): super users and the admin token. A customer is
+/// refused whatever their team or token reaches.
+pub async fn require_superuser(
+    State(state): State<IdentityState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let reach = Reach::area(Area::of_path(req.uri().path()).0);
+    match operator(&state, bearer(&req), Access::of_request(&req), reach).await {
+        Ok(p @ (Principal::Operator { .. } | Principal::AdminToken)) => {
+            req.extensions_mut().insert(p.clone());
+            with_principal(next.run(req).await, p)
+        }
+        Ok(_) => Error::forbidden("this part of Floor is for its super users").into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// Whether `token` is a super user's (a session or an access token of theirs), by its prefix.
+pub fn is_superusers(token: &str) -> bool {
+    token.starts_with(superusers::SESSION_PREFIX) || token.starts_with(superusers::TOKEN_PREFIX)
 }
 
 /// A customer's requests carry their team, for routes that list or make things across

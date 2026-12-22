@@ -128,7 +128,7 @@ pub async fn webhooks(client: &Client, cmd: WebhooksCmd, json: bool) -> anyhow::
         WebhooksCmd::List { project } => {
             let path = match &project {
                 Some(p) => format!("/v1/projects/{p}/webhooks"),
-                None => "/v1/webhooks".into(),
+                None => "/v1/admin/webhooks".into(),
             };
             let list: Vec<WebhookEndpoint> = client.get(&path).await?;
             if json {
@@ -246,7 +246,7 @@ pub async fn webhooks(client: &Client, cmd: WebhooksCmd, json: bool) -> anyhow::
         } => {
             let mut path = match &project {
                 Some(p) => format!("/v1/projects/{p}/webhook-deliveries?limit={limit}"),
-                None => format!("/v1/webhooks/deliveries?limit={limit}"),
+                None => format!("/v1/admin/webhooks/deliveries?limit={limit}"),
             };
             if let Some(s) = &status {
                 path.push_str(&format!("&status={s}"));
@@ -314,7 +314,7 @@ pub async fn webhooks(client: &Client, cmd: WebhooksCmd, json: bool) -> anyhow::
         WebhooksCmd::RedeliverFailed { project } => {
             let path = match &project {
                 Some(p) => format!("/v1/projects/{p}/webhook-deliveries/redeliver-failed"),
-                None => "/v1/webhooks/deliveries/redeliver-failed".into(),
+                None => "/v1/admin/webhooks/deliveries/redeliver-failed".into(),
             };
             let v: Value = client.post_empty(&path).await?;
             println!("Queued {} failed deliveries again", v["requeued"]);

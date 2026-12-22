@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::{MediaState, cameras, leases, recordings, snapshot};
 
-pub fn operator_router(state: MediaState) -> Router {
+pub fn admin_router(state: MediaState) -> Router {
     Router::new()
         .route("/media", get(overview))
         .route("/media/cameras", get(all_cameras))

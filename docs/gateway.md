@@ -73,7 +73,7 @@ hostname. Each address is then one of:
 - `unknown`: the lookup failed, or this server's address isn't known; the certificate is tried
   anyway.
 
-For an address that isn't connected, `GET /v1/gateway/domains` gives the records to add: a CNAME
+For an address that isn't connected, `GET /v1/admin/domains/addresses` gives the records to add: a CNAME
 to floord's hostname for a subdomain (with A records as the other way), A (and AAAA) records for
 a zone's apex. It also gives the records to remove and the DNS provider, read from the
 nameservers. The console's Gateway page shows them with copy buttons.
@@ -81,7 +81,7 @@ nameservers. The console's Gateway page shows them with copy buttons.
 Certificates wait for DNS, so a hostname that doesn't point here never uses up Let's Encrypt's
 failed-validation limit. Addresses not yet connected are checked again every minute for their
 first hour, then every 10 minutes. The certificate is requested the moment one points here;
-`POST /v1/gateway/domains/<hostname>/check` checks it now. Let's Encrypt's errors are shown in
+`POST /v1/admin/domains/addresses/<hostname>/check` checks it now. Let's Encrypt's errors are shown in
 plain words, with its own message under "Details".
 
 Keys are sealed under the master key in `gateway.certificates`; new certificates are served at
@@ -164,10 +164,10 @@ Every request is recorded in four places:
   the journal with the rest of floord's log.
 - **Metrics**: `floor_gateway_requests_total{host,status}`,
   `floor_gateway_request_duration_seconds{host}` and `floor_gateway_mqtt_connections`.
-- **Recent requests**: the last 1,000, in memory. `GET /v1/gateway/requests?host=&project=&errors=true`
+- **Recent requests**: the last 1,000, in memory. `GET /v1/admin/domains/requests?host=&project=&errors=true`
   or `floor gateway logs [--errors] [--follow]`.
 - **Per-route totals** per minute in `gateway.traffic`, kept 14 days:
-  `GET /v1/gateway/traffic?hours=24`. Each route also shows its last 24 hours.
+  `GET /v1/admin/domains/traffic?hours=24`. Each route also shows its last 24 hours.
 
 ## Configuration
 

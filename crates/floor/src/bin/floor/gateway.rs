@@ -190,7 +190,7 @@ fn print_request(r: &GatewayRequest) {
 pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         GatewayCmd::Status => {
-            let o: GatewayOverview = client.get("/v1/gateway").await?;
+            let o: GatewayOverview = client.get("/v1/admin/domains").await?;
             if json {
                 return print_json(&o);
             }
@@ -223,8 +223,8 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
         }
         GatewayCmd::Routes { project } => {
             let path = match &project {
-                Some(p) => format!("/v1/gateway/routes?project={p}"),
-                None => "/v1/gateway/routes".into(),
+                Some(p) => format!("/v1/admin/domains/routes?project={p}"),
+                None => "/v1/admin/domains/routes".into(),
             };
             let list: Vec<GatewayRoute> = client.get(&path).await?;
             if json {
@@ -279,7 +279,7 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
             let r: GatewayRoute = client
                 .call(
                     Method::POST,
-                    "/v1/gateway/routes",
+                    "/v1/admin/domains/routes",
                     &CreateRoute {
                         hostname,
                         path_prefix: path,
@@ -310,7 +310,7 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
             let r: GatewayRoute = client
                 .call(
                     Method::PATCH,
-                    &format!("/v1/gateway/routes/{id}"),
+                    &format!("/v1/admin/domains/routes/{id}"),
                     &UpdateRoute {
                         upstreams,
                         redirect_to,
@@ -328,12 +328,16 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
         }
         GatewayCmd::Remove { id } => {
             client
-                .no_content::<()>(Method::DELETE, &format!("/v1/gateway/routes/{id}"), None)
+                .no_content::<()>(
+                    Method::DELETE,
+                    &format!("/v1/admin/domains/routes/{id}"),
+                    None,
+                )
                 .await?;
             println!("Removed {id}");
         }
         GatewayCmd::Certs => {
-            let list: Vec<Certificate> = client.get("/v1/gateway/certificates").await?;
+            let list: Vec<Certificate> = client.get("/v1/admin/domains/certificates").await?;
             if json {
                 return print_json(&list);
             }
@@ -372,7 +376,7 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
             client
                 .no_content::<()>(
                     Method::POST,
-                    &format!("/v1/gateway/certificates/{hostname}/renew"),
+                    &format!("/v1/admin/domains/certificates/{hostname}/renew"),
                     None,
                 )
                 .await?;
@@ -395,7 +399,7 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
             if errors {
                 query.push("errors=true".into());
             }
-            let path = format!("/v1/gateway/requests?{}", query.join("&"));
+            let path = format!("/v1/admin/domains/requests?{}", query.join("&"));
             let list: Vec<GatewayRequest> = client.get(&path).await?;
             if json && !follow {
                 return print_json(&list);

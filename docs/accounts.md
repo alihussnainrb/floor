@@ -16,14 +16,14 @@ Floor's console has two kinds of people:
 floord answers a customer's request (`Principal::Member`) only when it names one of their
 team's projects: `/v1/projects/{slug}/…` for a project of their team, or a few routes of their
 own (`/auth/me`, `/projects`, `/team`, passkeys). Another team's project answers 404, like one
-that doesn't exist; everything Floor-wide (`/v1/devices`, `/v1/messages`, `/v1/alerts`, the
-server, backups, metrics) answers 403.
+that doesn't exist. Everything Floor-wide (every project's devices, messages and alerts, the
+server, backups, metrics) is the admin API, `/v1/admin/…`, which answers them 403.
 
 So each Floor-wide list the console shows on a project's page has a per-project route that
 returns the same rows for that project only, and the console calls that one inside a project
 (for super admins too):
 
-| Floor-wide (super admins) | One project's |
+| Floor-wide, under `/v1/admin` (super users) | One project's, under `/v1` |
 | --- | --- |
 | `/devices`, `/devices/{id}/…` | `/projects/{slug}/devices`, `/projects/{slug}/devices/{id}/…` (404 for a device of another project) |
 | `/messages`, `/messages/stats`, `/messages/{id}` | `/projects/{slug}/messages`, `…/messages/stats`, `…/messages/{id}` |
@@ -115,13 +115,22 @@ passkeys and GitHub link; their own account stays, as an owner in Floor's team (
   <email> --forget-authenticator` prints a link (`floord superuser`; [server.md](server.md)).
   The same command with `--name` adds the first super user.
 
+- **The admin API** is `/v1/admin/…`: accounts, teams, early access, domains, logs, metrics,
+  alerts, backups, packages, settings, and every project's devices, deployments, queues and so on
+  in one list. Only super users and the admin token may call it (`require_superuser`). When the
+  admin panel has its own address (`server.admin_url`), the API answers there and is 404
+  anywhere else, and `fsu_`/`fsa_` tokens work there and are refused anywhere else
+  (`crates/floord/src/hosts.rs`). Before December 2026 these routes were at `/v1/…`; for one
+  release the old paths answer 410 with the new one. `/v1/gateway/…` is now `/v1/admin/domains/…`.
+
 The cutover (migration 20261219000003) ended every console session and access token of an old
 operator account. `users.operator` now grants nothing, and the API refuses to set it: such an
 account is a customer in Floor's own team, and its person signs in to the admin panel as a super
 user (the migration before copied them, same id).
 
-**Who uses the console.** `team_role` (`owner` or `developer`, with `org`) on `POST /v1/users`,
-`POST /v1/invites` and `PATCH /v1/users/{id}` makes an account a customer in that team; `null`
+**Who uses the console.** `team_role` (`owner` or `developer`, with `org`) on
+`POST /v1/admin/users`, `POST /v1/admin/invites` and `PATCH /v1/admin/users/{id}` makes an
+account a customer in that team; `null`
 takes the console away and signs them out. On the CLI: `floor users create --org acme --team-role
 owner` (and `invite`). Without it an account only signs in to products.
 

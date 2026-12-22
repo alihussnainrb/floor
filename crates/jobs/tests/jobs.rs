@@ -28,7 +28,7 @@ fn app(db: PgPool, jobs: JobsState) -> Router {
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
     let v1 = floor_core::http::router(CoreState { db, secrets })
-        .merge(floor_jobs::http::operator_router(jobs))
+        .nest("/admin", floor_jobs::http::admin_router(jobs))
         .layer(axum::middleware::from_fn_with_state(
             identity,
             require_operator,
@@ -168,7 +168,7 @@ async fn claim_complete_fail_retry(db: PgPool) {
     .await;
     assert_eq!(after["state"], "failed");
 
-    let (_, stats) = call(&app, Method::GET, "/v1/queues", json!(null)).await;
+    let (_, stats) = call(&app, Method::GET, "/v1/admin/queues", json!(null)).await;
     assert_eq!(stats[0]["queue"], "schedules");
     assert_eq!(stats[0]["done_24h"], 1);
     assert_eq!(stats[0]["failed"], 1);
@@ -363,7 +363,7 @@ async fn cron_enqueues_on_schedule(db: PgPool) {
     assert_eq!(queued[0]["source"], "cron:sweep");
     assert_eq!(queued[0]["payload"]["kind"], "sweep");
 
-    let (_, overview) = call(&app, Method::GET, "/v1/cron", json!(null)).await;
+    let (_, overview) = call(&app, Method::GET, "/v1/admin/cron", json!(null)).await;
     assert_eq!(overview["entries"][0]["last_job_state"], "waiting");
 
     let (status, ran) = call(&app, Method::POST, &format!("{c}/sweep/run"), json!(null)).await;

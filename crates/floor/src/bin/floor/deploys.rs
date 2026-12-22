@@ -866,7 +866,7 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
         DeploymentsCmd::List { project, target } => {
             let mut path = match &project {
                 Some(p) => format!("/v1/projects/{p}/deployments?limit=50"),
-                None => "/v1/deployments?limit=50".into(),
+                None => "/v1/admin/deployments?limit=50".into(),
             };
             if let Some(t) = &target {
                 path.push_str(&format!("&target={t}"));
@@ -972,7 +972,7 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
         DeploymentsCmd::Repos { project } => {
             let path = match &project {
                 Some(p) => format!("/v1/projects/{p}/repos"),
-                None => "/v1/repos".into(),
+                None => "/v1/admin/repos".into(),
             };
             let list: Vec<LinkedRepo> = client.get(&path).await?;
             if json {

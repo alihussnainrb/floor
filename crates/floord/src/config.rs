@@ -442,7 +442,8 @@ pub struct ServerConfig {
     /// The admin panel's own URL, e.g. `https://admin.usefloor.dev`: the console's `/admin`
     /// pages move there (and the console on that host opens on them). Unset: they stay on
     /// `public_url`. Both hosts serve the same console, so it needs its own gateway route and
-    /// certificate, and its origin is added to the sign-in origins.
+    /// certificate, and its origin is added to the sign-in origins. The admin API
+    /// (`/v1/admin/…`) and super users' tokens then work on it and nowhere else.
     pub admin_url: Option<String>,
     /// Browser origins (e.g. `https://dash.example.com`) allowed to call the API from another
     /// origin with a bearer token. Empty: only same-origin pages (the console) can.

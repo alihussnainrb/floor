@@ -15,7 +15,7 @@ use crate::AiState;
 /// Largest image sent for OCR.
 const MAX_IMAGE: usize = 16 * 1024 * 1024;
 
-pub fn operator_router(state: AiState) -> Router {
+pub fn admin_router(state: AiState) -> Router {
     Router::new()
         .route("/ai", get(overview))
         .route("/ai/limits/{slug}", put(set_limits))
