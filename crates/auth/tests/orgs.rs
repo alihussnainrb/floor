@@ -761,3 +761,64 @@ async fn a_required_organization_shows_in_the_token(db: PgPool) {
     assert_eq!(c["org"], json!("ops"));
     assert!(c.get("pending").is_none());
 }
+
+/// Someone signed up with Imran's address before he was invited. The emailed invitation shows
+/// the address is his, so their password goes and the one he picks counts.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_invitation_takes_an_address_back_from_a_stranger(db: PgPool) {
+    let t = setup(db.clone()).await;
+    let (status, s) = t
+        .admin(Method::PUT, "/settings", settings(json!({ "on": true })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    let stranger = t.sign_up("imran@example.com", "Someone").await;
+    let ayesha = t.sign_up("ayesha@example.com", "Ayesha").await;
+    let a = access(&ayesha);
+    let (status, org) = t
+        .app(
+            Method::POST,
+            "/orgs",
+            Some(&a),
+            json!({ "name": "Gulberg Residency" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{org}");
+    let (status, inv) = t
+        .app(
+            Method::POST,
+            "/orgs/gulberg-residency/invitations",
+            Some(&a),
+            json!({ "email": "imran@example.com" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{inv}");
+    let link = t.last(Kind::OrgInvite).link.unwrap();
+    let (status, joined) = t
+        .app(
+            Method::POST,
+            "/invitations/accept",
+            None,
+            json!({ "token": token_of(&link), "password": "imrans-own-password" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+
+    for (password, expected) in [
+        ("hunter22hunter", StatusCode::UNPROCESSABLE_ENTITY),
+        ("imrans-own-password", StatusCode::OK),
+    ] {
+        let (status, r) = t
+            .app(
+                Method::POST,
+                "/token",
+                None,
+                json!({ "grant_type": "password", "email": "imran@example.com", "password": password }),
+            )
+            .await;
+        assert_eq!(status, expected, "{password}: {r}");
+    }
+    let (status, _) = t
+        .app(Method::GET, "/user", Some(&access(&stranger)), Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "their session ended");
+}

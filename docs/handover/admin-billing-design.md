@@ -49,13 +49,19 @@ PR #18 needs Ali's review and merge. Nothing in it is deployed.
 6. **YAR-106**: done in PR #18, except running `floor` commands against the admin host.
 7. Super users can't add passkeys or GitHub sign-in yet.
 
-Billing is on hold (Ali, 2026-12-19). What's left is in YAR-172 to YAR-175, under YAR-169:
-- merge PR #18;
-- an end-to-end run in the Paddle sandbox (there are no sandbox keys yet, and the container
-  can't reach Paddle);
+Billing was on hold (Ali, 2026-12-19) and started again on 2026-12-22. What's left is in YAR-173 to
+YAR-175, under YAR-169:
+- done in the Paddle sandbox on 2026-12-22: setup, checkout (paid and declined), webhooks (Paddle's
+  events, delivered by hand), card change (opened), receipts, moving to Free and back, usage charges
+  with the renewal and at once. Not done: a renewal, a failed renewal, and webhooks from Paddle to a
+  deployed floord;
+- Floor gets a Paddle account of its own (Ali, 2026-12-22), sandbox and live. That first run used
+  Yarrel Work's sandbox account, whose checkout names Yarrel as the seller. In the new one, run
+  `floord paddle-setup` and set the default payment link (`docs/billing.md`);
 - billing CPU time once functions run in workerd (`function_cpu_ms` is not billed yet; wall time
   is kept as `function_wall_ms`);
-- smaller gaps, and the seven billing findings from the review of PR #18 (YAR-175).
+- from the review of PR #18 (YAR-175): the database hold (finding 2: an app can turn it off, and it
+  blocks deletes) and the smaller gaps. The other six findings are fixed.
 
 ## Deploying PR #18
 

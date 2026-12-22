@@ -96,6 +96,26 @@ where
             return;
         }
     };
+    // A token outlives its project otherwise, and reaches whatever takes the project's name.
+    match engine
+        .services()
+        .is_project(&who.project, who.project_id)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::warn!(project = %who.project, backend = %hello.name, "a backend of a deleted project was refused");
+            let _ = wr
+                .write_all(&refuse(format!("the project {} was deleted", who.project)))
+                .await;
+            return;
+        }
+        // The backend tries again; a refusal would stop it.
+        Err(e) => {
+            tracing::warn!(project = %who.project, error = %e, "couldn't check a backend's project");
+            return;
+        }
+    }
     let specs = match check_specs(&who.project, hello.triggers) {
         Ok(s) => s,
         Err(e) => {

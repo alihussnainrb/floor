@@ -24,6 +24,7 @@ const SWEEP: Duration = Duration::from_secs(30);
 struct App {
     id: Uuid,
     project: String,
+    port: u16,
     upstream: String,
     unit: String,
     idle: Duration,
@@ -109,9 +110,9 @@ async fn wake(s: &DeploysState, a: &App) {
     }
     let started = Instant::now();
     let result = async {
-        apps::launch(s, a.id, &a.settings).await?;
+        apps::launch(s, a.id, a.port, &a.settings).await?;
         let health = a.settings["health_path"].as_str().unwrap_or("/");
-        apps::ready(s, a.id, &a.unit, &a.upstream, health).await
+        apps::ready(s, a.id, &a.unit, a.port, health).await
     }
     .await;
     match result {
@@ -151,9 +152,8 @@ async fn sweep(s: &DeploysState) -> floor_core::Result<()> {
         let mut apps = s.idle.apps.write().expect("idle lock");
         let mut next = HashMap::new();
         for (id, project, artifact, settings) in rows {
-            let (Some(port), Some(idle)) =
-                (artifact["port"].as_u64(), settings["idle_secs"].as_u64())
-            else {
+            let port = artifact["port"].as_u64().and_then(|p| p.try_into().ok());
+            let (Some(port), Some(idle)) = (port, settings["idle_secs"].as_u64()) else {
                 continue;
             };
             let app = match apps.remove(&id) {
@@ -161,7 +161,8 @@ async fn sweep(s: &DeploysState) -> floor_core::Result<()> {
                 None => Arc::new(App {
                     id,
                     project,
-                    upstream: format!("http://127.0.0.1:{port}"),
+                    port,
+                    upstream: apps::upstream(port),
                     unit: apps::unit_name(id),
                     idle: Duration::from_secs(idle),
                     settings,
@@ -186,7 +187,7 @@ async fn sweep(s: &DeploysState) -> floor_core::Result<()> {
         let Ok(_held) = a.waking.try_lock() else {
             continue;
         };
-        apps::stop(s, &a.unit).await;
+        apps::halt(s, &a.unit).await;
         a.asleep.store(true, Ordering::Release);
         event(
             s,

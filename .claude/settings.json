@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "paddle-agent-skills": {
+      "source": {
+        "source": "github",
+        "repo": "PaddleHQ/paddle-agent-skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "paddle@paddle-agent-skills": true
+  }
+}
