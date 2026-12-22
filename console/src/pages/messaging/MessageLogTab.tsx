@@ -448,7 +448,7 @@ export function MessageLogTab() {
                     return (
                       <Fragment key={m.id}>
                         <TableRow onClick={() => setOpen(isOpen ? null : m.id)} className={cn('cursor-pointer', isOpen && 'bg-active')}>
-                          <TableCell className="max-w-[280px]">
+                          <TableCell className="w-3/5 max-w-0">
                             <span className="flex min-w-0 items-center gap-2.5">
                               <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                               <button
@@ -461,7 +461,7 @@ export function MessageLogTab() {
                               </button>
                             </span>
                           </TableCell>
-                          <TableCell className="max-w-[220px] truncate">
+                          <TableCell className="w-2/5 max-w-0 truncate">
                             {m.direction === 'in' ? <span className="text-muted-foreground">from </span> : null}
                             {m.direction === 'in' ? m.from_name || maskRecipient(m.from) : maskRecipient(m.to)}
                           </TableCell>

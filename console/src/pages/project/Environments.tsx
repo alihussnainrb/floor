@@ -305,7 +305,8 @@ function EnvCard({
         <Item k="Last deploy">
           {live ? (
             <>
-              <span className="font-mono text-[13.5px]">{live.commit.slice(0, 7)}</span> · {formatWhen(live.ready_at ?? live.created_at)}
+              {live.commit ? <span className="font-mono text-[13.5px]">{live.commit.slice(0, 7)} · </span> : null}
+              {formatWhen(live.ready_at ?? live.created_at)}
             </>
           ) : known ? (
             'None yet'

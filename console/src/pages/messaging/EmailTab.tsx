@@ -1,6 +1,7 @@
 import { CheckIcon, CopyIcon, EllipsisIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
+import { Navigate } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { MessagingHeader } from '@/components/messaging/shared'
@@ -13,18 +14,22 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Field, Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type DnsRecord, type EmailDomain, type EmailSender, errorMessage } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import {
   useAddEmailDomain,
   useAddEmailSender,
   useAddSuppression,
   useCheckEmailDomain,
   useEmail,
+  useFloorTeam,
   useProjects,
   useRemoveEmailDomain,
   useRemoveEmailSender,
   useRemoveSuppression,
+  useSuperAdmin,
   useSuppressions,
 } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
@@ -309,7 +314,20 @@ function SuppressionsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   )
 }
 
+/**
+ * Domains and senders on Floor's own relay, which Floor's team looks after. A customer's email goes
+ * through a provider of theirs, or Floor's built-in sender: both are on Providers.
+ */
 export function EmailTab() {
+  const superAdmin = useSuperAdmin()
+  const floorTeam = useFloorTeam()
+  const slug = useProjectSlug()
+  if (superAdmin === undefined) return <PageSkeleton />
+  if (slug && !floorTeam) return <Navigate to={paths.providers(slug)} replace />
+  return <EmailRelay />
+}
+
+function EmailRelay() {
   const email = useEmail()
   // On a project's page, only its own domains and senders (not the platform's).
   const scoped = useProjectSlug()

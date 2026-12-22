@@ -153,7 +153,7 @@ export function Access() {
         description={
           superAdmin
             ? `Who can use ${project.name}, and the apps that sign them in.`
-            : `Who works on ${project.name}, the roles its own users hold, and the apps that sign them in.`
+            : `Who works on ${project.name}, their roles, and the apps they open with their Floor account.`
         }
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
@@ -181,8 +181,11 @@ export function Access() {
           <RailSection title="Your users’ roles" link={{ to: paths.authRoles(project.slug), label: 'Roles' }}>
             <p className="m-0 text-muted-foreground">The roles and permissions inside your product&apos;s organizations live in Auth.</p>
           </RailSection>
+          <RailSection title="Keys for servers" link={{ to: paths.authKeys(project.slug), label: 'Keys and URLs' }}>
+            <p className="m-0 text-muted-foreground">A server or a script that calls Floor&apos;s API has a key of its own, in Auth.</p>
+          </RailSection>
           <RailSection title="Signing in with Floor">
-            <p className="m-0 mb-2 text-muted-foreground">Sign-in clients use OpenID Connect. Discovery is at</p>
+            <p className="m-0 mb-2 text-muted-foreground">These apps use OpenID Connect. Discovery is at</p>
             <CopyBlock text={`${issuer}/.well-known/openid-configuration`} label="the discovery address" />
           </RailSection>
         </aside>

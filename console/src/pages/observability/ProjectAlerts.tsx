@@ -193,6 +193,9 @@ function RulesCard({ slug, floors }: { slug: string; floors: { id: string; name:
   )
 }
 
+/** How many ended alerts Floor's answer holds at most. */
+const RECENT_LISTED = 50
+
 /** Watch › Alerts in a project: what's wrong now, one row per thing that needs someone. */
 export function ProjectAlerts({ slug }: { slug: string }) {
   const alerts = useAlerts(true, slug)
@@ -216,6 +219,8 @@ export function ProjectAlerts({ slug }: { slug: string }) {
     .map((g) => ({ g, at: g.alerts.map((a) => a.resolved_at ?? startOf(a)).sort().at(-1)! }))
     .sort((a, b) => b.at.localeCompare(a.at))
   const today = ended.filter((e) => new Date(e.at).toDateString() === new Date().toDateString())
+  // Floor lists the newest 50 of the last day: when even the oldest of those ended today, there may be more.
+  const cut = (o?.recent.length ?? 0) >= RECENT_LISTED && today.length === ended.length
   const longest = Math.max(0, ...today.map((e) => (Date.parse(e.at) - Date.parse(e.g.since)) / 1000))
   const told = (hooks.data ?? []).filter((h) => h.enabled && (h.events.length === 0 || h.events.some((e) => e === '*' || e.startsWith('alert.'))))
 
@@ -250,7 +255,7 @@ export function ProjectAlerts({ slug }: { slug: string }) {
               footTone={crit ? 'danger' : warn ? 'warning' : 'muted'}
             />
             <Stat label="Not firing yet" value={pending.length} foot={pending.length ? 'Fires if it holds' : 'Nothing close'} />
-            <Stat label="Resolved today" value={today.length} foot={today.length ? `Longest ${formatDuration(longest)}` : 'None today'} />
+            <Stat label="Resolved today" value={cut ? `${today.length}+` : today.length} foot={today.length ? `Longest ${formatDuration(longest)}` : 'None today'} />
             <Stat label="Silenced" value={firing.length - loud.length} foot={firing.length > loud.length ? 'Muted for now' : 'Nothing muted'} />
           </Stats>
         ) : null}

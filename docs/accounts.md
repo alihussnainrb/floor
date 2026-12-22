@@ -87,7 +87,8 @@ Floor's own team (`floor`) can do both, for its projects: the GitHub App and the
 own (`Reach::FloorTeam` in `floor_identity::auth`).
 
 A project's Sign-in and access page shows a customer their team (owners invite on the Team page),
-the roles the project's own users hold, and its sign-in clients.
+the project's roles, and the apps people open with their Floor account (web and native sign-in
+clients). Service clients are its server keys, under Auth, Keys and URLs.
 
 ## Super users (the admin panel's own accounts)
 

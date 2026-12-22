@@ -192,7 +192,7 @@ let visits: Vec<Visit> = sqlx::query_as("select … from visits where organizati
 
 ## Service clients
 
-A service client is a program that calls with its own identity: a reporting job, another product's backend, or your backend calling Floor's own HTTP API.
+A service client is a program that calls with its own identity: a reporting job, another product's backend, or your backend calling Floor's own HTTP API. In the console it's a server key, under **Auth → Keys and URLs**.
 
 ```bash
 floor clients create sac sac-reports --name "SAC nightly reports" --kind service   # prints the secret once

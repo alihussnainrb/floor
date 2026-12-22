@@ -407,10 +407,10 @@ function Browser({
               const name = rel.slice(sub.length)
               return (
                 <TableRow key={o.key}>
-                  <TableCell className="w-full">
+                  <TableCell className="w-full max-w-0">
                     <span className="flex min-w-0 items-center gap-2.5">
                       <TypeIcon name={name} />
-                      <span className="truncate font-mono">
+                      <span className="truncate font-mono" title={rel}>
                         {sub ? (
                           <button
                             type="button"

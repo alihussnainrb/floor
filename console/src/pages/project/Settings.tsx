@@ -4,6 +4,7 @@ import type * as React from 'react'
 import { useNavigate } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { CopyButton } from '@/components/CopyButton'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailRow, RailSection } from '@/components/layout/Rail'
 import { MapSettingsCard } from '@/components/project/MapSettingsCard'
@@ -24,8 +25,9 @@ import { Field, Input } from '@/components/ui/input'
 import { PageSkeleton } from '@/components/ui/skeleton'
 import { errorMessage, type Project } from '@/lib/api'
 import { projectColor } from '@/lib/colors'
+import { appOrigin } from '@/lib/hosts'
 import { paths } from '@/lib/paths'
-import { useDeleteProject, useProjectData, useUpdateProject } from '@/lib/queries'
+import { useDeleteProject, useProjectData, useSuperAdmin, useUpdateProject } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { formatDate } from '@/lib/utils'
 import { hostnameError, parseHostnames } from '@/lib/validate'
@@ -170,44 +172,69 @@ function AddAddressDialog({
 
 function AddressesCard({ project }: { project: Project }) {
   const update = useUpdateProject(project.slug)
+  // Nothing proves yet that a name is a customer's, so Floor's super admins add them.
+  const superAdmin = useSuperAdmin()
   const [adding, setAdding] = useState(false)
+  // What to remove stays set while the dialog fades out; `removeOpen` drives it.
   const [removing, setRemoving] = useState<string | null>(null)
+  const [removeOpen, setRemoveOpen] = useState(false)
+  const mqtts = `mqtts://${new URL(appOrigin()).hostname}:8883`
   return (
-    <Card aria-labelledby="ps-hosts">
-      <CardHeader>
+    <Card aria-labelledby="ps-hosts" className="gap-0 overflow-hidden p-0">
+      <CardHeader className="border-b border-divider">
         <CardTitle id="ps-hosts">Addresses</CardTitle>
-        <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
-          Add an address
-        </Button>
+        {superAdmin ? (
+          <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
+            Add an address
+          </Button>
+        ) : null}
       </CardHeader>
       {project.hostnames.length === 0 ? (
-        <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">None yet. Add the domain this project is served on.</p>
+        <p className="m-0 border-b border-divider px-4 py-4 text-[14px] text-muted-foreground">
+          {superAdmin ? 'None yet. Add the domain this project is served on.' : 'None yet.'}
+        </p>
       ) : (
         <ul className="m-0 flex list-none flex-col p-0">
           {project.hostnames.map((h, i) => (
-            <li key={h} className="flex items-center gap-3 border-b border-divider py-2 pr-2 pl-4 last:border-b-0">
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex flex-wrap items-center gap-2">
-                  <span className="text-[14px] font-medium break-all text-ink">{h}</span>
-                  {i === 0 ? <Badge tone="brand">Main</Badge> : null}
-                </span>
-                {i === 0 ? (
-                  <span className="text-[13px] text-muted-foreground">
-                    Devices connect to <span className="font-mono text-[12.5px] break-all">mqtts://{h}:8883</span>. Keep it when moving servers.
-                  </span>
-                ) : null}
+            <li key={h} className="flex min-h-12 items-center gap-3 border-b border-divider py-2 pr-2 pl-4">
+              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <a href={`https://${h}`} target="_blank" rel="noreferrer" className="text-[14px] font-medium break-all text-ink no-underline hover:underline">
+                  {h}
+                </a>
+                {i === 0 ? <Badge tone="brand">Main</Badge> : null}
               </span>
-              <Button variant="ghost" size="sm" onClick={() => setRemoving(h)} aria-label={`Remove ${h}`}>
-                Remove
-              </Button>
+              {superAdmin ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setRemoving(h)
+                    setRemoveOpen(true)
+                  }}
+                  aria-label={`Remove ${h}`}
+                >
+                  Remove
+                </Button>
+              ) : null}
             </li>
           ))}
         </ul>
       )}
+      <div className="flex min-h-12 items-center gap-3 py-2 pr-2 pl-4">
+        <span className="min-w-0 flex-1 text-[14px] text-muted-foreground">
+          Devices connect to Floor itself, at <span className="font-mono text-[13px] break-all text-ink">{mqtts}</span>
+        </span>
+        <CopyButton text={mqtts} label="the address for devices" />
+      </div>
+      {superAdmin === false ? (
+        <p className="m-0 border-t border-divider px-4 py-3 text-[13px] text-muted-foreground">
+          To serve this project on a domain of your own, reply to your welcome email. Floor&apos;s team adds it for now.
+        </p>
+      ) : null}
       <AddAddressDialog project={project} open={adding} onOpenChange={setAdding} />
       <ConfirmDialog
-        open={removing !== null}
-        onOpenChange={(o) => !o && setRemoving(null)}
+        open={removeOpen}
+        onOpenChange={setRemoveOpen}
         title={`Remove ${removing}?`}
         description={`Floor stops sending this address to ${project.name}.`}
         confirmLabel="Remove address"

@@ -245,7 +245,7 @@ Deleting a project does not delete its files; remove them first if they must go.
 ## Fetching credentials from a product backend
 
 Instead of copying the URL into the product's env, a backend can fetch it at startup with one
-of its project's **service clients** (Projects → *project* → Sign-in clients → kind *Service*):
+of its project's **service clients** (*project* → Auth → Keys and URLs → Server keys):
 
 ```http
 POST {floor}/oauth/token

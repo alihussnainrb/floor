@@ -94,7 +94,7 @@ function Where({ d, all }: { d: Deployment; all: Deployment[] }) {
   if (d.status === 'removed') return <span className="text-muted-foreground">{d.pr ? 'Pull request closed' : 'Removed'}</span>
   if (d.status === 'ready' && !d.active && d.environment === 'production') {
     const next = all.find((x) => x.target === d.target && x.environment === 'production' && x.active)
-    return <span className="text-muted-foreground">{next ? <>Replaced by <span className="font-mono">{shortSha(next.commit)}</span></> : 'Replaced'}</span>
+    return <span className="text-muted-foreground">{next?.commit ? <>Replaced by <span className="font-mono">{shortSha(next.commit)}</span></> : 'Replaced'}</span>
   }
   return d.url ? (
     <a href={d.url} target="_blank" rel="noreferrer" className="break-all text-accent-foreground no-underline hover:underline">

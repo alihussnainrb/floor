@@ -4,6 +4,7 @@ import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CopyButton } from '@/components/CopyButton'
+import { ServerKeysCard } from '@/components/identity/ClientsCard'
 import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
@@ -178,13 +179,7 @@ const auth = createAuth({
 
           <RedirectUrls slug={slug} saved={k.redirect_urls} />
 
-          <Card className="gap-0 overflow-hidden p-0" aria-labelledby="ak-servers">
-            <PanelHead id="ak-servers" title="For servers" />
-            <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">
-              {project.name}&apos;s backend needs no key: <code className="font-mono text-[13px] text-ink">cx.user()</code> checks every token itself. Anything else
-              that must check one can use the signing keys at <code className="font-mono text-[13px] break-all text-ink">{jwks}</code>.
-            </p>
-          </Card>
+          <ServerKeysCard slug={slug} />
         </div>
 
         <aside className="rail">
@@ -196,7 +191,10 @@ const auth = createAuth({
           </section>
           <section className="flex flex-col gap-2">
             <h3 className="m-0 text-[12px] font-medium text-faint">Signing keys</h3>
-            <span className="text-[13.5px] text-muted-foreground">Floor signs each token and publishes the public keys, so any server can check one without asking Floor.</span>
+            <span className="text-[13.5px] text-muted-foreground">
+              Floor signs each token and publishes the public keys, so any server can check one without asking Floor. A backend on
+              Floor&apos;s framework does it by itself, with <code className="font-mono text-[12.5px] text-ink">cx.user()</code>.
+            </span>
             <a href={jwks} target="_blank" rel="noreferrer" className="text-[13.5px] text-ink">
               Open jwks.json
             </a>

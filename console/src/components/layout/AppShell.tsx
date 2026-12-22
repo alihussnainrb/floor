@@ -11,6 +11,7 @@ import { Alert } from '@/components/ui/alert'
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { UiOutcome } from '@/lib/agent'
+import { assistantWasOff, rememberAssistant } from '@/lib/assistant'
 import { FLOOR_COLOR, projectColor } from '@/lib/colors'
 import { BarTitle, usePaneCrumbValue } from '@/lib/crumb'
 import { useMediaQuery } from '@/lib/media'
@@ -176,7 +177,7 @@ export function AppShell() {
   const top = root ?? project
   // Everyone signed in gets the assistant: its reads and the changes they approve go through
   // the API as them, so a customer's reach no further than their team's projects.
-  const withAssistant = superAdmin !== undefined
+  const signedIn = superAdmin !== undefined
   // What the assistant may do on the page itself: go to the pages of this scope, and work what's there.
   const pages = pagesOf(groups)
   const routeTo = useNavigate()
@@ -194,9 +195,16 @@ export function AppShell() {
   const assistant = useAssistant(
     missing ? null : (slug ?? null),
     { path: pathname, title: group ? (tab >= 0 ? group.items[tab].label : group.label) : undefined },
-    withAssistant,
+    signedIn,
     ui,
   )
+  // One that isn't set up is shown only to whoever can: a customer can do nothing about it. Until
+  // Floor says, go by what it said last time, so the page keeps its width.
+  const off = assistant.enabled === undefined ? assistantWasOff() : !assistant.enabled
+  useEffect(() => {
+    if (assistant.enabled !== undefined) rememberAssistant(assistant.enabled)
+  }, [assistant.enabled])
+  const withAssistant = signedIn && (superAdmin || !off)
   const name = project?.name ?? 'Floor'
   const accent = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
   const column = withAssistant && xl && !folded

@@ -95,7 +95,7 @@ function ProjectCard({ p, environments }: { p: Project; environments: Project[] 
         <RocketIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
         {last ? (
           <>
-            <span className="font-mono text-[11.5px] text-subtle">{last.commit.slice(0, 7)}</span>
+            {last.commit ? <span className="font-mono text-[11.5px] text-subtle">{last.commit.slice(0, 7)}</span> : null}
             <span className="min-w-0 flex-1 truncate text-foreground">{last.message || 'Deploy'}</span>
             <span className="shrink-0 text-faint">{last.status === 'failed' ? 'failed' : formatWhen(last.ready_at ?? last.created_at)}</span>
           </>

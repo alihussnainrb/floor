@@ -249,6 +249,8 @@
     flex: 1 1 288px;
     flex-direction: column;
     align-items: stretch;
+    /* The hairline runs the length of the page, not only of what's in the rail. */
+    align-self: stretch;
     max-width: 340px;
     border-top: 0;
     border-left: 1px solid var(--divider);

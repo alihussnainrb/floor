@@ -47,6 +47,7 @@ import {
   useReleases,
   useRepos,
   useRolloutAction,
+  useSuperAdmin,
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn, formatAgo, formatBytes, formatDate, formatDateTime, formatTime, listed, together } from '@/lib/utils'
@@ -473,6 +474,7 @@ export function ProjectHome() {
   const stats = useMessageStats(slug)
   const alerts = useAlerts(on, slug)
   const repos = useRepos(on, slug)
+  const superAdmin = useSuperAdmin()
   const color = projectColor(slug, project?.color)
 
   const mine = useMemo(() => {
@@ -507,13 +509,13 @@ export function ProjectHome() {
     for (const d of mine.deploys.slice(0, 6)) {
       const when = d.ready_at ?? d.created_at
       if (d.status === 'failed') {
-        out.push({ at: when, tone: 'bad', text: `Deploy of ${d.target} failed`, sub: `${d.commit.slice(0, 7)} · ${d.message}`, to: paths.deploy(slug, d.id) })
+        out.push({ at: when, tone: 'bad', text: `Deploy of ${d.target} failed`, sub: [d.commit.slice(0, 7), d.message].filter(Boolean).join(' · ') || undefined, to: paths.deploy(slug, d.id) })
       } else if (d.status === 'ready') {
         out.push({
           at: when,
           tone: 'project',
           text: `${d.target} deployed to ${d.environment === 'production' ? 'production' : `preview #${d.pr}`}`,
-          sub: `${d.commit.slice(0, 7)} · ${d.message}`,
+          sub: [d.commit.slice(0, 7), d.message].filter(Boolean).join(' · ') || undefined,
           to: paths.deploy(slug, d.id),
         })
       }
@@ -791,10 +793,12 @@ export function ProjectHome() {
               <a href={`https://${project.hostnames[0]}`} target="_blank" rel="noreferrer" className="no-underline">
                 {project.hostnames[0]}
               </a>
-            ) : (
+            ) : superAdmin ? (
               <Link to={paths.projectSettings(slug)} className="text-muted-foreground no-underline hover:text-ink">
                 Add one
               </Link>
+            ) : (
+              <span className="text-muted-foreground">None yet</span>
             )}
           </Prop>
           <Prop label="Repository">
