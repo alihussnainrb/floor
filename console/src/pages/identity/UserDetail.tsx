@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
-import { useConfirm } from '@/components/Confirm'
 import { DetailState } from '@/components/layout/DetailState'
 import { SaveState } from '@/components/SaveState'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -24,7 +23,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Select } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { errorMessage, type Link as LinkT, type User, type UserEvent } from '@/lib/api'
 import { usePaneCrumb } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
@@ -222,12 +220,11 @@ function RolesCard({ user }: { user: User }) {
   )
 }
 
-/** The rail's account facts, and the two switches a super admin may flip: team and super admin. */
+/** The rail's account facts, and what a super user may change: their team, and their role in it. */
 function AccountRail({ user, isSelf, onDelete }: { user: User; isSelf: boolean; onDelete: () => void }) {
   const orgs = useOrgs()
   const update = useUpdateUser(user.id)
-  const access = useUpdateUser(user.id)
-  const confirm = useConfirm()
+  const role = useUpdateUser(user.id)
   return (
     <Rail label="Account">
       <RailSection title="Account">
@@ -256,35 +253,34 @@ function AccountRail({ user, isSelf, onDelete }: { user: User; isSelf: boolean; 
           />
           <SaveState m={update} />
         </div>
+        {user.org ? (
+          <div data-agent-confirm={`Changes what ${user.name} may do in the console`} className="flex flex-col gap-1">
+            <label htmlFor="ud-role" className="text-[13px] text-muted-foreground">
+              In the console
+            </label>
+            <Select
+              id="ud-role"
+              value={user.customer ? (user.team_role ?? 'developer') : ''}
+              onValueChange={(v) => role.mutate({ team_role: v === 'owner' || v === 'developer' ? v : null })}
+              className="w-full"
+              options={[
+                { value: 'owner', label: 'Owner' },
+                { value: 'developer', label: 'Developer' },
+                { value: '', label: 'No console, products only' },
+              ]}
+            />
+            <SaveState m={role} />
+          </div>
+        ) : null}
       </RailSection>
-      <RailSection title="Super admin">
-        <div className="flex items-center gap-2.5">
-          <Switch
-            checked={user.operator}
-            onCheckedChange={(operator) =>
-              void confirm(
-                operator
-                  ? {
-                      title: `Make ${user.name} a super admin?`,
-                      description: 'Super admins run Floor itself: every team, the server, sign-ups and billing.',
-                      confirmLabel: 'Make super admin',
-                      onConfirm: () => access.mutateAsync({ operator }),
-                    }
-                  : {
-                      title: `Remove super admin from ${user.name}?`,
-                      description: 'Their admin panel sessions and access tokens stop working at once. Their own team is unchanged.',
-                      confirmLabel: 'Remove',
-                      onConfirm: () => access.mutateAsync({ operator }),
-                    },
-              )
-            }
-            disabled={isSelf || access.isPending}
-            aria-label="Super admin"
-          />
-          <span>{user.operator ? 'Super admin' : 'No'}</span>
-          <SaveState m={access} />
-        </div>
-        {isSelf ? <p className="m-0 text-[13px] text-muted-foreground">You can't remove your own.</p> : null}
+      <RailSection title="Super user">
+        <p className="m-0 text-[13px] text-muted-foreground">
+          Super users are accounts of their own, with a second factor. Add or remove them under{' '}
+          <Link to={paths.superUsers} className="text-foreground underline underline-offset-2">
+            Super users
+          </Link>
+          .
+        </p>
       </RailSection>
       {user.org ? (
         <RailSection title="Support">
@@ -481,7 +477,7 @@ export function UserDetail() {
 
       <PageWithRail rail={<AccountRail user={u} isSelf={isSelf} onDelete={() => setDeleting(true)} />}>
         <Stats label={`${u.name} in numbers`}>
-          <Stat label="Team" value={u.org ? 1 : 0} foot={u.org ? (u.team_role === 'owner' ? 'Owner' : 'Developer') : u.operator ? 'Super admin' : 'In no team'} />
+          <Stat label="Team" value={u.org ? 1 : 0} foot={u.org ? (u.team_role === 'owner' ? 'Owner' : 'Developer') : 'In no team'} />
           <Stat label="Projects they can reach" value={team ? team.projects.length : u.roles.length} foot={team ? `All in ${team.name}` : 'By their project roles'} />
           <Stat label="Last active" value={u.last_sign_in_at ? formatAgo(u.last_sign_in_at) : 'Never'} foot={u.last_sign_in_at ? formatWhen(u.last_sign_in_at) : undefined} />
           <Stat label="Signed in now" value={live} foot={live === 1 ? 'One session' : `${live} sessions`} />

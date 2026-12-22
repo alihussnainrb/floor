@@ -117,6 +117,10 @@ impl Hub {
             .cloned();
         match tx {
             Some(tx) if tx.receiver_count() > 0 => {
+                // A slowed team (past its spend limit's grace) sends a few a second.
+                if !floor_core::meter::admit(project, floor_core::meter::REALTIME_MESSAGES) {
+                    return 0;
+                }
                 self.published.fetch_add(1, Ordering::Relaxed);
                 floor_core::meter::add(project, floor_core::meter::REALTIME_MESSAGES, 1);
                 tx.send(Arc::new(Msg {

@@ -48,6 +48,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(() => {
     if (token?.startsWith('fls_')) api.logout().catch(() => {})
+    else if (token?.startsWith('fsu_')) api.adminSignOut().catch(() => {})
     forget()
   }, [token, forget])
 
