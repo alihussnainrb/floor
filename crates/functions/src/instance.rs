@@ -1,0 +1,394 @@
+//! One running instance: from its folder and sockets to the end of its process.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use floor_engine::functions::bindings::OpenBindings;
+use floor_engine::functions::{Upstream, Version};
+use serde::Serialize;
+use time::OffsetDateTime;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::Notify;
+
+use crate::logs::Log;
+use crate::runner::{Child, Times};
+use crate::sockets::Forward;
+
+/// An instance's own socket, in its folder.
+pub(crate) const LISTEN: &str = "fn.sock";
+pub(crate) const BINDINGS: &str = "bindings.sock";
+/// How long one health check may take. An instance that's only slow isn't stuck
+/// ([`Times::stuck_after`]).
+const CHECK_WITHIN: Duration = Duration::from_secs(5);
+/// How long a replaced instance may go on with what it has: the longest job, and a little.
+const DRAIN_WITHIN: Duration = Duration::from_secs(300);
+
+/// Why an instance is stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// It had nothing to do.
+    Idle,
+    /// Another project's needed its memory, and it had nothing to do.
+    MadeRoom,
+    /// Its variables changed.
+    Restarted,
+    /// It stopped answering.
+    Stuck,
+    /// It ended by itself.
+    Ended,
+    /// floord is stopping.
+    Shutdown,
+}
+
+impl Why {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Why::Idle => "idle",
+            Why::MadeRoom => "made_room",
+            Why::Restarted => "restarted",
+            Why::Stuck => "stuck",
+            Why::Ended => "ended",
+            Why::Shutdown => "shutdown",
+        }
+    }
+}
+
+struct Usage {
+    in_use: usize,
+    /// Since when nothing used it; what matters while `in_use` is 0.
+    idle_since: Instant,
+    /// Set once: from then on nobody new gets it.
+    closing: Option<(Why, Instant)>,
+}
+
+pub(crate) struct Running {
+    pub place: u32,
+    pub project: String,
+    pub deployment: String,
+    pub memory_mb: u32,
+    pub since: OffsetDateTime,
+    pub at: Upstream,
+    usage: Mutex<Usage>,
+    /// Something changed that its supervisor should look at.
+    wake: Notify,
+}
+
+/// A use of an instance: it isn't stopped for being idle while this exists.
+pub(crate) struct Hold(Arc<Running>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut u = self.0.usage.lock().expect("instance lock");
+        u.in_use -= 1;
+        u.idle_since = Instant::now();
+        if u.in_use == 0 {
+            self.0.wake.notify_one();
+        }
+    }
+}
+
+/// What its supervisor does next.
+enum Next {
+    Stop(Why),
+    /// Nothing before this has passed.
+    Look(Duration),
+}
+
+impl Running {
+    pub fn new(place: u32, v: &Version, at: Upstream) -> Self {
+        Self {
+            place,
+            project: v.project.clone(),
+            deployment: v.deployment.clone(),
+            memory_mb: v.manifest.limits.memory_mb,
+            since: OffsetDateTime::now_utc(),
+            at,
+            usage: Mutex::new(Usage {
+                in_use: 0,
+                idle_since: Instant::now(),
+                closing: None,
+            }),
+            wake: Notify::new(),
+        }
+    }
+
+    /// A use of it, unless it's stopping.
+    pub fn hold(self: &Arc<Self>) -> Option<Hold> {
+        let mut u = self.usage.lock().expect("instance lock");
+        if u.closing.is_some() {
+            return None;
+        }
+        u.in_use += 1;
+        Some(Hold(self.clone()))
+    }
+
+    /// Lets nobody new use it; it stops when those that do are done.
+    pub fn close(&self, why: Why) {
+        let mut u = self.usage.lock().expect("instance lock");
+        match &mut u.closing {
+            // Shutting down doesn't wait for what it's doing, so it goes over the others.
+            Some(c) if why == Why::Shutdown => c.0 = why,
+            Some(_) => return,
+            None => u.closing = Some((why, Instant::now())),
+        }
+        self.wake.notify_one();
+    }
+
+    /// Since when it has had nothing to do; none while it's in use or stopping.
+    pub fn idle_since(&self) -> Option<Instant> {
+        let u = self.usage.lock().expect("instance lock");
+        (u.in_use == 0 && u.closing.is_none()).then_some(u.idle_since)
+    }
+
+    pub fn status(&self) -> InstanceStatus {
+        let u = self.usage.lock().expect("instance lock");
+        InstanceStatus {
+            deployment: self.deployment.clone(),
+            state: if u.closing.is_some() {
+                "stopping"
+            } else {
+                "running"
+            },
+            since: self.since,
+            in_use: u.in_use,
+            memory_mb: self.memory_mb,
+        }
+    }
+
+    fn next(&self, idle: Duration) -> Next {
+        let mut u = self.usage.lock().expect("instance lock");
+        if let Some((why, since)) = u.closing {
+            let left = DRAIN_WITHIN.saturating_sub(since.elapsed());
+            if u.in_use == 0 || why == Why::Shutdown || left.is_zero() {
+                return Next::Stop(why);
+            }
+            return Next::Look(left);
+        }
+        if u.in_use > 0 {
+            // Woken when it's done.
+            return Next::Look(Duration::MAX);
+        }
+        let left = idle.saturating_sub(u.idle_since.elapsed());
+        if left.is_zero() {
+            u.closing = Some((Why::Idle, Instant::now()));
+            return Next::Stop(Why::Idle);
+        }
+        Next::Look(left)
+    }
+}
+
+/// An instance of a project, for the console and the CLI.
+#[derive(Debug, Clone, Serialize)]
+pub struct InstanceStatus {
+    pub deployment: String,
+    /// `starting`, `running` or `stopping`.
+    pub state: &'static str,
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    /// Events and requests it's working on.
+    pub in_use: usize,
+    pub memory_mb: u32,
+}
+
+/// What an instance has while it runs. Dropping it takes its folder and sockets away.
+pub(crate) struct Own {
+    pub dir: Dir,
+    /// The bindings and the database.
+    pub _open: (OpenBindings, Option<Forward>),
+}
+
+/// An instance's folder.
+pub(crate) struct Dir(pub PathBuf);
+
+impl Dir {
+    /// Its folder of sockets.
+    pub fn sockets(&self) -> PathBuf {
+        self.0.join("sock")
+    }
+
+    pub fn make(at: PathBuf) -> std::io::Result<Self> {
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+        // For floord alone: it has the instance's variables.
+        std::fs::DirBuilder::new().mode(0o700).create(&at)?;
+        let me = Self(at);
+        let sockets = me.sockets();
+        std::fs::create_dir(&sockets)?;
+        // The instance, another user on a server, makes its socket here.
+        std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(0o777))?;
+        Ok(me)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(self.sockets(), std::fs::Permissions::from_mode(0o700));
+        if let Err(e) = std::fs::remove_dir_all(&self.0) {
+            tracing::warn!(folder = %self.0.display(), error = %e, "removing an instance's folder failed");
+        }
+    }
+}
+
+/// Only sockets Floor knows of may be in the folder: it's on the server's side, and a function
+/// could fill its memory with files there.
+fn only_sockets(folder: &Path) -> Result<(), String> {
+    let known = [LISTEN, BINDINGS, crate::sockets::POSTGRES];
+    let entries = std::fs::read_dir(folder).map_err(|e| format!("its folder of sockets: {e}"))?;
+    for e in entries.flatten() {
+        if !known.iter().any(|k| e.file_name() == *k) {
+            return Err(format!(
+                "it wrote {:?} in {}, which is for Floor's sockets: use /tmp",
+                e.file_name().to_string_lossy(),
+                crate::sandbox::SOCKETS
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `GET /_floor/health` on its socket: whether it answers 200.
+async fn healthy(socket: &Path) -> Result<(), String> {
+    let mut s = floor_core::uds::connect(socket)
+        .await
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
+                "it doesn't listen on FLOOR_LISTEN".to_owned()
+            }
+            _ => format!("its socket: {e}"),
+        })?;
+    let ask = b"GET /_floor/health HTTP/1.1\r\nhost: floor\r\nconnection: close\r\n\r\n";
+    s.write_all(ask).await.map_err(|e| e.to_string())?;
+    let mut head = Vec::new();
+    let mut b = [0; 256];
+    while !head.contains(&b'\n') && head.len() < 1024 {
+        match s.read(&mut b).await {
+            Ok(0) => break,
+            Ok(n) => head.extend_from_slice(&b[..n]),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let line = String::from_utf8_lossy(&head);
+    let line = line.lines().next().unwrap_or_default().trim();
+    if line.split(' ').nth(1) == Some("200") {
+        Ok(())
+    } else {
+        Err(format!("GET /_floor/health answered {line:?}"))
+    }
+}
+
+/// Waits until it serves.
+pub(crate) async fn ready(child: &mut Child, dir: &Dir, times: &Times) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = dir.sockets();
+    let socket = folder.join(LISTEN);
+    let until = Instant::now() + times.ready_within;
+    let mut wait = Duration::from_millis(4);
+    loop {
+        only_sockets(&folder)?;
+        let left = until.saturating_duration_since(Instant::now());
+        let asked = tokio::select! {
+            ended = child.wait() => {
+                // What it printed last is still on its way.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                return Err(format!("it {} before it was ready", ended.why));
+            }
+            r = tokio::time::timeout(left, healthy(&socket)) => r,
+        };
+        let why = match asked {
+            Ok(Ok(())) => break,
+            Ok(Err(why)) => why,
+            Err(_) => "GET /_floor/health doesn't answer".into(),
+        };
+        if left.is_zero() {
+            return Err(format!(
+                "it wasn't ready within {:.0?}: {why}",
+                times.ready_within
+            ));
+        }
+        tokio::time::sleep(wait.min(left)).await;
+        wait = (wait * 3 / 2).min(Duration::from_millis(50));
+    }
+    // Its socket is there: nothing more is written here, by it or by us.
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))
+        .map_err(|e| format!("its folder of sockets: {e}"))?;
+    only_sockets(&folder)
+}
+
+/// Comes back when the instance hasn't answered for too long.
+async fn stuck(socket: &Path, times: &Times) {
+    let mut answered = Instant::now();
+    loop {
+        tokio::time::sleep(times.check_every).await;
+        let ok = tokio::time::timeout(CHECK_WITHIN.min(times.stuck_after), healthy(socket)).await;
+        if matches!(ok, Ok(Ok(()))) {
+            answered = Instant::now();
+        } else if answered.elapsed() >= times.stuck_after {
+            return;
+        }
+    }
+}
+
+/// Watches over a running instance until it's gone. `idle` is how long its version's instances
+/// stay with nothing to do; none when it isn't live any more. `closed` runs when nobody can get
+/// it any more, before it's stopped.
+pub(crate) async fn supervise(
+    r: &Running,
+    mut child: Child,
+    own: Own,
+    times: &Times,
+    log: &Log,
+    idle: impl Fn() -> Option<Duration>,
+    closed: impl FnOnce(Why),
+) -> Why {
+    let socket = own.dir.sockets().join(LISTEN);
+    let mut stuck = std::pin::pin!(stuck(&socket, times));
+    let why = loop {
+        let look = match r.next(idle().unwrap_or(times.not_live_idle)) {
+            Next::Stop(why) => break why,
+            // Its version may stop being the live one meanwhile.
+            Next::Look(d) => d.min(times.check_every),
+        };
+        tokio::select! {
+            ended = child.wait() => {
+                r.close(Why::Ended);
+                log.floor(&format!("The instance {}", ended.why));
+                tracing::warn!(project = %r.project, deployment = %r.deployment, why = %ended.why,
+                    "a function's instance ended by itself");
+                closed(Why::Ended);
+                return Why::Ended;
+            }
+            () = &mut stuck => {
+                r.close(Why::Stuck);
+                break Why::Stuck;
+            }
+            () = r.wake.notified() => {}
+            () = tokio::time::sleep(look) => {}
+        }
+    };
+    closed(why);
+    if why == Why::Stuck {
+        log.floor(&format!(
+            "The instance didn't answer for {:.0?}: replaced",
+            times.stuck_after
+        ));
+        tracing::warn!(project = %r.project, deployment = %r.deployment, "a function's instance is stuck: replaced");
+        child.kill().await;
+        return why;
+    }
+    child.terminate().await;
+    if tokio::time::timeout(times.stop_within, child.wait())
+        .await
+        .is_err()
+    {
+        log.floor(&format!(
+            "The instance didn't stop within {:.0?}: ended",
+            times.stop_within
+        ));
+        child.kill().await;
+    }
+    drop(own);
+    why
+}

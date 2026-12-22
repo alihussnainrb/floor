@@ -17,6 +17,20 @@ use crate::sandbox::{self, Parts};
 const TEMPLATE: &str = "/etc/systemd/system/floor-fn@.service";
 /// What gVisor itself needs, on top of the function's own memory.
 const SANDBOX_MB: u32 = 96;
+/// What functions can't reach: this server, its network and its cloud's metadata.
+const PRIVATE: [&str; 11] = [
+    "127.0.0.0/8",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "100.64.0.0/10",
+    "169.254.0.0/16",
+    "224.0.0.0/4",
+    "::1/128",
+    "fc00::/7",
+    "fe80::/10",
+    "ff00::/8",
+];
 /// The longest line kept of what a function prints.
 const MAX_LINE: usize = 8 * 1024;
 
@@ -48,9 +62,11 @@ impl Runner {
                 if Path::new("/run/systemd/system").exists() && Path::new(TEMPLATE).exists() {
                     Ok(Runner::Systemd)
                 } else if cfg!(target_os = "linux") {
-                    Err("functions need systemd and floor-fn@.service (install.sh sets both up), \
+                    Err(
+                        "functions need systemd and floor-fn@.service (install.sh sets both up), \
                          or [functions] runner = \"gvisor\" in a container"
-                        .into())
+                            .into(),
+                    )
                 } else {
                     Ok(Runner::Process)
                 }
@@ -107,7 +123,10 @@ fn clean(program: &Path) -> Command {
     let mut c = Command::new(program);
     // Nothing of floord's own environment, which has its secrets.
     c.env_clear()
-        .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        .env(
+            "PATH",
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        )
         .stdin(Stdio::null())
         .kill_on_drop(true);
     c
@@ -173,8 +192,12 @@ impl Child {
                     sockets: &l.dir.join("sock"),
                     bun: l.bun.then_some(config.bun.as_path()),
                 };
-                let spec =
-                    sandbox::config(&parts, &sandbox::command(l.bun, l.entry), &l.env, l.memory_mb);
+                let spec = sandbox::config(
+                    &parts,
+                    &sandbox::command(l.bun, l.entry),
+                    &l.env,
+                    l.memory_mb,
+                );
                 write_private(&l.dir.join("config.json"), &spec.to_string())?;
                 let mut c = clean(&g.runsc);
                 c.args(sandbox::base_flags(&state))
@@ -205,26 +228,44 @@ impl Child {
                     sockets: &at.join("sock"),
                     bun: l.bun.then_some(config.bun.as_path()),
                 };
-                let spec =
-                    sandbox::config(&parts, &sandbox::command(l.bun, l.entry), &l.env, l.memory_mb);
+                let spec = sandbox::config(
+                    &parts,
+                    &sandbox::command(l.bun, l.entry),
+                    &l.env,
+                    l.memory_mb,
+                );
                 write_private(&l.dir.join("config.json"), &spec.to_string())?;
                 std::os::unix::fs::symlink(l.app, l.dir.join("app"))?;
                 std::os::unix::fs::symlink(config.root(), l.dir.join("root"))?;
+                // The unit's output goes here (StandardOutput=file:, which connects to a socket).
+                let output = tokio::net::UnixListener::bind(l.dir.join("output"))?;
+                let to = log.clone();
+                tokio::spawn(async move {
+                    if let Ok((s, _)) = output.accept().await {
+                        read_lines(s, to).await;
+                    }
+                });
                 let unit = unit(&id);
+                // Units are used again, by other projects' instances: everything is set each
+                // time, and lists are emptied first.
                 let mut set = vec![
                     format!("MemoryMax={}M", l.memory_mb + SANDBOX_MB),
                     format!("CPUQuota={}%", (l.cpu * 100.0).round().max(1.0)),
+                    "IPAddressAllow=".into(),
+                    "IPAddressDeny=".into(),
                 ];
-                // The unit's own rules keep private and link-local addresses out of reach; the
-                // name servers may be among them.
+                // The name servers may be on the server's own network.
                 let mut allow: Vec<String> = sandbox::servers_name_servers()
                     .iter()
                     .map(ToString::to_string)
                     .collect();
-                if let Some(hosts) = &l.outbound {
-                    set.push("IPAddressDeny=any".into());
-                    allow.extend(addresses(hosts).await);
-                    log.floor(&format!("Outbound only to {}", hosts.join(", ")));
+                match &l.outbound {
+                    Some(hosts) => {
+                        set.push("IPAddressDeny=any".into());
+                        allow.extend(addresses(hosts).await);
+                        log.floor(&format!("Outbound only to {}", hosts.join(", ")));
+                    }
+                    None => set.push(format!("IPAddressDeny={}", PRIVATE.join(" "))),
                 }
                 set.push(format!("IPAddressAllow={}", allow.join(" ")));
                 let mut args = vec!["set-property", "--runtime", &unit];
@@ -294,21 +335,6 @@ impl Child {
         }
         let _ = self.process.kill().await;
     }
-
-    /// The end of what a unit printed; the other kinds' output is in the log already.
-    pub async fn last_words(&self) -> Option<String> {
-        if !matches!(self.kind, Kind::Unit) {
-            return None;
-        }
-        let unit = unit(&self.id);
-        let out = Command::new("journalctl")
-            .args(["--unit", &unit, "--lines=10", "--output=cat", "--no-pager", "--quiet"])
-            .output()
-            .await
-            .ok()?;
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        (!text.is_empty()).then_some(text)
-    }
 }
 
 async fn signal(runsc: &Path, state: &Path, id: &str, name: &str) -> io::Result<()> {
@@ -347,7 +373,13 @@ async fn unit_result(unit: &str) -> String {
 
 /// Units an earlier floord left running, which nothing here knows.
 pub(crate) async fn stop_left_units() {
-    let args = ["list-units", "floor-fn@*", "--all", "--plain", "--no-legend"];
+    let args = [
+        "list-units",
+        "floor-fn@*",
+        "--all",
+        "--plain",
+        "--no-legend",
+    ];
     let listed = systemctl(&args).await.unwrap_or_default();
     let units: Vec<&str> = listed
         .lines()
@@ -368,9 +400,9 @@ async fn addresses(hosts: &[String]) -> Vec<String> {
     let mut all = Vec::new();
     for h in hosts {
         let h = h.trim();
-        let is_net = h.split_once('/').is_some_and(|(a, n)| {
-            a.parse::<std::net::IpAddr>().is_ok() && n.parse::<u8>().is_ok()
-        });
+        let is_net = h
+            .split_once('/')
+            .is_some_and(|(a, n)| a.parse::<std::net::IpAddr>().is_ok() && n.parse::<u8>().is_ok());
         if is_net || h.parse::<std::net::IpAddr>().is_ok() {
             all.push(h.to_owned());
             continue;
@@ -441,6 +473,11 @@ pub struct Times {
     pub check_every: Duration,
     /// One that hasn't answered for this long is replaced.
     pub stuck_after: Duration,
+    /// How long one of a version that isn't live stays up with nothing to do.
+    pub not_live_idle: Duration,
+    /// How long one must have had nothing to do before it's stopped to make room for another
+    /// project's: less, and two projects would keep stopping each other's.
+    pub make_room_after: Duration,
 }
 
 impl Default for Times {
@@ -450,6 +487,8 @@ impl Default for Times {
             stop_within: Duration::from_secs(12),
             check_every: Duration::from_secs(10),
             stuck_after: Duration::from_secs(60),
+            not_live_idle: Duration::from_secs(5),
+            make_room_after: Duration::from_secs(5),
         }
     }
 }

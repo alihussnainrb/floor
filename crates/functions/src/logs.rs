@@ -63,7 +63,11 @@ impl Log {
         if k.since.elapsed() >= PER {
             if k.taken > BURST {
                 let lost = k.taken - BURST;
-                Self::keep(&mut k, "floor", format!("{lost} lines left out: too many at once"));
+                Self::keep(
+                    &mut k,
+                    "floor",
+                    format!("{lost} lines left out: too many at once"),
+                );
             }
             k.since = Instant::now();
             k.taken = 0;

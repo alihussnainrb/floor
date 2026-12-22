@@ -203,7 +203,8 @@ mod tests {
 
     #[test]
     fn name_servers_a_sandbox_can_reach() {
-        let v = |t: &str| -> Vec<String> { name_servers(t).iter().map(ToString::to_string).collect() };
+        let v =
+            |t: &str| -> Vec<String> { name_servers(t).iter().map(ToString::to_string).collect() };
         assert_eq!(
             v("# a comment\nnameserver 127.0.0.53\nnameserver 172.26.0.2\nsearch lan\n"),
             ["172.26.0.2"]
@@ -226,7 +227,10 @@ mod tests {
             &[("A".into(), "b c".into())],
             256,
         );
-        assert_eq!(c["process"]["args"], json!(["/floor/bun", "/app/dist/server.js"]));
+        assert_eq!(
+            c["process"]["args"],
+            json!(["/floor/bun", "/app/dist/server.js"])
+        );
         assert_eq!(c["process"]["env"], json!(["A=b c"]));
         assert_eq!(c["root"]["readonly"], true);
         for m in c["mounts"].as_array().unwrap() {

@@ -25,10 +25,12 @@ uuid.workspace = true
 rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
+axum.workspace = true
 base64.workspace = true
 floor = { workspace = true, features = ["link"] }
 floor-realtime.workspace = true
 sqlx.workspace = true
+tokio = { workspace = true, features = ["fs", "sync", "signal"] }
 
 [lints]
 workspace = true

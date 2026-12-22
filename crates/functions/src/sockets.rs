@@ -80,7 +80,9 @@ pub(crate) fn forward(path: &Path, to: String) -> std::io::Result<Forward> {
                         let _ = db.set_nodelay(true);
                         let _ = tokio::io::copy_bidirectional(&mut from, &mut db).await;
                     }
-                    Ok(Err(e)) => tracing::warn!(error = %e, "a function's database can't be reached"),
+                    Ok(Err(e)) => {
+                        tracing::warn!(error = %e, "a function's database can't be reached")
+                    }
                     Err(_) => tracing::warn!("a function's database doesn't answer"),
                 }
             });

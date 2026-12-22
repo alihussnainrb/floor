@@ -14,6 +14,7 @@ members = [
     "crates/notify",
     "crates/gateway",
     "crates/engine",
+    "crates/functions",
     "crates/floor",
     "crates/floor-macros",
     "examples/backends/gate",
@@ -51,6 +52,7 @@ floor-webhooks = { path = "crates/webhooks" }
 floor-notify = { path = "crates/notify" }
 floor-gateway = { path = "crates/gateway" }
 floor-engine = { path = "crates/engine" }
+floor-functions = { path = "crates/functions" }
 # The one crate products use: features pick its parts (crates/floor/Cargo.toml).
 floor = { path = "crates/floor", version = "0.6.2", package = "usefloor", default-features = false }
 floor-macros = { path = "crates/floor-macros", version = "0.6.2", package = "usefloor-macros" }
@@ -127,6 +129,7 @@ tower-service = "0.3.3"
 tower-http = { version = "0.7.1", features = ["trace", "request-id", "timeout", "limit", "catch-panic", "sensitive-headers", "util", "fs", "set-header", "cors"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+url = "2.5.8"
 uuid = { version = "1.29.0", features = ["v7", "serde"] }
 
 [workspace.lints.rust]

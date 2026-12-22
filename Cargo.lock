@@ -1619,6 +1619,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "floor-functions"
+version = "0.1.2"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "floor-core",
+ "floor-engine",
+ "floor-realtime",
+ "futures-util",
+ "metrics",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+ "usefloor",
+ "uuid",
+]
+
+[[package]]
 name = "floor-gateway"
 version = "0.1.2"
 dependencies = [

@@ -1,0 +1,529 @@
+//! The pool, with plain processes: each instance is this test binary again, running
+//! [`stand_in`]. The real framework in a real sandbox is in `real.rs`.
+#![cfg(unix)]
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use floor::link::{Call, Reply};
+use floor_core::SecretBox;
+use floor_engine::functions::manifest::Manifest;
+use floor_engine::functions::{Instance, Upstream, Version};
+use floor_engine::services::BoxFut;
+use floor_engine::{EngineConfig, EngineState, Services, Who};
+use floor_functions::{Config, Pool, Release, Releases, Runner, Times};
+use serde_json::json;
+use sqlx::postgres::PgPoolOptions;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+/// What an instance runs. It's a test so that this binary can be the function too; it does
+/// nothing unless the pool started it.
+#[tokio::test]
+#[ignore = "what the other tests' instances run"]
+async fn stand_in() {
+    use axum::extract::Path;
+    use axum::http::StatusCode;
+    use axum::routing::get;
+
+    let var = |n: &str| std::env::var(n).unwrap_or_default();
+    let listen = var("FLOOR_LISTEN");
+    let Some(socket) = listen.strip_prefix("unix:").map(PathBuf::from) else {
+        return;
+    };
+    println!("mode {}", var("MODE"));
+    match var("MODE").as_str() {
+        "exits" => {
+            eprintln!("Error: no such table: visits");
+            std::process::exit(3);
+        }
+        "silent" => std::future::pending().await,
+        "litters" => {
+            std::fs::write(socket.with_file_name("notes.txt"), "x").unwrap();
+        }
+        _ => {}
+    }
+    let frozen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let f = frozen.clone();
+    let app = axum::Router::new()
+        .route(
+            "/_floor/health",
+            get(move || {
+                let frozen = f.load(std::sync::atomic::Ordering::SeqCst);
+                async move {
+                    if frozen {
+                        std::future::pending::<()>().await;
+                    }
+                    StatusCode::OK
+                }
+            }),
+        )
+        .route(
+            "/env/{name}",
+            get(|Path(n): Path<String>| async move { std::env::var(n).unwrap_or_default() }),
+        )
+        .route("/pid", get(|| async { std::process::id().to_string() }))
+        .route("/die", get(|| async { std::process::exit(7) }))
+        .route(
+            "/slow",
+            get(|| async {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                "done"
+            }),
+        )
+        .route(
+            "/freeze",
+            get(move || async move {
+                frozen.store(true, std::sync::atomic::Ordering::SeqCst);
+            }),
+        );
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let mut term =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            term.recv().await;
+        })
+        .await
+        .unwrap();
+}
+
+struct NoServices;
+
+impl Services for NoServices {
+    fn call<'a>(&'a self, _who: &'a Who, _call: Call) -> BoxFut<'a, Result<Reply, String>> {
+        Box::pin(async { Err("not_found: nothing here".into()) })
+    }
+
+    fn device_events(&self, _: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
+        None
+    }
+}
+
+/// Every version is the stand-in, with these variables.
+struct StandIns {
+    app: PathBuf,
+    env: Mutex<HashMap<String, String>>,
+}
+
+impl Releases for StandIns {
+    fn release<'a>(&'a self, v: &'a Version) -> BoxFut<'a, Result<Release, String>> {
+        Box::pin(async move {
+            if v.deployment == "gone" {
+                return Err("its files are gone".into());
+            }
+            let env = self.env.lock().unwrap().clone().into_iter().collect();
+            Ok(Release {
+                dir: self.app.clone(),
+                env,
+                database_url: None,
+                cpu: 1.0,
+                outbound: None,
+            })
+        })
+    }
+}
+
+struct World {
+    engine: EngineState,
+    pool: Pool,
+    releases: Arc<StandIns>,
+    dir: PathBuf,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn quick() -> Times {
+    Times {
+        ready_within: Duration::from_secs(5),
+        stop_within: Duration::from_secs(2),
+        check_every: Duration::from_millis(100),
+        stuck_after: Duration::from_millis(300),
+        not_live_idle: Duration::from_millis(200),
+        make_room_after: Duration::from_millis(100),
+    }
+}
+
+async fn world(memory_mb: u32, times: Times) -> World {
+    let dir = std::env::temp_dir().join(format!(
+        "floor-fn-{}",
+        &Uuid::now_v7().simple().to_string()[20..]
+    ));
+    let app = dir.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let me = std::env::current_exe().unwrap();
+    std::fs::write(
+        app.join("run"),
+        format!(
+            "#!/bin/sh\nexec '{}' --exact stand_in --ignored --nocapture\n",
+            me.display()
+        ),
+    )
+    .unwrap();
+    make_executable(&app.join("run"));
+
+    let secrets =
+        SecretBox::from_base64(&base64::engine::general_purpose::STANDARD.encode([7u8; 32]))
+            .unwrap();
+    let db = PgPoolOptions::new()
+        .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+        .unwrap();
+    let config = EngineConfig::new("127.0.0.1:0");
+    let engine = EngineState::new(db, secrets, Arc::new(NoServices), config);
+    let releases = Arc::new(StandIns {
+        app,
+        env: Mutex::default(),
+    });
+    let config = Config {
+        run_dir: dir.join("run"),
+        runner: Runner::Process,
+        bun: "bun".into(),
+        memory_mb,
+        starts: 4,
+        times,
+    };
+    let pool = Pool::new(config, engine.clone(), releases.clone())
+        .await
+        .unwrap();
+    engine.functions().set_instances(Arc::new(pool.clone()));
+    World {
+        engine,
+        pool,
+        releases,
+        dir,
+    }
+}
+
+fn make_executable(p: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn version(project: &str, deployment: &str, idle_s: u64) -> Version {
+    let m = json!({
+        "protocol": 1, "runtime": "native", "entry": "run",
+        "limits": { "memory_mb": 128 },
+    });
+    let mut manifest = Manifest::parse(project, m.to_string().as_bytes()).unwrap();
+    // Shorter than a manifest may say.
+    manifest.limits.idle = Duration::from_secs(idle_s);
+    Version {
+        project: project.into(),
+        project_id: Uuid::now_v7(),
+        deployment: deployment.into(),
+        manifest,
+        secrets: vec!["whsec_test".into()],
+    }
+}
+
+impl World {
+    /// `deployment` is the project's live version from now on.
+    fn live(&self, project: &str, deployment: &str, idle_s: u64) -> Arc<Version> {
+        self.engine
+            .activate_functions(version(project, deployment, idle_s));
+        self.engine.functions().live(project).unwrap()
+    }
+
+    fn mode(&self, mode: &str) {
+        self.set("MODE", mode);
+    }
+
+    fn set(&self, name: &str, value: &str) {
+        let mut env = self.releases.env.lock().unwrap();
+        env.insert(name.into(), value.into());
+    }
+
+    fn states(&self, project: &str) -> Vec<&'static str> {
+        self.pool.status(project).iter().map(|i| i.state).collect()
+    }
+
+    /// What Floor said in the project's log.
+    fn said(&self, project: &str) -> Vec<String> {
+        let lines = self.pool.logs(project).into_iter();
+        lines
+            .filter(|l| l.from == "floor")
+            .map(|l| l.text)
+            .collect()
+    }
+
+    async fn none_left(&self, project: &str) {
+        within(Duration::from_secs(5), || self.states(project).is_empty()).await;
+    }
+}
+
+async fn within(most: Duration, mut ok: impl FnMut() -> bool) {
+    let until = Instant::now() + most;
+    while !ok() {
+        assert!(Instant::now() < until, "it took too long");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// `GET path`'s body, or what went wrong.
+async fn ask(i: &Instance, path: &str) -> std::io::Result<String> {
+    let Upstream::Unix(socket) = &i.at else {
+        panic!("not on a socket")
+    };
+    let mut s = floor_core::uds::connect(socket).await?;
+    s.write_all(format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").as_bytes())
+        .await?;
+    let mut all = String::new();
+    s.read_to_string(&mut all).await?;
+    let (_, body) = all
+        .split_once("\r\n\r\n")
+        .ok_or(std::io::ErrorKind::UnexpectedEof)?;
+    Ok(body.to_owned())
+}
+
+#[tokio::test]
+async fn one_start_serves_everyone_and_it_stops_when_idle() {
+    let w = world(1024, quick()).await;
+    let v = w.live("gate", "v1", 1);
+    let asks = (0..20).map(|_| w.pool.get(&v));
+    let got = futures_util::future::join_all(asks).await;
+    let mut pids = Vec::new();
+    for i in &got {
+        pids.push(ask(i.as_ref().unwrap(), "/pid").await.unwrap());
+    }
+    pids.dedup();
+    assert_eq!(pids.len(), 1);
+    let s = w.pool.status("gate");
+    assert_eq!((s.len(), s[0].in_use, s[0].state), (1, 20, "running"));
+
+    // Longer than its idle time, but somebody has it.
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    assert_eq!(w.states("gate"), ["running"]);
+    drop(got);
+    assert_eq!(w.pool.status("gate")[0].in_use, 0);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(w.states("gate"), ["running"], "not before its idle time");
+    w.none_left("gate").await;
+    // Nothing of it is left.
+    let left: Vec<_> = std::fs::read_dir(w.dir.join("run"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["root"]);
+
+    let again = w.pool.get(&v).await.unwrap();
+    assert_ne!(ask(&again, "/pid").await.unwrap(), pids[0]);
+}
+
+#[tokio::test]
+async fn an_instance_is_told_who_it_is_and_nothing_of_floords() {
+    let w = world(1024, quick()).await;
+    // A project can't pass for another, or read its events with a key it chose.
+    w.set("FLOOR_PROJECT", "other");
+    w.set("FLOOR_EVENT_SECRET", "mine");
+    w.set("GREETING", "hello there");
+    let i = w.pool.get(&w.live("gate", "v1", 60)).await.unwrap();
+    for (name, value) in [
+        ("FLOOR_PROJECT", "gate"),
+        ("FLOOR_DEPLOYMENT", "v1"),
+        ("FLOOR_EVENT_SECRET", "whsec_test"),
+        ("GREETING", "hello there"),
+        ("NODE_ENV", "production"),
+        // This test's own, as floord's would be.
+        ("CARGO_PKG_NAME", ""),
+    ] {
+        assert_eq!(
+            ask(&i, &format!("/env/{name}")).await.unwrap(),
+            value,
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failed_start_says_why_and_is_tried_less_and_less() {
+    let w = world(1024, quick()).await;
+    let v = w.live("gate", "v1", 60);
+    w.mode("exits");
+    for _ in 0..3 {
+        let e = w.pool.get(&v).await.err().unwrap();
+        assert!(
+            e.starts_with("it exited with code 3 before it was ready"),
+            "{e}"
+        );
+        assert!(e.contains("no such table: visits"), "{e}");
+    }
+    assert!(w.states("gate").is_empty());
+    // From now on not at once: it says the same, without a start.
+    let starts = w.said("gate").len();
+    let asked = Instant::now();
+    w.pool.get(&v).await.err().unwrap();
+    assert!(asked.elapsed() < Duration::from_millis(5));
+    assert_eq!(w.said("gate").len(), starts);
+    // New variables may have fixed it.
+    w.mode("");
+    w.pool.restart("gate");
+    w.pool.get(&v).await.unwrap();
+
+    let e = w.pool.get(&w.live("gate", "gone", 60)).await.err().unwrap();
+    assert_eq!(e, "its release: its files are gone");
+}
+
+#[tokio::test]
+async fn it_must_serve_in_time_and_leave_the_sockets_folder_alone() {
+    let times = Times {
+        ready_within: Duration::from_millis(600),
+        ..quick()
+    };
+    let w = world(1024, times).await;
+    w.mode("silent");
+    let e = w.pool.get(&w.live("silent", "v1", 60)).await.err().unwrap();
+    assert!(
+        e.contains("it wasn't ready within 600ms: it doesn't listen on FLOOR_LISTEN"),
+        "{e}"
+    );
+    w.mode("litters");
+    let e = w
+        .pool
+        .get(&w.live("litters", "v1", 60))
+        .await
+        .err()
+        .unwrap();
+    assert!(e.contains(r#"it wrote "notes.txt" in /run/floor"#), "{e}");
+}
+
+#[tokio::test]
+async fn one_that_ends_or_stops_answering_is_replaced() {
+    let w = world(1024, quick()).await;
+    let v = w.live("gate", "v1", 60);
+    let i = w.pool.get(&v).await.unwrap();
+    let first = ask(&i, "/pid").await.unwrap();
+    ask(&i, "/die").await.unwrap_err();
+    within(Duration::from_secs(2), || w.states("gate").is_empty()).await;
+    assert!(
+        w.said("gate")
+            .iter()
+            .any(|l| l == "The instance exited with code 7")
+    );
+    drop(i);
+
+    let i = w.pool.get(&v).await.unwrap();
+    let second = ask(&i, "/pid").await.unwrap();
+    assert_ne!(first, second);
+    ask(&i, "/freeze").await.unwrap();
+    // Though it's in use.
+    w.none_left("gate").await;
+    let i = w.pool.get(&v).await.unwrap();
+    assert_ne!(ask(&i, "/pid").await.unwrap(), second);
+}
+
+#[tokio::test]
+async fn whoever_is_idle_longest_makes_room() {
+    // Room for two.
+    let w = world(300, quick()).await;
+    let (a, b, c) = (
+        w.live("a", "v1", 60),
+        w.live("b", "v1", 60),
+        w.live("c", "v1", 60),
+    );
+    drop(w.pool.get(&a).await.unwrap());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(w.pool.get(&b).await.unwrap());
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let held = w.pool.get(&c).await.unwrap();
+    assert_eq!((w.states("a").len(), w.states("b").len()), (0, 1));
+    assert!(w.said("a").iter().any(|l| l.contains("make room")));
+
+    // Everything is in use: whoever asks has to wait, and says nothing against the version.
+    let b2 = w.pool.get(&b).await.unwrap();
+    for _ in 0..4 {
+        let e = w.pool.get(&a).await.err().unwrap();
+        assert!(e.starts_with("no room"), "{e}");
+    }
+    drop((held, b2));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    w.pool.get(&a).await.unwrap();
+
+    let m = json!({
+        "protocol": 1, "runtime": "native", "entry": "run", "limits": { "memory_mb": 512 },
+    });
+    let big = Arc::new(Version {
+        manifest: Manifest::parse("big", m.to_string().as_bytes()).unwrap(),
+        ..version("big", "v1", 60)
+    });
+    let e = w.pool.get(&big).await.err().unwrap();
+    assert_eq!(
+        e,
+        "it asks for 512 MB, and functions have 300 MB on this server"
+    );
+}
+
+#[tokio::test]
+async fn a_restart_or_a_deploy_lets_the_old_one_finish() {
+    let w = world(1024, quick()).await;
+    w.set("GREETING", "old");
+    let v = w.live("gate", "v1", 60);
+    let old = w.pool.get(&v).await.unwrap();
+    w.set("GREETING", "new");
+    w.pool.restart("gate");
+    let new = w.pool.get(&v).await.unwrap();
+    assert_eq!(ask(&old, "/env/GREETING").await.unwrap(), "old");
+    assert_eq!(ask(&new, "/env/GREETING").await.unwrap(), "new");
+    assert_eq!(w.states("gate"), ["stopping", "running"]);
+    drop(old);
+    within(Duration::from_secs(2), || w.states("gate") == ["running"]).await;
+
+    let v2 = w.live("gate", "v2", 60);
+    let newest = w.pool.get(&v2).await.unwrap();
+    drop(new);
+    // It isn't live any more, so it doesn't stay for its idle time.
+    within(Duration::from_secs(2), || w.states("gate").len() == 1).await;
+    assert_eq!(w.pool.status("gate")[0].deployment, "v2");
+    drop(newest);
+}
+
+#[tokio::test]
+async fn stopping_lets_requests_finish_and_starts_no_more() {
+    let w = world(1024, quick()).await;
+    let v = w.live("gate", "v1", 60);
+    let i = w.pool.get(&v).await.unwrap();
+    let slow = async {
+        let said = ask(&i, "/slow").await.unwrap();
+        (said, Instant::now())
+    };
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        w.pool.stop_all().await;
+        Instant::now()
+    };
+    let ((said, answered), stopped) = tokio::join!(slow, stop);
+    assert_eq!(said, "done");
+    assert!(stopped > answered);
+    assert!(w.states("gate").is_empty());
+    let e = w.pool.get(&v).await.err().unwrap();
+    assert_eq!(e, "Floor is restarting");
+}
+
+#[tokio::test]
+async fn what_an_earlier_floord_left_is_cleaned_up() {
+    let w = world(1024, quick()).await;
+    let run = w.dir.join("run");
+    std::fs::create_dir_all(run.join("4/sock")).unwrap();
+    std::fs::write(run.join("4/config.json"), "secrets").unwrap();
+    std::fs::write(run.join("kept"), "").unwrap();
+    let config = Config {
+        run_dir: run.clone(),
+        runner: Runner::Process,
+        bun: "bun".into(),
+        memory_mb: 512,
+        starts: 1,
+        times: quick(),
+    };
+    Pool::new(config, w.engine.clone(), w.releases.clone())
+        .await
+        .unwrap();
+    assert!(!run.join("4").exists());
+    assert!(run.join("kept").exists());
+}
