@@ -11,6 +11,9 @@ alerts go out this way.
 | `device.online` | A device connected to MQTT | `device` (hardware ID), `device_id`, `at` (unix seconds), `reason` |
 | `device.offline` | A device disconnected or its keepalive ran out (also found by the minute-by-minute reconcile) | same |
 | `device.command` | A command was acked, failed or timed out | `command`: id, device, name, args, status, result, error, timestamps |
+| `release.paused` | A rollout paused itself: too many devices failed, or its file changed | `release`, `target`, `kind`, `version`, `installed`, `failed`, `total`, `reason` |
+| `release.completed` | A rollout reached its last device | same, `reason` null |
+| `message.status` | An email, SMS, WhatsApp or push was sent, delivered, read or failed | [messaging.md](messaging.md) |
 | `webhook.test` | Sent from the console or `floor webhooks test`, to that endpoint only | `message`, `sent_by` |
 
 An endpoint's filter lists event types or prefixes (`device.*`); an empty filter, or `*`, takes
@@ -90,12 +93,12 @@ redeliver one or every failed delivery).
 CLI:
 
 ```bash
-floor webhooks list [--project sl]
+floor webhooks list [sl]
 floor webhooks add sl <url> [--event device.offline …] [--description …]
 floor webhooks update sl <id> [--url …] [--event …] [--enabled false]
 floor webhooks rotate-secret sl <id>
 floor webhooks test sl <id>
-floor webhooks deliveries [--project sl] [--status failed]
+floor webhooks deliveries [sl] [--status failed]
 floor webhooks delivery sl <delivery id>
 floor webhooks redeliver sl <delivery id>
 floor webhooks redeliver-failed [--project sl]

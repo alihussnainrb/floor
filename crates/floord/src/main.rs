@@ -317,7 +317,13 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         secrets.clone(),
         Some(data.clone()),
         realtime.clone(),
-    )?;
+    )?
+    .with_listener(mailer::rollout_listener(
+        webhooks.clone(),
+        notify.clone(),
+        db.clone(),
+        cfg.server.public_url.clone(),
+    ));
     releases.spawn_workers();
 
     if cfg.engine.is_some() {

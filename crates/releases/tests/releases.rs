@@ -152,10 +152,16 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
     let realtime = floor_realtime::RealtimeState::new(identity.clone());
     let sent: Sent = Arc::default();
     let sink = sent.clone();
+    let news: Arc<Mutex<Vec<floor_releases::RolloutNews>>> = Arc::default();
+    let heard = news.clone();
     let rel = ReleasesState::new(db.clone(), secrets, Some(data), realtime)
         .unwrap()
         .with_publisher(Arc::new(move |t, p, r| {
             sink.lock().unwrap().push((t, p, r))
+        }))
+        .with_listener(Arc::new(move |n| {
+            heard.lock().unwrap().push(n);
+            Box::pin(async {})
         }));
     let project_api = floor_releases::http::project_router(rel.clone()).layer(
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
@@ -424,6 +430,23 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
         timeline.iter().any(|m| m.starts_with("Paused itself")),
         "{timeline:?}"
     );
+
+    {
+        let news = news.lock().unwrap();
+        let paused: Vec<_> = news.iter().filter(|n| n.kind == "release.paused").collect();
+        assert_eq!(paused.len(), 1, "{news:?}");
+        assert_eq!(paused[0].project, slug);
+        assert_eq!(paused[0].started_by, "admin token");
+        assert_eq!(paused[0].data["failed"], 2);
+        assert_eq!(paused[0].data["target"], "sl-gateway");
+        assert!(
+            paused[0].data["reason"]
+                .as_str()
+                .unwrap()
+                .contains("2 of 4"),
+            "{paused:?}"
+        );
+    }
 
     // Resuming accepts those two; the last device then stays silent past install_minutes.
     let (status, resumed) = call(

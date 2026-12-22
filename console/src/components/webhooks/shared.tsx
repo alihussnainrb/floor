@@ -13,6 +13,9 @@ export const EVENT_TYPES = [
   { type: 'device.online', about: 'A device connected to MQTT' },
   { type: 'device.offline', about: 'A device disconnected or timed out' },
   { type: 'device.command', about: 'A command was answered, failed or timed out' },
+  { type: 'message.status', about: 'An email, SMS, WhatsApp or push was sent, delivered or failed' },
+  { type: 'release.paused', about: 'A rollout paused itself because devices failed' },
+  { type: 'release.completed', about: 'A rollout reached its last device' },
 ] as const
 
 /** Same rules as floor-webhooks `matches`: exact, `prefix.*`, `*`; empty matches all. */
