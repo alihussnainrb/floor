@@ -10,7 +10,7 @@ use axum::{Extension, Json, Router};
 use floor::api::{
     BackupRun, BackupStatus, BlobObject, BlobPage, BlobRule, BlobStore, Cache, CacheServer,
     CompleteMultipart, Connection, CreateDatabase, CreateMultipart, Database, DatabaseServer,
-    DownloadUrlRequest, IngestRule, KvKey, KvNamespace, KvPage, Multipart, MultipartRef,
+    DownloadUrlRequest, IngestRule, KvKey, KvNamespace, KvPage, KvPrefix, Multipart, MultipartRef,
     PutIngestRule, ReportDrill, RestoreDrill, SignParts, SignedParts, SignedUrl, StartBackup,
     TestIngest, UpdateDatabase, UploadUrlRequest, UploadedPart,
 };
@@ -60,6 +60,7 @@ pub fn operator_router(state: DataState) -> Router {
         .route("/projects/{slug}/databases", get(project_database_server))
         .route("/projects/{slug}/caches", get(project_cache_server))
         .route("/projects/{slug}/kv-usage", get(project_kv_usage))
+        .route("/projects/{slug}/kv-prefixes", get(project_kv_prefixes))
         .route("/projects/{slug}/blob-store", get(project_blob_store))
         // The console's SQL editor: one statement at a time, as the project's own role.
         .route("/projects/{slug}/sql/run", post(sql_run))
@@ -122,6 +123,13 @@ async fn project_kv_usage(
     let mut all = kv::namespaces(&s).await?;
     all.retain(|n| n.project == slug);
     Ok(Json(all))
+}
+
+async fn project_kv_prefixes(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<KvPrefix>>> {
+    Ok(Json(kv::prefixes(&s, &slug).await?))
 }
 
 async fn project_blob_store(

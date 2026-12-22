@@ -14,8 +14,11 @@ import {
   XIcon,
 } from 'lucide-react'
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError, LoadErrorPage } from '@/components/layout/LoadError'
+import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -23,12 +26,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Field, Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { type SavedQuery, type SqlResult, type SqlTable, api, errorMessage } from '@/lib/api'
 import { useDocumentTitle } from '@/lib/media'
 import { paths } from '@/lib/paths'
 import { useProjectData } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { cn, formatAgo } from '@/lib/utils'
+import { MOD, cn, formatAgo } from '@/lib/utils'
 
 // Data › SQL editor (Round 10, 10I-10K): one page, no side columns. Query tabs across the top,
 // the editor, then what the statement gave back. Reads run read-only and roll back; a write
@@ -274,7 +278,7 @@ function Review({ slug, r, onDone }: { slug: string; r: SqlResult; onDone: (comm
   const expired = Date.parse(r.pending!.expires_at) < Date.now()
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <p className="m-0 px-5 py-3 text-[13.5px] text-subtle">
+      <p className="m-0 px-4 py-3 text-[13.5px] text-subtle">
         <b className="font-medium text-heading">
           {n ? `${n} ${n === 1 ? 'row changes' : 'rows change'}.` : 'Nothing has been written yet.'}
         </b>{' '}
@@ -282,7 +286,7 @@ function Review({ slug, r, onDone }: { slug: string; r: SqlResult; onDone: (comm
         {r.columns.length ? '' : n ? ' Add RETURNING * to see the rows here.' : ''}
       </p>
       <ResultTable r={r} />
-      <div className="flex flex-wrap items-center gap-3 border-t border-divider px-5 py-2.5">
+      <div className="flex flex-wrap items-center gap-3 border-t border-divider px-4 py-2.5">
         <span className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-muted-foreground">
           <HistoryIcon className="size-4 shrink-0" aria-hidden="true" />
           The SQL and who ran it go to the audit log.{' '}
@@ -307,7 +311,7 @@ function Review({ slug, r, onDone }: { slug: string; r: SqlResult; onDone: (comm
 
 function ErrorView({ e }: { e: NonNullable<SqlResult['error']> }) {
   return (
-    <div className="flex items-start gap-3 px-5 py-4">
+    <div className="flex items-start gap-3 px-4 py-4">
       <span aria-hidden="true" className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-destructive-bg text-destructive">
         <XIcon className="size-4" />
       </span>
@@ -323,8 +327,8 @@ function ErrorView({ e }: { e: NonNullable<SqlResult['error']> }) {
 
 function History({ slug, onOpen }: { slug: string; onOpen: (sql: string) => void }) {
   const runs = useQuery({ queryKey: ['sql', slug, 'history'], queryFn: () => api.sqlHistory(slug) })
-  if (runs.error) return <p className="m-0 px-5 py-4 text-destructive">{errorMessage(runs.error)}</p>
-  if (!runs.data?.length) return <p className="m-0 px-5 py-4 text-subtle">Nothing run yet. Each run shows here for 30 days.</p>
+  if (runs.isLoadingError) return <LoadError error={runs.error} what="the history" />
+  if (!runs.data?.length) return <p className="m-0 px-4 py-4 text-subtle">Nothing run yet. Each run shows here for 30 days.</p>
   const tone = { ok: 'neutral', error: 'danger', pending: 'info', committed: 'success', rolled_back: 'neutral', expired: 'warning' } as const
   const label = { ok: 'Read', error: 'Error', pending: 'Waiting', committed: 'Committed', rolled_back: 'Rolled back', expired: 'Rolled back by itself' }
   return (
@@ -334,7 +338,7 @@ function History({ slug, onOpen }: { slug: string; onOpen: (sql: string) => void
           <button
             type="button"
             onClick={() => onOpen(r.sql)}
-            className="flex w-full cursor-pointer items-center gap-3 border-0 border-b border-divider bg-transparent px-5 py-2 text-left hover:bg-inner"
+            className="flex w-full cursor-pointer items-center gap-3 border-0 border-b border-divider bg-transparent px-4 py-2 text-left hover:bg-inner"
           >
             <Badge tone={tone[r.outcome]}>{r.mode === 'explain' ? 'Explain' : label[r.outcome]}</Badge>
             <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-heading">{r.sql.replace(/\s+/g, ' ')}</span>
@@ -383,6 +387,77 @@ function SaveDialog({ open, onOpenChange, initial, onSave, pending, error }: { o
 
 type Pane = 'results' | 'explain' | 'history'
 
+const tableName = (t: SqlTable) => (t.schema === 'public' ? t.name : `${t.schema}.${t.name}`)
+
+/** As written in SQL: a name that isn't plain lower case needs quotes. */
+const tableSql = (name: string) =>
+  `select *\nfrom ${name
+    .split('.')
+    .map((x) => (/^[a-z_][a-z0-9_]*$/.test(x) ? x : `"${x.replaceAll('"', '""')}"`))
+    .join('.')}\nlimit 100;`
+
+function tableNote(t: SqlTable) {
+  if (t.kind !== 'table') return t.kind
+  return t.rows_estimate != null ? `${t.rows_estimate.toLocaleString('en-GB')} rows` : `${t.columns.length} columns`
+}
+
+/** Before anything ran: an empty tab offers the project's tables and saved queries to start from. */
+function Start({
+  tables,
+  saved,
+  running,
+  onTable,
+  onSaved,
+}: {
+  tables: SqlTable[]
+  saved: SavedQuery[]
+  running: boolean
+  onTable: (name: string) => void
+  onSaved: (q: SavedQuery) => void
+}) {
+  if (running) return <p className="m-0 px-4 py-4 text-subtle">Running…</p>
+  const row = 'flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-left hover:bg-muted'
+  return (
+    <div className="@container flex min-h-0 flex-1 flex-col gap-6 overflow-auto px-4 py-4">
+      <p className="m-0 max-w-[640px] text-subtle">
+        Run a statement to see what it gives back. Reads never change anything; turn Read only off to write, and you&apos;ll see the change before it commits.
+      </p>
+      {tables.length || saved.length ? (
+        <div className="grid max-w-[860px] gap-x-10 gap-y-6 @min-[640px]:grid-cols-2">
+          {tables.length ? (
+            <section aria-labelledby="sql-start-tables">
+              <h2 id="sql-start-tables" className="m-0 mb-1.5 px-2.5 text-[12.5px] font-normal text-muted-foreground">
+                Look at a table
+              </h2>
+              {tables.slice(0, 6).map((t) => (
+                <button key={tableName(t)} type="button" className={row} onClick={() => onTable(tableName(t))}>
+                  <TableIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-heading">{tableName(t)}</span>
+                  <span className="text-[12.5px] text-faint tabular-nums">{tableNote(t)}</span>
+                </button>
+              ))}
+            </section>
+          ) : null}
+          {saved.length ? (
+            <section aria-labelledby="sql-start-saved">
+              <h2 id="sql-start-saved" className="m-0 mb-1.5 px-2.5 text-[12.5px] font-normal text-muted-foreground">
+                Open a saved query
+              </h2>
+              {saved.slice(0, 6).map((q) => (
+                <button key={q.id} type="button" className={row} onClick={() => onSaved(q)}>
+                  <FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate text-heading">{q.name}</span>
+                  <span className="text-[12.5px] text-faint">{formatAgo(q.updated_at)}</span>
+                </button>
+              ))}
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function SqlEditor() {
   useDocumentTitle('SQL editor')
   const { project, slug = '' } = useScopedProject()
@@ -392,8 +467,11 @@ export function SqlEditor() {
   const tab = state.tabs.find((t) => t.id === state.active) ?? state.tabs[0]
   const [readOnly, setReadOnly] = useState(true)
   const [pane, setPane] = useState<Pane>('results')
-  const [result, setResult] = useState<SqlResult | null>(null)
-  const [plan, setPlan] = useState<SqlResult | null>(null)
+  // What each tab gave back, so switching tabs switches the answer with it.
+  const [results, setResults] = useState<Record<string, SqlResult | null>>({})
+  const [plans, setPlans] = useState<Record<string, SqlResult>>({})
+  const result = results[tab.id] ?? null
+  const plan = plans[tab.id] ?? null
   const [pos, setPos] = useState<[number, number]>([1, 1])
   const [saving, setSaving] = useState(false)
 
@@ -401,14 +479,16 @@ export function SqlEditor() {
   const saved = useQuery({ queryKey: ['sql', slug, 'saved'], queryFn: () => api.savedQueries(slug), enabled: !!slug })
 
   const setSql = (sql: string) => setState((s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, sql } : t)) }))
-  const openTab = (t: Partial<Tab>) =>
-    setState((s) => {
-      // Reuse an empty untitled tab rather than pile up blanks.
-      const blank = s.tabs.find((x) => x.id === s.active && !x.sql.trim() && !x.saved)
-      const next = { ...blankTab(s.tabs.length + 1), ...t }
-      if (blank) return { ...s, tabs: s.tabs.map((x) => (x.id === blank.id ? { ...next, id: blank.id } : x)) }
-      return { tabs: [...s.tabs, next], active: next.id }
-    })
+  /** Opens a tab (over an empty untitled one, rather than pile up blanks); its id. */
+  const openTab = (t: Partial<Tab>) => {
+    const blank = tab.sql.trim() || tab.saved ? null : tab
+    const next = { ...blankTab(state.tabs.length + 1), ...t, ...(blank ? { id: blank.id } : null) }
+    setState((s) => ({
+      tabs: blank ? s.tabs.map((x) => (x.id === blank.id ? next : x)) : [...s.tabs, next],
+      active: next.id,
+    }))
+    return next
+  }
   const closeTab = (id: string) =>
     setState((s) => {
       const tabs = s.tabs.filter((t) => t.id !== id)
@@ -420,17 +500,17 @@ export function SqlEditor() {
     })
 
   const run = useMutation({
-    mutationFn: () => api.sqlRun(slug, tab.sql, !readOnly),
-    onSuccess: (r) => {
-      setResult(r)
+    mutationFn: ({ sql, write }: { id: string; sql: string; write: boolean }) => api.sqlRun(slug, sql, write),
+    onSuccess: (r, { id }) => {
+      setResults((all) => ({ ...all, [id]: r }))
       setPane('results')
       void qc.invalidateQueries({ queryKey: ['sql', slug, 'history'] })
     },
   })
   const explain = useMutation({
-    mutationFn: () => api.sqlExplain(slug, tab.sql),
-    onSuccess: (r) => {
-      setPlan(r)
+    mutationFn: ({ sql }: { id: string; sql: string }) => api.sqlExplain(slug, sql),
+    onSuccess: (r, { id }) => {
+      setPlans((all) => ({ ...all, [id]: r }))
       setPane('explain')
       void qc.invalidateQueries({ queryKey: ['sql', slug, 'history'] })
     },
@@ -451,39 +531,81 @@ export function SqlEditor() {
   const holding = !!result?.pending && Date.parse(result.pending.expires_at) > Date.now()
   const doRun = () => {
     if (!tab.sql.trim() || run.isPending || holding) return
-    run.mutate()
+    run.mutate({ id: tab.id, sql: tab.sql, write: !readOnly })
   }
+  /** A table's rows, or a saved query, read at once: opening one is asking to see it. */
+  const openAndRun = (t: Partial<Tab> & { sql: string }) => {
+    const { id } = openTab(t)
+    run.mutate({ id, sql: t.sql, write: false })
+  }
+  const openTable = (name: string) => {
+    const open = state.tabs.find((t) => t.name === name && t.sql === tableSql(name))
+    if (!open) return openAndRun({ name, sql: tableSql(name) })
+    setState((s) => ({ ...s, active: open.id }))
+    run.mutate({ id: open.id, sql: open.sql, write: false })
+  }
+  const openSaved = (q: SavedQuery) => {
+    const open = state.tabs.find((t) => t.saved === q.id)
+    if (open) setState((s) => ({ ...s, active: open.id }))
+    else openTab({ name: q.name, sql: q.sql, saved: q.id })
+  }
+
+  // `?table=lights`, from the database page: open it once, and leave the address clean.
+  const [params, setParams] = useSearchParams()
+  const asked = params.get('table')
+  const tables = schema.data ?? []
+  const known = !!asked && tables.some((t) => tableName(t) === asked)
+  const opened = useRef<string | null>(null)
+  useEffect(() => {
+    if (!asked || !schema.data || opened.current === asked) return
+    opened.current = asked
+    setParams({}, { replace: true })
+    if (known) openTable(asked)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per address
+  }, [asked, known, schema.data])
   const savedNow = saved.data?.find((q) => q.id === tab.saved)
   const dirty = tab.saved ? savedNow?.sql !== tab.sql : !!tab.sql.trim()
 
-  if (db.isPending) return <p className="m-0 p-8 text-muted-foreground">Loading…</p>
+  if (db.isPending)
+    return (
+      <div className="px-4 pt-5 pb-12 sm:px-8 sm:pt-7">
+        <PageSkeleton />
+      </div>
+    )
+  if (db.isLoadingError)
+    return (
+      <div className="px-4 pt-5 pb-12 sm:px-8 sm:pt-7">
+        <LoadErrorPage title="SQL editor" error={db.error} what="the database" />
+      </div>
+    )
   if (!db.data) {
     return (
-      <div className="flex flex-col items-start gap-3 p-8">
-        <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-          <DatabaseIcon className="size-4" />
-        </span>
-        <h1 className="m-0 text-[20px] font-semibold text-heading">No database yet</h1>
-        <p className="m-0 max-w-[520px] text-subtle">
+      <div className="flex flex-col gap-6 px-4 pt-5 pb-12 sm:px-8 sm:pt-7">
+        <PageHeader title="SQL editor" description="Look at the data, or change it in a transaction you can roll back." />
+        <EmptyState
+          icon={DatabaseIcon}
+          title="No database yet"
+          action={
+            <Button asChild>
+              <Link to={paths.database(slug)} className="no-underline">
+                Set up the database
+              </Link>
+            </Button>
+          }
+        >
           {project?.name ?? 'This project'} has no Postgres database to query. Make one, then come back to run SQL against it.
-        </p>
-        <Button asChild>
-          <Link to={paths.database(slug)} className="no-underline">
-            Set up the database
-          </Link>
-        </Button>
+        </EmptyState>
       </div>
     )
   }
 
-  const tables = schema.data ?? []
   const errLine = pane === 'results' ? result?.error?.line : pane === 'explain' ? plan?.error?.line : null
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Tabs and actions */}
       <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-2">
-        <div role="tablist" aria-label="Queries" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <div role="tablist" aria-label="Queries" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto max-md:basis-full">
           {state.tabs.map((t) => {
             const on = t.id === tab.id
             const changed = t.saved ? saved.data?.find((q) => q.id === t.saved)?.sql !== t.sql : !!t.sql.trim()
@@ -531,14 +653,12 @@ export function SqlEditor() {
             {schema.error ? <p className="m-0 px-2.5 py-1.5 text-destructive">{errorMessage(schema.error)}</p> : null}
             {schema.data && !tables.length ? <p className="m-0 px-2.5 py-1.5 text-muted-foreground">No tables yet</p> : null}
             {tables.map((t: SqlTable) => {
-              const name = t.schema === 'public' ? t.name : `${t.schema}.${t.name}`
+              const name = tableName(t)
               return (
-                <DropdownMenuItem key={`${t.schema}.${t.name}`} onSelect={() => openTab({ name, sql: `select *\nfrom ${name}\nlimit 100;` })}>
+                <DropdownMenuItem key={name} onSelect={() => openTable(name)}>
                   <TableIcon />
                   <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{name}</span>
-                  <span className="text-[12px] text-faint tabular-nums">
-                    {t.kind !== 'table' ? t.kind : t.rows_estimate != null ? `~${t.rows_estimate.toLocaleString('en-GB')}` : `${t.columns.length} cols`}
-                  </span>
+                  <span className="text-[12px] text-faint tabular-nums">{tableNote(t)}</span>
                 </DropdownMenuItem>
               )
             })}
@@ -556,11 +676,7 @@ export function SqlEditor() {
             {saved.data?.map((q) => (
               <DropdownMenuItem
                 key={q.id}
-                onSelect={() => {
-                  const open = state.tabs.find((t) => t.saved === q.id)
-                  if (open) setState((s) => ({ ...s, active: open.id }))
-                  else openTab({ name: q.name, sql: q.sql, saved: q.id })
-                }}
+                onSelect={() => openSaved(q)}
               >
                 <FileTextIcon />
                 <span className="min-w-0 flex-1 truncate">{q.name}</span>
@@ -584,7 +700,7 @@ export function SqlEditor() {
           <Switch checked={readOnly} onCheckedChange={setReadOnly} aria-label="Read only" />
           Read only
         </label>
-        <Button variant="ghost" size="sm" disabled={!tab.sql.trim() || explain.isPending} onClick={() => explain.mutate()}>
+        <Button variant="ghost" size="sm" disabled={!tab.sql.trim() || explain.isPending} onClick={() => explain.mutate({ id: tab.id, sql: tab.sql })}>
           Explain
         </Button>
         <Button variant="secondary" size="sm" disabled={!tab.sql.trim() || (!!tab.saved && !dirty)} onClick={() => (tab.saved ? save.mutate(tab.name) : setSaving(true))}>
@@ -594,7 +710,7 @@ export function SqlEditor() {
         <Button size="sm" disabled={!tab.sql.trim() || run.isPending || holding} onClick={doRun} aria-keyshortcuts="Control+Enter Meta+Enter">
           <PlayIcon />
           {run.isPending ? 'Running…' : readOnly ? 'Run' : 'Run write'}
-          <kbd className="ml-1 rounded bg-[color-mix(in_oklab,white_16%,transparent)] px-1 font-sans text-[11px]">⌘↵</kbd>
+          <kbd className="ml-1 rounded max-md:hidden bg-[color-mix(in_oklab,white_16%,transparent)] px-1 font-sans text-[11px]">{MOD === '⌘' ? '⌘↵' : 'Ctrl ↵'}</kbd>
         </Button>
       </div>
 
@@ -605,7 +721,7 @@ export function SqlEditor() {
 
       {/* Results */}
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center gap-5 border-b border-divider px-5">
+        <div className="flex items-center gap-5 border-b border-divider px-4">
           {(
             [
               ['results', holding ? 'Review' : 'Results', result && !result.error ? (holding ? result.rows_affected : result.row_count) : null],
@@ -631,22 +747,28 @@ export function SqlEditor() {
         </div>
         {pane === 'results' ? (
           run.error ? (
-            <p role="alert" className="m-0 px-5 py-4 text-destructive">{errorMessage(run.error)}</p>
+            <p role="alert" className="m-0 px-4 py-4 text-destructive">{errorMessage(run.error)}</p>
           ) : !result ? (
-            <p className="m-0 px-5 py-4 text-subtle">Run a statement to see what it gives back. Reads never change anything; turn Read only off to write, and you'll see the change before it commits.</p>
+            <Start
+              tables={tab.sql.trim() ? [] : tables}
+              saved={tab.sql.trim() ? [] : (saved.data ?? [])}
+              running={run.isPending}
+              onTable={openTable}
+              onSaved={openSaved}
+            />
           ) : result.error ? (
             <ErrorView e={result.error} />
           ) : result.pending ? (
-            <Review slug={slug} r={result} onDone={() => setResult(null)} />
+            <Review slug={slug} r={result} onDone={() => setResults((all) => ({ ...all, [tab.id]: null }))} />
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">
               {result.columns.length ? (
                 <ResultTable r={result} />
               ) : (
-                <p className="m-0 px-5 py-4 text-subtle">{result.rows_affected ? `${result.rows_affected} rows.` : 'Done. It returned no rows.'}</p>
+                <p className="m-0 px-4 py-4 text-subtle">{result.rows_affected ? `${result.rows_affected} rows.` : 'Done. It returned no rows.'}</p>
               )}
               {result.truncated ? (
-                <p className="m-0 border-t border-divider px-5 py-2 text-[12.5px] text-muted-foreground">
+                <p className="m-0 border-t border-divider px-4 py-2 text-[12.5px] text-muted-foreground">
                   Showing the first {result.rows.length.toLocaleString('en-GB')} of {result.more ? 'more than ' : ''}
                   {result.row_count.toLocaleString('en-GB')} rows. Add a LIMIT or a WHERE to see others.
                 </p>
@@ -655,13 +777,13 @@ export function SqlEditor() {
           )
         ) : pane === 'explain' ? (
           explain.error ? (
-            <p role="alert" className="m-0 px-5 py-4 text-destructive">{errorMessage(explain.error)}</p>
+            <p role="alert" className="m-0 px-4 py-4 text-destructive">{errorMessage(explain.error)}</p>
           ) : !plan ? (
-            <p className="m-0 px-5 py-4 text-subtle">Explain shows the plan Postgres would use, without running the statement.</p>
+            <p className="m-0 px-4 py-4 text-subtle">Explain shows the plan Postgres would use, without running the statement.</p>
           ) : plan.error ? (
             <ErrorView e={plan.error} />
           ) : (
-            <pre className="m-0 min-h-0 flex-1 overflow-auto px-5 py-3 font-mono text-[12.5px] leading-[20px] text-heading">{plan.rows.map((r) => r[0]).join('\n')}</pre>
+            <pre className="m-0 min-h-0 flex-1 overflow-auto px-4 py-3 font-mono text-[12.5px] leading-[20px] text-heading">{plan.rows.map((r) => r[0]).join('\n')}</pre>
           )
         ) : (
           <History slug={slug} onOpen={(sql) => openTab({ sql })} />
@@ -669,7 +791,7 @@ export function SqlEditor() {
       </div>
 
       {/* Status bar */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-divider px-5 py-2 text-[12.5px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-divider px-4 py-2 text-[12.5px] text-muted-foreground">
         <span className="flex items-center gap-1.5">
           <DatabaseIcon className="size-3.5" aria-hidden="true" />
           <span className="font-mono">

@@ -1,7 +1,9 @@
+import { PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -13,13 +15,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { errorMessage, type SecretInfo } from '@/lib/api'
 import { useDeleteSecret, usePutSecret, useSecrets } from '@/lib/queries'
-import { formatWhen } from '@/lib/utils'
 import { secretNameError } from '@/lib/validate'
 
-import { KindBadge, SecureSwitch, ShownValue } from './ValueKind'
+import { SecureSwitch } from './ValueKind'
+import { ValuesTable } from './ValuesTable'
 
 /** Add a value apps read while they run, or change one when `editing` is given. */
 function AppValueDialog({
@@ -125,69 +127,29 @@ export function SecretsCard({ slug }: { slug: string }) {
 
   return (
     <Card aria-labelledby="pd-secrets" className="overflow-hidden">
-      <CardHeader className="flex-wrap">
-        <div className="flex flex-col gap-0.5">
+      <CardHeader className="flex-nowrap">
+        <div className="flex min-w-0 flex-col gap-0.5">
           <CardTitle id="pd-secrets">For apps</CardTitle>
-          <span className="text-[14px] text-subtle">
-            Values that apps and Floor services read while they run.
-          </span>
+          <span className="text-[13px] text-muted-foreground">Values apps and Floor’s services read while they run. A change needs no deploy.</span>
         </div>
-        <Button size="sm" onClick={() => setAdding(true)}>
+        <Button size="sm" variant="secondary" className="shrink-0" onClick={() => setAdding(true)}>
+          <PlusIcon className="size-4" aria-hidden="true" />
           Add
         </Button>
       </CardHeader>
-      {values.error ? (
-        <p className="m-0 px-5 pb-4 text-destructive" role="alert">
-          {errorMessage(values.error)}
-        </p>
+      {values.isLoadingError ? (
+        <LoadError error={values.error} what="the values" />
       ) : values.isPending ? (
-        <p className="m-0 px-5 pb-4 text-[14px] text-muted-foreground">Loading…</p>
+        <SkeletonRows rows={3} />
       ) : list.length === 0 ? (
-        <p className="m-0 px-5 pb-4 text-[14px] text-subtle">Nothing for apps yet.</p>
+        <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">None yet.</p>
       ) : (
-        <Table stackBelow={700} className="text-[14px]">
-          <TableHeader>
-            <tr>
-              <TableHead>Name</TableHead>
-              <TableHead>Kind</TableHead>
-              <TableHead>Value</TableHead>
-              <TableHead>Changed</TableHead>
-              <TableHead>
-                <span className="sr-only">Actions</span>
-              </TableHead>
-            </tr>
-          </TableHeader>
-          <TableBody>
-            {list.map((v) => (
-              <TableRow key={v.name}>
-                <TableCell className="font-mono break-all text-heading">{v.name}</TableCell>
-                <TableCell>
-                  <KindBadge secret={v.secret} />
-                </TableCell>
-                <TableCell>
-                  <ShownValue secret={v.secret} value={v.value} />
-                </TableCell>
-                <TableCell className="text-subtle">
-                  {formatWhen(v.updated_at)} · v{v.version}
-                </TableCell>
-                <TableCell data-actions>
-                  <div className="flex justify-end gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => setEditing(v)}>
-                      {v.secret ? 'Replace' : 'Change'}
-                    </Button>
-                    <Button size="sm" variant="danger-outline" onClick={() => setRemoving(v)}>
-                      Remove
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ValuesTable
+          rows={list.map((v) => ({ ...v, key: v.name, note: v.version > 1 ? `v${v.version}` : undefined }))}
+          onEdit={(k) => setEditing(list.find((v) => v.name === k) ?? null)}
+          onRemove={(k) => setRemoving(list.find((v) => v.name === k) ?? null)}
+        />
       )}
-      <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-muted-foreground">
-        A change is read the next time an app asks for the value, with no deploy.
-      </p>
       {adding ? <AppValueDialog slug={slug} editing={null} open onOpenChange={setAdding} /> : null}
       {editing ? (
         <AppValueDialog

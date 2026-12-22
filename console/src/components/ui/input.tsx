@@ -26,6 +26,7 @@ function Field({
   htmlFor,
   hint,
   error,
+  tag,
   children,
   className,
 }: {
@@ -33,12 +34,21 @@ function Field({
   htmlFor: string
   hint?: React.ReactNode
   error?: string | null
+  /** At the end of the label's line: where the value came from. */
+  tag?: React.ReactNode
   children: React.ReactNode
   className?: string
 }) {
   return (
     <div className={cn('flex flex-col gap-1.5', className)}>
-      <Label htmlFor={htmlFor}>{label}</Label>
+      {tag ? (
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor={htmlFor}>{label}</Label>
+          {tag}
+        </div>
+      ) : (
+        <Label htmlFor={htmlFor}>{label}</Label>
+      )}
       {children}
       {error ? (
         <p className="m-0 text-[14px] text-destructive" role="alert">

@@ -15,6 +15,12 @@ function labelCells(table: HTMLTableElement) {
     let col = 0
     for (const cell of row.cells) {
       const label = cell.colSpan > 1 ? '' : (heads[col] ?? '')
+      const text = (cell.textContent ?? '').trim()
+      const blank = (text === '' || text === '—') && !cell.querySelector('button, a, img, svg, input')
+      if (blank !== (cell.dataset.blank !== undefined)) {
+        if (blank) cell.dataset.blank = ''
+        else delete cell.dataset.blank
+      }
       if (cell.dataset.label === undefined || cell.dataset.auto === '1') {
         if (label) {
           cell.dataset.label = label
@@ -32,12 +38,14 @@ function labelCells(table: HTMLTableElement) {
  * A table that never scrolls sideways. Below `stackBelow` pixels of its own width (not the
  * window's: a table beside a detail panel counts its own room) rows stack into labelled blocks.
  * Pick it from the column count: about 150 px per column the design shows side by side.
+ * `stack="lines"` stacks a row into two short lines instead, for lists you scan by name.
  */
 function Table({
   className,
   stackBelow = 640,
+  stack = 'blocks',
   ...props
-}: React.ComponentProps<'table'> & { stackBelow?: number }) {
+}: React.ComponentProps<'table'> & { stackBelow?: number; stack?: 'blocks' | 'lines' }) {
   const box = useRef<HTMLDivElement>(null)
   const [stacked, setStacked] = useState(false)
 
@@ -57,12 +65,12 @@ function Table({
     if (!table) return
     labelCells(table)
     const watch = new MutationObserver(() => labelCells(table))
-    watch.observe(table, { childList: true, subtree: true })
+    watch.observe(table, { childList: true, characterData: true, subtree: true })
     return () => watch.disconnect()
   }, [])
 
   return (
-    <div ref={box} className="ftable min-w-0" data-stacked={stacked ? '' : undefined}>
+    <div ref={box} className="ftable min-w-0" data-stack={stack} data-stacked={stacked ? '' : undefined}>
       <table className={cn('w-full border-collapse', className)} {...props} />
     </div>
   )
@@ -99,4 +107,59 @@ function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
   )
 }
 
-export { Table, TableBody, TableCell, TableHead, TableHeader, TableRow }
+/** The foot of a list that opened short: shows the rest, and folds it again. */
+function ShowAll({ n, open, onToggle }: { n: number; open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="flex h-10 w-full cursor-pointer items-center justify-center border-0 border-t border-divider bg-transparent text-[13px] text-muted-foreground transition-colors hover:bg-inner hover:text-ink"
+    >
+      {open ? 'Show fewer' : `Show all ${n.toLocaleString('en-GB')}`}
+    </button>
+  )
+}
+
+/** The foot of a long list that loads a page at a time: how far you are, and the next page. */
+function ShowMore({
+  shown,
+  total,
+  step = 50,
+  busy = false,
+  note,
+  onMore,
+}: {
+  shown: number
+  /** Undefined when nobody counted: there's more, and that's all it says. */
+  total?: number
+  step?: number
+  busy?: boolean
+  /** Something to know about the whole list, after the count. */
+  note?: string
+  onMore: () => void
+}) {
+  const more = total === undefined || shown < total
+  if (!more && !note) return null
+  const count = (n: number) => n.toLocaleString('en-GB')
+  return (
+    <div className="flex min-h-11 items-center justify-between gap-3 border-t border-divider px-4 py-1.5 text-[13px] text-muted-foreground">
+      <span className="tabular-nums">
+        {total === undefined ? `${count(shown)} so far` : more ? `${count(shown)} of ${count(total)}` : count(total)}
+        {note ? <span className="@max-[600px]/pane:hidden"> · {note}</span> : null}
+      </span>
+      {more ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onMore}
+          className="h-8 cursor-pointer rounded-full border border-border bg-transparent px-3.5 text-[13px] text-heading transition-colors hover:bg-inner disabled:cursor-default disabled:opacity-60"
+        >
+          {busy ? 'Loading…' : `Show ${count(total === undefined ? step : Math.min(step, total - shown))} more`}
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+export { ShowAll, ShowMore, Table, TableBody, TableCell, TableHead, TableHeader, TableRow }

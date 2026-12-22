@@ -392,6 +392,14 @@ export interface KvPage {
   next: string | null
 }
 
+/** Keys that start the same way, up to the first `:` or `/`; an empty prefix has neither. */
+export interface KvPrefix {
+  prefix: string
+  keys: number
+  bytes: number
+  expiring: number
+}
+
 export interface KvNamespace {
   project: string
   keys: number
@@ -1109,6 +1117,8 @@ export interface SqlTable {
   name: string
   kind: string
   rows_estimate: number | null
+  /** On disk, indexes included; null for a view. */
+  size_bytes: number | null
   columns: { name: string; type: string; nullable: boolean; primary_key: boolean }[]
 }
 
@@ -1359,6 +1369,13 @@ export interface MessageDetail extends Message {
   devices?: { token: string; kind: PushKind; device: string; platform?: string | null; status: 'sent' | 'delivered' | 'failed'; error?: string | null }[]
 }
 
+export interface MessageFilter {
+  status?: string
+  channel?: string
+  /** Looked for in the addresses, the template and the subject. */
+  q?: string
+}
+
 export interface MessageStats {
   total: number
   queued: number
@@ -1367,6 +1384,8 @@ export interface MessageStats {
   read: number
   failed: number
   received: number
+  /** Messages the project sent in the last 24 hours, whatever became of them. */
+  sent_24h: number
 }
 
 export interface TemplateVariable {
@@ -2205,6 +2224,8 @@ export const api = {
     request<SavedQuery>('PUT', `/v1/projects/${enc(slug)}/sql/queries/${enc(id)}`, { name, sql }),
   deleteSavedQuery: (slug: string, id: string) => request<void>('DELETE', `/v1/projects/${enc(slug)}/sql/queries/${enc(id)}`),
   fleetOnline: (slug: string, hours = 24) => request<FleetOnline>('GET', `/v1/projects/${enc(slug)}/fleet/online?hours=${hours}`),
+  deviceUpdates: (slug: string, id: string) =>
+    request<DeviceUpdate[]>('GET', `/v1/projects/${enc(slug)}/devices/${enc(id)}/updates`),
   deviceConnection: (slug: string, id: string, hours = 24) =>
     request<ConnectionHistory>('GET', `${deviceUrl(slug, id)}/connection?hours=${hours}`),
   updateDevice: (slug: string, id: string, body: UpdateDevice) =>
@@ -2347,6 +2368,7 @@ export const api = {
     request<Connection>('POST', `/v1/projects/${enc(slug)}/cache/rotate-password`),
 
   kvNamespaces: () => request<KvNamespace[]>('GET', '/v1/kv'),
+  kvPrefixes: (slug: string) => request<KvPrefix[]>('GET', `/v1/projects/${enc(slug)}/kv-prefixes`),
   projectKvNamespaces: (slug: string) => request<KvNamespace[]>('GET', `/v1/projects/${slug}/kv-usage`),
   listKv: (slug: string, params: { prefix?: string; after?: string; limit?: number } = {}) =>
     request<KvPage>('GET', `/v1/projects/${enc(slug)}/kv${qs(params)}`),
@@ -2383,7 +2405,7 @@ export const api = {
     request<WebhookSecret>('POST', `/v1/projects/${enc(slug)}/webhooks/${enc(id)}/secret`),
   testWebhook: (slug: string, id: string) =>
     request<{ delivery: string }>('POST', `/v1/projects/${enc(slug)}/webhooks/${enc(id)}/test`),
-  deliveries: ({ project, ...params }: { status?: DeliveryStatus; project?: string; limit?: number } = {}) =>
+  deliveries: ({ project, ...params }: { status?: DeliveryStatus; endpoint?: string; before?: string; project?: string; limit?: number } = {}) =>
     request<WebhookDelivery[]>(
       'GET',
       project ? `/v1/projects/${enc(project)}/webhook-deliveries${qs(params)}` : `/v1/webhooks/deliveries${qs(params)}`,
@@ -2401,7 +2423,7 @@ export const api = {
       'POST',
       slug ? `/v1/projects/${enc(slug)}/webhook-deliveries/redeliver-failed` : '/v1/webhooks/deliveries/redeliver-failed',
     ),
-  messages: ({ project, ...params }: { status?: string; project?: string; limit?: number } = {}) =>
+  messages: ({ project, ...params }: MessageFilter & { project?: string; before?: string; limit?: number } = {}) =>
     request<Message[]>('GET', `${messagesBase(project)}${qs(params)}`),
   messageStats: (project?: string) => request<MessageStats>('GET', `${messagesBase(project)}/stats`),
   message: (id: string, project?: string) => request<MessageDetail>('GET', `${messagesBase(project)}/${enc(id)}`),
@@ -2485,6 +2507,8 @@ export const api = {
     request<Camera[]>('GET', project ? `/v1/projects/${enc(project)}/media/cameras` : '/v1/media/cameras'),
   viewerLeases: (project?: string) =>
     request<ViewerLease[]>('GET', project ? `/v1/projects/${enc(project)}/media/leases` : '/v1/media/leases'),
+  createCamera: (slug: string, body: CreateCamera) =>
+    request<Camera>('POST', `/v1/projects/${enc(slug)}/media/cameras`, body),
   updateCamera: (slug: string, name: string, body: UpdateCamera) =>
     request<Camera>('PATCH', `/v1/projects/${enc(slug)}/media/cameras/${enc(name)}`, body),
   createLease: (slug: string, body: CreateLease) =>
@@ -2554,6 +2578,10 @@ export const api = {
   githubBranches: (repo: string) => {
     const [owner, name] = repo.split('/')
     return request<GithubBranches>('GET', `/v1/github/repositories/${enc(owner ?? '')}/${enc(name ?? '')}/branches`)
+  },
+  githubFloorToml: (repo: string, branch: string) => {
+    const [owner, name] = repo.split('/')
+    return request<GithubFloorToml>('GET', `/v1/github/repositories/${enc(owner ?? '')}/${enc(name ?? '')}/floor-toml?branch=${enc(branch)}`)
   },
   linkRepo: (slug: string, body: { repository: string; production_branch: string }) =>
     request<LinkedRepo>('POST', `/v1/projects/${enc(slug)}/repos`, body),
@@ -2732,6 +2760,17 @@ export interface Camera {
   created_at: string
 }
 
+export interface CreateCamera {
+  name: string
+  label: string
+  /** Hardware id of the device it's plugged into. */
+  device: string
+  stream: string
+  on_demand: boolean
+  record: boolean
+  record_days?: number
+}
+
 export interface UpdateCamera {
   label?: string
   on_demand?: boolean
@@ -2860,6 +2899,18 @@ export interface RolloutDevice {
   updated_at: string
 }
 
+/** One release as one device met it: whether its rollout reached it, and how that went. */
+export interface DeviceUpdate {
+  release: string
+  version: string
+  kind: string
+  state: RolloutDevice['state']
+  progress: number | null
+  from_version: string | null
+  error: string | null
+  updated_at: string
+}
+
 export interface ReleaseEvent {
   at: string
   message: string
@@ -2873,7 +2924,7 @@ export interface ReleaseDetail extends Release {
 
 export function errorMessage(err: unknown) {
   if (err instanceof ApiError) return err.message
-  if (err instanceof TypeError) return 'Cannot reach floord. Is it running?'
+  if (err instanceof TypeError) return "Can't reach Floor. Check your connection, or try again in a minute."
   return err instanceof Error ? err.message : String(err)
 }
 
@@ -3170,6 +3221,28 @@ export interface GithubBranches {
   more: boolean
 }
 
+/** A branch's `floor.toml` and what it deploys, for New project to fill itself in from. */
+export interface GithubFloorToml {
+  repository: string
+  branch: string
+  /** `floor.toml`, or in a folder (`backend/floor.toml`). */
+  path: string
+  text: string
+  /** The short name of the project it deploys to. */
+  project: string | null
+  targets: FloorTomlTarget[]
+  /** Why it couldn't be understood; a deploy would refuse it too. */
+  problem: string | null
+}
+
+export interface FloorTomlTarget {
+  name: string
+  kind: 'backend' | 'site' | 'app' | string
+  hostname: string | null
+  dir: string | null
+  memory_mb: number | null
+}
+
 export interface GithubRepository {
   /** `owner/name`, as GitHub writes it. */
   full_name: string
@@ -3429,11 +3502,15 @@ export interface AuthUser {
   public_metadata?: Record<string, unknown>
   private_metadata?: Record<string, unknown> | null
   unsafe_metadata?: Record<string, unknown>
+  /** In the list of users: the organizations they belong to, with their role in each. */
+  orgs?: { id: string; slug: string; name: string; role: string }[]
 }
 
 export interface AuthUsers {
   users: AuthUser[]
   next?: string | null
+  /** Everyone the filters match. */
+  total: number
 }
 
 export interface AuthStats {

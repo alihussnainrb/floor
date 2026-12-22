@@ -2,6 +2,7 @@ import { DownloadIcon, FileIcon, PlusIcon, Trash2Icon, XIcon } from 'lucide-reac
 import { useState } from 'react'
 import type * as React from 'react'
 
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -91,8 +92,8 @@ export function BlobBrowserDialog({
           </p>
         ) : null}
         <ScrollArea className="min-h-48 rounded-md border border-border [&>[data-slot=scroll-area-viewport]]:max-h-96">
-          {objects.error ? (
-            <p className="m-0 p-3 text-destructive">{errorMessage(objects.error)}</p>
+          {objects.isLoadingError ? (
+            <LoadError error={objects.error} what="the files" />
           ) : objects.isPending ? (
             <p className="m-0 p-3 text-muted-foreground">Loading files…</p>
           ) : list.length === 0 ? (

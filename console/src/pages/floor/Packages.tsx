@@ -41,14 +41,14 @@ function Column({ title, aside, items, empty }: { title: string; aside: string; 
         <span className="text-[14px] text-subtle">{aside}</span>
       </CardHeader>
       {items.length === 0 ? (
-        <p className="m-0 border-t border-divider px-5 py-4 text-[14px] text-subtle">{empty}</p>
+        <p className="m-0 border-t border-divider px-4 py-4 text-[14px] text-subtle">{empty}</p>
       ) : (
         <ul className="m-0 list-none p-0">
           {items.map((p) => (
             <li key={p.name} className="border-t border-divider">
               <Link
                 to={paths.package(p.registry, p.name)}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3.5 text-foreground no-underline hover:bg-muted/50"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3.5 text-foreground no-underline hover:bg-muted/50"
               >
                 <span className="min-w-0 flex-[1_1_140px] font-mono text-sm break-all text-ink">{p.name}</span>
                 {p.latest ? (

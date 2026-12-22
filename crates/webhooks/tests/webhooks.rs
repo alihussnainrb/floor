@@ -203,6 +203,26 @@ async fn signed_delivery_and_filters(db: PgPool) {
     assert_eq!(log[0]["status"], "delivered");
     assert_eq!(log[0]["last_status_code"], 200);
     assert_eq!(log[0]["id"], headers["floor-delivery"].to_str().unwrap());
+
+    // One endpoint's log, and the page after a delivery.
+    let last = log[0]["id"].as_str().unwrap().to_owned();
+    let other = uuid::Uuid::nil();
+    for (query, n) in [
+        (format!("endpoint={id}"), 1),
+        (format!("endpoint={other}"), 0),
+        (format!("before={last}"), 0),
+    ] {
+        let (status, page) = call(
+            &app,
+            Method::GET,
+            &format!("/v1/projects/sl/webhook-deliveries?{query}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page.as_array().unwrap().len(), n, "{query}");
+    }
+
     let (_, ep) = call(
         &app,
         Method::GET,

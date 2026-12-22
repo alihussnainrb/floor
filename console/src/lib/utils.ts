@@ -1,5 +1,8 @@
 export { cn } from 'cn'
 
+/** The modifier key for shortcuts: ⌘ on a Mac, Ctrl elsewhere. */
+export const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+
 /**
  * Times show in the time zone of whoever is looking: the browser's, unless they picked one
  * (Account › Time zone, kept in this browser). Never a fixed zone: an operator in Lahore and one
@@ -113,6 +116,11 @@ export function formatWhen(iso: string, now = new Date()) {
   return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: timeZone() }).format(d)
 }
 
+/** The same, inside a sentence: `today 14:20`, `yesterday 09:10`, `2 Nov`. */
+export function whenIn(iso: string) {
+  return formatWhen(iso).replace(/^(Today|Yesterday)/, (w) => w.toLowerCase())
+}
+
 /**
  * How long ago, for lists that change by the minute: `12 s ago`, `4 min ago`, `3 h ago`, `2 d ago`,
  * then the date. `short` drops "ago" and the spaces (`now`, `4m`, `3h`, `2d`), for tight columns.
@@ -154,6 +162,13 @@ export function formatBytes(bytes: number) {
   return `${bytes} B`
 }
 
+/** `formatBytes` as a big number and its unit, for a stat. */
+export function splitBytes(bytes: number | null | undefined): { value: string; unit?: string } {
+  if (bytes == null) return { value: '—' }
+  const [value, unit] = formatBytes(bytes).split(' ')
+  return { value, unit }
+}
+
 /** `47 min`, `3 h 12 min`, `5 days`. */
 export function formatDuration(secs: number) {
   const s = Math.max(0, Math.round(secs))
@@ -171,4 +186,27 @@ export function formatDuration(secs: number) {
 /** Seconds since an ISO time (0 for the future). */
 export function secondsSince(iso: string, now = Date.now()) {
   return Math.max(0, (now - new Date(iso).getTime()) / 1000)
+}
+
+/** Things that happened within ten minutes of each other, newest first, as one happening. */
+export function together<T>(xs: T[], at: (x: T) => string): T[][] {
+  const sorted = [...xs].sort((a, b) => at(b).localeCompare(at(a)))
+  const out: T[][] = []
+  for (const x of sorted) {
+    const last = out.at(-1)
+    if (last && Date.parse(at(last[0])) - Date.parse(at(x)) < 600_000) last.push(x)
+    else out.push([x])
+  }
+  return out
+}
+
+/** `SL-LT-1873, SL-LT-1880 and 5 more`. */
+export function listed(names: string[]) {
+  if (names.length > 3) return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
+  return names.join(', ').replace(/, ([^,]*)$/, ' and $1')
+}
+
+/** `1 reply`, `1,240 replies`: a count with its word, the plural given when it isn't just an s. */
+export function plural(n: number, one: string, many = `${one}s`) {
+  return `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`
 }

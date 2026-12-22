@@ -3,13 +3,14 @@ import { useState } from 'react'
 import type * as React from 'react'
 
 import { useConfirm } from '@/components/Confirm'
-import { Titled } from '@/components/layout/Titled'
+import { PageHeader } from '@/components/layout/PageHeader'
+import { RailSection } from '@/components/layout/Rail'
 import { SecretOnce } from '@/components/SecretOnce'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CopyBlock } from '@/components/CopyBlock'
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -21,169 +22,13 @@ import {
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { type AccessToken, type NewAccessToken, type TokenArea, type TokenLevel, errorMessage } from '@/lib/api'
-import { FLOOR_DOCS } from '@/lib/floor'
+import { usePaneCrumb } from '@/lib/crumb'
+import { paths } from '@/lib/paths'
 import { useAccessTokens, useCreateAccessToken, useMe, useProjects, useRevokeAccessToken, useSettings } from '@/lib/queries'
-import { cn, formatDate, formatWhen } from '@/lib/utils'
-
-export type Tool = 'claude' | 'codex' | 'cursor' | 'vscode' | 'opencode' | 'gemini' | 'windsurf' | 'other'
-
-export const TOOLS: { id: Tool; label: string }[] = [
-  { id: 'claude', label: 'Claude Code' },
-  { id: 'codex', label: 'Codex' },
-  { id: 'cursor', label: 'Cursor' },
-  { id: 'vscode', label: 'VS Code' },
-  { id: 'opencode', label: 'OpenCode' },
-  { id: 'gemini', label: 'Gemini CLI' },
-  { id: 'windsurf', label: 'Windsurf' },
-  { id: 'other', label: 'Other' },
-]
-
-export function setup(tool: Tool, url: string): { browser: string; browserNote: React.ReactNode; token: string } {
-  switch (tool) {
-    case 'claude':
-      return {
-        browser: `claude mcp add --transport http floor ${url}`,
-        browserNote: (
-          <>
-            Then run <code className="font-mono">/mcp</code> in Claude Code and choose Authenticate.
-          </>
-        ),
-        token: `claude mcp add --transport http floor ${url} \\\n  --header "Authorization: Bearer $FLOOR_TOKEN"`,
-      }
-    case 'codex':
-      return {
-        browser: `# ~/.codex/config.toml\n[mcp_servers.floor]\nurl = "${url}"`,
-        browserNote: (
-          <>
-            Then run <code className="font-mono">codex mcp login floor</code>.
-          </>
-        ),
-        token: `# ~/.codex/config.toml\n[mcp_servers.floor]\nurl = "${url}"\nbearer_token_env_var = "FLOOR_TOKEN"`,
-      }
-    case 'cursor':
-      return {
-        browser: `// ~/.cursor/mcp.json\n{ "mcpServers": { "floor": { "url": "${url}" } } }`,
-        browserNote: 'Cursor opens the sign-in when it first connects.',
-        token: `// ~/.cursor/mcp.json\n{ "mcpServers": { "floor": { "url": "${url}",\n  "headers": { "Authorization": "Bearer \${env:FLOOR_TOKEN}" } } } }`,
-      }
-    case 'vscode':
-      return {
-        browser: `// .vscode/mcp.json\n{ "servers": { "floor": { "type": "http", "url": "${url}" } } }`,
-        browserNote: 'VS Code asks you to sign in when the server starts.',
-        token: `// .vscode/mcp.json\n{ "servers": { "floor": { "type": "http", "url": "${url}",\n  "headers": { "Authorization": "Bearer \${env:FLOOR_TOKEN}" } } } }`,
-      }
-    case 'opencode':
-      return {
-        browser: `// opencode.json\n{ "mcp": { "floor": { "type": "remote", "url": "${url}", "enabled": true } } }`,
-        browserNote: (
-          <>
-            Then run <code className="font-mono">opencode mcp auth floor</code>.
-          </>
-        ),
-        token: `// opencode.json\n{ "mcp": { "floor": { "type": "remote", "url": "${url}", "enabled": true,\n  "headers": { "Authorization": "Bearer \${env:FLOOR_TOKEN}" } } } }`,
-      }
-    case 'gemini':
-      return {
-        browser: `// ~/.gemini/settings.json\n{ "mcpServers": { "floor": { "httpUrl": "${url}" } } }`,
-        browserNote: (
-          <>
-            Then run <code className="font-mono">/mcp auth floor</code> in Gemini CLI.
-          </>
-        ),
-        token: `// ~/.gemini/settings.json\n{ "mcpServers": { "floor": { "httpUrl": "${url}",\n  "headers": { "Authorization": "Bearer \${env:FLOOR_TOKEN}" } } } }`,
-      }
-    case 'windsurf':
-      return {
-        browser: `// ~/.codeium/windsurf/mcp_config.json\n{ "mcpServers": { "floor": {\n  "command": "npx", "args": ["-y", "mcp-remote", "${url}"] } } }`,
-        browserNote: 'Windsurf has no remote HTTP MCP of its own: mcp-remote bridges it.',
-        token: `// ~/.codeium/windsurf/mcp_config.json\n{ "mcpServers": { "floor": {\n  "command": "npx", "args": ["-y", "mcp-remote", "${url}",\n    "--header", "Authorization: Bearer \${FLOOR_TOKEN}"] } } }`,
-      }
-    case 'other':
-      return {
-        browser: `Streamable HTTP: ${url}`,
-        browserNote: 'Clients that support MCP OAuth find the sign-in from the 401 (protected-resource metadata).',
-        token: `Authorization: Bearer <token>`,
-      }
-  }
-}
-
-/**
- * Floor's MCP server. An AI tool signs in from its browser flow (the allow page) or with a token; a customer's
- * reaches only their team's projects.
- */
-function ConnectCard({ endpoint, customer }: { endpoint: string; customer: boolean }) {
-  const [tool, setTool] = useState<Tool>('claude')
-  const url = `${endpoint}/mcp`
-  const s = setup(tool, url)
-  return (
-    <Card>
-      <CardHeader className="flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-[1_1_420px]">
-          <CardTitle>Connect an AI tool</CardTitle>
-          <CardDescription>
-            Floor's MCP server lets an agent read {customer ? 'your projects’' : 'status,'} deployments, logs and devices, and (with a
-            read-write token) change things the way you would. Everything it does is in the audit
-            log under your name.
-          </CardDescription>
-        </div>
-        <code className="rounded-md border border-input bg-background px-3 py-1.5 font-mono text-[13px] break-all text-heading">
-          {url}
-        </code>
-      </CardHeader>
-      <div className="flex flex-col gap-4 px-5 pb-5">
-        <div role="group" aria-label="AI tool" className="inline-flex flex-wrap gap-1 self-start rounded-lg bg-muted p-[3px]">
-          {TOOLS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              aria-pressed={tool === t.id}
-              onClick={() => setTool(t.id)}
-              className={cn(
-                'min-h-[34px] cursor-pointer rounded-md px-3.5 font-medium',
-                tool === t.id ? 'bg-card font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-        <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))]">
-          <div className="flex flex-col gap-2">
-            <div className="font-medium text-heading">
-              Sign in with your browser <Badge tone="success">Recommended</Badge>
-            </div>
-            <CopyBlock text={s.browser} label="browser sign-in setup" />
-            <p className="m-0 text-[14px] text-muted-foreground">
-              {s.browserNote} Floor asks you which projects it reaches and what it can do; then it shows up under AI tools.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <div className="font-medium text-heading">Or with a token</div>
-            <CopyBlock text={s.token} label="token setup" />
-            <p className="m-0 text-[14px] text-muted-foreground">
-              Make a Look only token unless the agent should change things.{' '}
-              <code className="font-mono">floor mcp config</code> prints this too.
-            </p>
-          </div>
-        </div>
-        <p className="m-0 text-[14px] text-muted-foreground">
-          To check it works, ask the agent to call <code className="font-mono">whoami</code>. The full
-          guide, client by client, is at{' '}
-          <a
-            className="font-medium text-brand hover:text-primary-hover"
-            href={`${FLOOR_DOCS}/build/mcp`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Floor's docs
-          </a>
-          .
-        </p>
-      </div>
-    </Card>
-  )
-}
+import { cn, formatAgo, formatDate, plural } from '@/lib/utils'
 
 const EXPIRY = [
   { value: '30', label: 'In 30 days' },
@@ -571,8 +416,12 @@ function TokenRow({ t, showOwner, now }: { t: AccessToken; showOwner: boolean; n
         </div>
         {t.projects ? <div className="mt-1 text-[13px] text-subtle">Only {t.projects.join(', ')}</div> : null}
       </TableCell>
-      <TableCell className="text-subtle">{t.last_used_at ? formatWhen(t.last_used_at) : 'never'}</TableCell>
-      <TableCell className="text-subtle">{t.expires_at ? formatDate(t.expires_at) : 'never'}</TableCell>
+      <TableCell data-prefix="used " className="whitespace-nowrap text-muted-foreground">
+        {t.last_used_at ? formatAgo(t.last_used_at) : 'Never'}
+      </TableCell>
+      <TableCell data-prefix="expires " className="whitespace-nowrap text-muted-foreground">
+        {t.expires_at ? formatDate(t.expires_at) : 'Never'}
+      </TableCell>
       <TableCell data-actions className="text-right">
         {t.revoked_at ? (
           <span className="font-medium">Revoked {formatDate(t.revoked_at)}</span>
@@ -606,39 +455,9 @@ function useCustomer() {
   return me.data?.kind === 'user' && me.data.user.customer && !me.data.user.operator
 }
 
-/** The page, titled for who's reading: customers have no AI tools here yet. */
+/** Your tokens: for scripts and CI, and the ones `floor login` made. */
 export function TokensPage() {
-  const customer = useCustomer()
-  return (
-    <Titled title={customer ? 'Tokens, the CLI and AI tools' : 'Tokens and AI tools'}>
-      <TokensTab />
-    </Titled>
-  )
-}
-
-/** `floor login`: the browser sign-in, for everyone. */
-function CliCard({ endpoint }: { endpoint: string }) {
-  return (
-    <Card>
-      <CardHeader className="flex-col items-start gap-1">
-        <CardTitle>Sign in the floor CLI</CardTitle>
-        <CardDescription>
-          Run this in a terminal. It shows a code and opens this console, where you type the code and approve. The CLI
-          then gets a token of its own, listed below, that lasts 90 days.
-        </CardDescription>
-      </CardHeader>
-      <div className="flex flex-col gap-2 px-5 pb-5">
-        <CopyBlock text={`floor login --endpoint ${endpoint}`} label="the login command" />
-        <p className="m-0 text-[14px] text-subtle">
-          No browser on that machine (CI, a server)? Make a token below and pipe it in:{' '}
-          <code className="font-mono text-[13px]">floor login --with-token &lt; token.txt</code>
-        </p>
-      </div>
-    </Card>
-  )
-}
-
-export function TokensTab() {
+  usePaneCrumb('Tokens')
   const me = useMe()
   const customer = useCustomer()
   const settings = useSettings(!customer)
@@ -650,88 +469,105 @@ export function TokensTab() {
   const endpoint = ((!customer && settings.data?.public_url) || window.location.origin).replace(/\/$/, '')
 
   return (
-    <div className="flex flex-col gap-5">
-      <CliCard endpoint={endpoint} />
-      <ConnectCard endpoint={endpoint} customer={customer} />
-      <Card>
-        <CardHeader className="flex-wrap items-center justify-between gap-3">
-          <div>
-            <CardTitle>Access tokens</CardTitle>
-            <CardDescription>
-              {customer
-                ? 'For scripts and CI. They act as you, only in the areas and projects they list, and never beyond your team’s projects. Revoke a lost or leaked one here; it stops at once.'
-                : 'They act as whoever made them, only in the areas and projects they list. Revoke a lost or leaked one here; it stops at once.'}
-            </CardDescription>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {isUser && !customer ? (
-              <div role="group" aria-label="Whose tokens" className="inline-flex gap-1 rounded-lg bg-muted p-[3px]">
-                {[
-                  [true, 'Mine'],
-                  [false, 'Everyone’s'],
-                ].map(([v, label]) => (
-                  <button
-                    key={String(v)}
-                    type="button"
-                    aria-pressed={mine === v}
-                    onClick={() => setMine(v as boolean)}
-                    className={cn(
-                      'min-h-8 cursor-pointer rounded-md px-3 font-medium',
-                      mine === v ? 'bg-card font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
-                    )}
-                  >
-                    {label as string}
-                  </button>
-                ))}
-              </div>
+    <>
+      <PageHeader
+        title="Tokens"
+        description="For scripts, CI and the floor CLI. A token acts as you, only in the areas and projects it lists."
+        actions={
+          <Button onClick={() => setCreating(true)} disabled={!isUser} aria-describedby={isUser ? undefined : 'tok-why'}>
+            <PlusIcon className="size-4" aria-hidden="true" />
+            New token
+          </Button>
+        }
+      />
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+          <Card aria-labelledby="tok-list" className="gap-0 overflow-hidden p-0">
+            <CardHeader className="border-b border-divider">
+              <CardTitle id="tok-list">Access tokens</CardTitle>
+              {isUser && !customer ? (
+                <ToggleGroup type="single" variant="segment" size="sm" value={mine ? 'mine' : 'all'} onValueChange={(v) => v && setMine(v === 'mine')} aria-label="Whose tokens">
+                  <ToggleGroupItem value="mine">Yours</ToggleGroupItem>
+                  <ToggleGroupItem value="all">Everyone’s</ToggleGroupItem>
+                </ToggleGroup>
+              ) : tokens.data?.length ? (
+                <span className="text-[13px] text-muted-foreground">{plural(tokens.data.length, 'token')}</span>
+              ) : null}
+            </CardHeader>
+            {!isUser && me.data ? (
+              <p id="tok-why" className="m-0 border-b border-divider px-4 py-3 text-[14px] text-muted-foreground">
+                A token acts as the person who made it: sign in with your own account to make one. The admin token belongs to no one.
+              </p>
             ) : null}
-            <Button onClick={() => setCreating(true)} disabled={!isUser} aria-describedby={isUser ? undefined : 'tok-why'}>
-              <PlusIcon className="size-4" aria-hidden="true" />
-              New token
-            </Button>
-          </div>
-        </CardHeader>
-        {!isUser && me.data ? (
-          <p id="tok-why" className="m-0 px-5 pb-3 text-[14px] text-muted-foreground">
-            Tokens act as the person who made them: sign in with your own account to make one. The admin token belongs to no one.
-          </p>
-        ) : null}
-        {tokens.isPending ? (
-          <p className="m-0 px-5 pb-5 text-muted-foreground">Loading…</p>
-        ) : tokens.error ? (
-          <div className="px-5 pb-5">
-            <Alert tone="danger">{errorMessage(tokens.error)}</Alert>
-          </div>
-        ) : tokens.data.length === 0 ? (
-          <p className="m-0 px-5 pb-5 text-muted-foreground">
-            {customer
-              ? 'You have no tokens yet. Run floor login, or make one for a script.'
-              : mine && isUser
-              ? 'You have no tokens yet. Make one for a script, or sign an AI tool in with its browser flow.'
-              : 'No one has made a token yet.'}
-          </p>
-        ) : (
-          <Table stackBelow={560}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Token</TableHead>
-                <TableHead>Can reach</TableHead>
-                <TableHead>Last used</TableHead>
-                <TableHead>Expires</TableHead>
-                <TableHead>
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {tokens.data.map((t) => (
-                <TokenRow key={t.id} t={t} showOwner={!customer && (!mine || !isUser)} now={now} />
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
+            {tokens.isPending ? (
+              <SkeletonRows rows={3} />
+            ) : tokens.error ? (
+              <div className="p-4">
+                <Alert tone="danger">{errorMessage(tokens.error)}</Alert>
+              </div>
+            ) : tokens.data.length === 0 ? (
+              <p className="m-0 px-4 py-5 text-[14px] text-muted-foreground">
+                {(mine || customer) && isUser ? (
+                  <>
+                    You have no tokens yet. Run <code className="font-mono text-[13px]">floor login</code>, or make one for a script.
+                  </>
+                ) : (
+                  'No one has made a token yet.'
+                )}
+              </p>
+            ) : (
+              <Table stackBelow={640} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Token</TableHead>
+                    <TableHead>Can reach</TableHead>
+                    <TableHead>Last used</TableHead>
+                    <TableHead>Expires</TableHead>
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {tokens.data.map((t) => (
+                    <TokenRow key={t.id} t={t} showOwner={!customer && (!mine || !isUser)} now={now} />
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </Card>
+
+          <Card aria-labelledby="tok-cli" className="gap-0 overflow-hidden p-0">
+            <CardHeader className="border-b border-divider">
+              <CardTitle id="tok-cli">Sign in the floor CLI</CardTitle>
+            </CardHeader>
+            <div className="flex flex-col gap-2.5 px-4 py-4">
+              <CopyBlock text={`floor login --endpoint ${endpoint}`} label="the login command" />
+              <p className="m-0 text-[13.5px] text-muted-foreground">
+                It shows a code and opens this console, where you type the code and approve. The CLI then gets a token of its own that lasts 90 days. With no
+                browser on that machine, make a token here and run{' '}
+                <code className="font-mono text-[13px]">floor login --with-token &lt; token.txt</code>.
+              </p>
+            </div>
+          </Card>
+        </div>
+
+        <aside aria-label="About tokens" className="rail">
+          <RailSection title="AI tools" link={{ to: paths.aiTools, label: 'Open' }}>
+            <p className="m-0 text-muted-foreground">
+              Claude Code, Cursor and others sign in through your browser and need no token. Connect them from AI tools.
+            </p>
+          </RailSection>
+          <RailSection title="Good to know">
+            <ul className="m-0 flex list-none flex-col gap-2.5 p-0 text-muted-foreground">
+              <li>Floor shows a token once and keeps only a hash of it.</li>
+              <li>A token can’t change people, sign-in or other tokens. That takes the console.</li>
+              <li>Revoke a lost one here: it stops at once.</li>
+            </ul>
+          </RailSection>
+        </aside>
+      </div>
       <NewTokenDialog open={creating} onOpenChange={setCreating} customer={customer} />
-    </div>
+    </>
   )
 }

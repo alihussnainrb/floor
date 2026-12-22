@@ -6,6 +6,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { errorMessage, type ServiceStatus } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useSetAdminToken, useSettings } from '@/lib/queries'
@@ -37,7 +38,7 @@ export function PlatformTab() {
   const [turningOff, setTurningOff] = useState(false)
 
   if (settings.error) return <p className="m-0 text-destructive">{errorMessage(settings.error)}</p>
-  if (settings.isPending) return <p className="m-0 text-muted-foreground">Loading settings…</p>
+  if (settings.isPending) return <PageSkeleton />
   const s = settings.data
   const canTurnOff = s.operators.length > 0
 

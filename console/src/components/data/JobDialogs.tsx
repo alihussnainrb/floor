@@ -2,6 +2,7 @@ import { RotateCcwIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
 
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -92,8 +93,8 @@ export function QueueJobsDialog({
           </p>
         ) : null}
         <ScrollArea className="min-h-40 rounded-md border border-border [&>[data-slot=scroll-area-viewport]]:max-h-96">
-          {jobs.error ? (
-            <p className="m-0 p-3 text-destructive">{errorMessage(jobs.error)}</p>
+          {jobs.isLoadingError ? (
+            <LoadError error={jobs.error} what="the jobs" />
           ) : list.length === 0 && !jobs.isPending ? (
             <p className="m-0 p-3 text-[14px] text-subtle">No {state} jobs.</p>
           ) : (
