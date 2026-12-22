@@ -16,7 +16,13 @@ export interface Caller {
   /** The user's id, `client:<id>` for a service, `device:<id>` for a device. */
   sub: string
   roles: string[]
+  /** Only what someone typed, until `emailVerified`: give nobody rights by it before. */
   email?: string
+  /** Whether they showed that `email` is theirs. */
+  emailVerified: boolean
+  /** Like `email`: see `phoneVerified`. */
+  phone?: string
+  phoneVerified: boolean
   name?: string
   /** The active organization's slug (for a device: its registry entry's, filled by the framework). */
   org?: string
@@ -36,8 +42,12 @@ export function callerOf(c: Claims): Caller {
     kind,
     sub: c.sub,
     roles: Array.isArray(c.roles) ? c.roles.filter((r): r is string => typeof r === 'string') : [],
-    email: c.email,
-    name: c.name,
+    email: c.email ?? undefined,
+    // Tokens from before Floor said so don't have these.
+    emailVerified: c.email_verified === true,
+    phone: c.phone ?? undefined,
+    phoneVerified: c.phone_number_verified === true,
+    name: c.name ?? undefined,
     org: c.org ?? undefined,
     orgId: c.org_id ?? undefined,
     orgRole: c.org_role ?? undefined,

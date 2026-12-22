@@ -13,8 +13,11 @@ export interface Claims {
   project?: string
   token_use?: string
   roles?: string[]
-  email?: string
-  name?: string
+  email?: string | null
+  email_verified?: boolean
+  phone?: string | null
+  phone_number_verified?: boolean
+  name?: string | null
   org?: string | null
   org_id?: string | null
   org_role?: string | null

@@ -87,6 +87,8 @@ preview_domain = "preview.localhost"
 scheme = "http"
 # WSL has systemd but no floor-app@ template: run deployed apps as child processes instead.
 unsandboxed_apps = true
+apps_dir = "deploy/.data/apps"
+releases_dir = "deploy/.data/releases"
 
 # Projects' functions (docs/functions.md) as plain processes, with no sandbox: only for
 # development. `bun` is the one on the PATH.

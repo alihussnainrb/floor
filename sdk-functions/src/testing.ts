@@ -152,6 +152,11 @@ export interface TokenClaims {
   orgRole?: string
   orgPermissions?: string[]
   email?: string
+  /** Default true, when there's an `email`. */
+  emailVerified?: boolean
+  phone?: string
+  /** Default true, when there's a `phone`. */
+  phoneVerified?: boolean
   /** A device token for this hardware id. */
   device?: string
   /** `access` (default), `service` or `device`. */
@@ -249,6 +254,9 @@ export async function testApp(app: FloorApp, o: TestOptions = {}): Promise<TestA
       token_use: use,
       roles: c.roles ?? [],
       email: c.email,
+      email_verified: c.emailVerified ?? c.email !== undefined,
+      phone: c.phone,
+      phone_number_verified: c.phoneVerified ?? c.phone !== undefined,
       org: c.org,
       org_id: c.orgId,
       org_role: c.orgRole,

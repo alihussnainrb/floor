@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { build } from '../src/build'
 import type { FloorApp } from '../src/app'
+import { callerOf } from '../src/access'
 import { testApp, type TestApp } from '../src/testing'
 
 const root = join(import.meta.dir, 'fixtures', 'gate')
@@ -29,6 +30,15 @@ describe('routes and who may call them', () => {
     const other = await t.as({ project: 'someone-else' }).get('/api/visits/1')
     expect(other.status).toBe(403)
     expect(((await other.json()) as { error: { code: string } }).error.code).toBe('forbidden')
+  })
+
+  test("an email or phone nobody showed to be theirs says so, and so does a token that doesn't tell", () => {
+    const c = { sub: 'u', exp: 0, email: 'a@example.com', phone: '+923001234567' }
+    expect(callerOf(c)).toMatchObject({ email: 'a@example.com', emailVerified: false, phoneVerified: false })
+    const shown = callerOf({ ...c, email_verified: true, phone_number_verified: false })
+    expect([shown.emailVerified, shown.phoneVerified]).toEqual([true, false])
+    // Floor writes null for what someone doesn't have.
+    expect(callerOf({ sub: 'u', exp: 0, email: null, phone: null })).toMatchObject({ email: undefined, phone: undefined })
   })
 
   test('path parameters, and thrown HttpErrors become their status', async () => {
