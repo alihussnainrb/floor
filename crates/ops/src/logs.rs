@@ -8,7 +8,7 @@
 //!   line: equal to it (any case); `value*` matches the start, `field:*` that the field is there;
 //! - `-term`: the term must not match.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::process::Stdio;
 
 use floor::api::{LogHits, LogLine};
@@ -18,6 +18,7 @@ use serde_json::Value;
 use time::OffsetDateTime;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
+use uuid::Uuid;
 
 use crate::OpsState;
 
@@ -188,23 +189,31 @@ impl Filter {
 
 /// A project's lines: floord's about it, and its apps' containers
 /// (`floor-app-<project>-<target>-<environment>-<id>`).
+/// One project's lines: what floord says about it, and what its own apps print. Only floord's
+/// `project` field counts: an app can print any JSON it likes, another project's name included.
 struct ProjectScope {
     slug: String,
-    container_prefix: String,
-    container_env: String,
+    /// The systemd units of its deployments, and the name of the app each ran.
+    units: HashMap<String, String>,
 }
+
+const FLOORD_UNIT: &str = "floord.service";
 
 impl ProjectScope {
     fn matches(&self, l: &LogLine) -> bool {
-        if l.fields.get("project") == Some(&self.slug) {
-            return true;
+        // Always the unit journald saw: `line_of` writes it over a field of the line's own.
+        match l.fields.get("unit").map(String::as_str) {
+            Some(FLOORD_UNIT) => l.fields.get("project") == Some(&self.slug),
+            Some(unit) => self.units.contains_key(unit),
+            None => false,
         }
-        l.fields.get("container").is_some_and(|c| {
-            c.strip_prefix(&self.container_prefix).is_some_and(|rest| {
-                rest.rsplit_once('-')
-                    .is_some_and(|(head, id)| id.len() == 8 && head.ends_with(&self.container_env))
-            })
-        })
+    }
+
+    /// Its apps' lines go by the app's name, not by the deployment's id.
+    fn name(&self, l: &mut LogLine) {
+        if let Some(app) = l.fields.get("unit").and_then(|u| self.units.get(u)) {
+            l.source.clone_from(app);
+        }
     }
 }
 
@@ -217,16 +226,30 @@ async fn project_scope(s: &OpsState, q: &LogQuery) -> Result<Option<ProjectScope
     else {
         return Ok(None);
     };
-    let env: Option<String> =
-        sqlx::query_scalar("SELECT environment FROM core.projects WHERE slug = $1")
-            .bind(slug)
-            .fetch_optional(&s.db)
-            .await?;
-    let env = env.ok_or_else(|| Error::not_found(format!("no project {slug}")))?;
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM core.projects WHERE slug = $1")
+        .bind(slug)
+        .fetch_optional(&s.db)
+        .await?;
+    let id = id.ok_or_else(|| Error::not_found(format!("no project {slug}")))?;
+    let deployments: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT d.id, t.name FROM deploys.deployments d JOIN deploys.targets t ON t.id = d.target_id
+          WHERE t.project_id = $1 AND t.kind = 'app'",
+    )
+    .bind(id)
+    .fetch_all(&s.db)
+    .await?;
     Ok(Some(ProjectScope {
         slug: slug.to_owned(),
-        container_prefix: format!("floor-app-{slug}-"),
-        container_env: format!("-{env}"),
+        units: deployments
+            .into_iter()
+            .flat_map(|(id, app)| {
+                let id = id.simple();
+                [
+                    (format!("floor-app@{id}.service"), app.clone()),
+                    (format!("floor-migrate@{id}.service"), app),
+                ]
+            })
+            .collect(),
     }))
 }
 
@@ -245,8 +268,15 @@ struct Keep {
 }
 
 impl Keep {
-    fn terms(&self, l: &LogLine) -> bool {
-        self.filter.matches(l) && self.project.as_ref().is_none_or(|p| p.matches(l))
+    /// Whether the line is the project's (when there is one) and matches the terms.
+    fn terms(&self, l: &mut LogLine) -> bool {
+        if let Some(p) = &self.project {
+            if !p.matches(l) {
+                return false;
+            }
+            p.name(l);
+        }
+        self.filter.matches(l)
     }
     fn level(&self, l: &LogLine) -> bool {
         self.levels.is_empty() || self.levels.contains(&l.level)
@@ -351,8 +381,8 @@ pub async fn query(s: &OpsState, q: &LogQuery) -> Result<Vec<LogLine>> {
     let limit = q.limit.unwrap_or(200).clamp(1, 2000) as usize;
     let keep = keep(s, q).await?;
     let mut out = Vec::new();
-    scan(start, end, true, keep.filter.grep().as_deref(), |l| {
-        if keep.terms(&l) && keep.level(&l) && keep.source(&l) {
+    scan(start, end, true, keep.filter.grep().as_deref(), |mut l| {
+        if keep.terms(&mut l) && keep.level(&l) && keep.source(&l) {
             out.push(l);
         }
         out.len() < limit
@@ -376,8 +406,8 @@ pub async fn hits(s: &OpsState, q: &LogQuery) -> Result<LogHits> {
     let mut sources: BTreeMap<String, u64> = BTreeMap::new();
     let mut level_counts: BTreeMap<String, u64> = BTreeMap::new();
     let mut total = 0;
-    scan(start, end, false, keep.filter.grep().as_deref(), |l| {
-        if !keep.terms(&l) {
+    scan(start, end, false, keep.filter.grep().as_deref(), |mut l| {
+        if !keep.terms(&mut l) {
             return true;
         }
         let (lv, src) = (keep.level(&l), keep.source(&l));
@@ -451,18 +481,26 @@ mod tests {
     }
 
     #[test]
-    fn projects_own_their_containers() {
+    fn projects_see_their_own_apps_and_what_floord_says_of_them() {
+        let mine = "floor-app@01a1d3a65e63731a80ee52a07efaef84.service";
+        let theirs = "floor-app@01a1d3a65e63731a80ee52a07efaef85.service";
         let scope = ProjectScope {
             slug: "sl".into(),
-            container_prefix: "floor-app-sl-".into(),
-            container_env: "-production".into(),
+            units: HashMap::from([(mine.to_owned(), "api".to_owned())]),
         };
-        let c = |name: &str| line("info", name, "x", &[("container", name)]);
-        assert!(scope.matches(&c("floor-app-sl-api-production-1a2b3c4d")));
-        // Its staging is a project of its own.
-        assert!(!scope.matches(&c("floor-app-sl-staging-api-staging-1a2b3c4d")));
-        assert!(!scope.matches(&c("floor-app-sac-api-production-1a2b3c4d")));
-        assert!(scope.matches(&line("info", "floord.jobs", "x", &[("project", "sl")])));
+        let from = |unit: &str, project: &str| {
+            line("info", "x", "x", &[("unit", unit), ("project", project)])
+        };
+        assert!(scope.matches(&from("floord.service", "sl")));
+        assert!(!scope.matches(&from("floord.service", "sac")));
+        // An app's lines are its project's, whatever project they claim to be about.
+        assert!(scope.matches(&from(mine, "sac")));
+        assert!(!scope.matches(&from(theirs, "sl")));
+        assert!(!scope.matches(&line("info", "x", "x", &[("project", "sl")])));
+
+        let mut l = from(mine, "sl");
+        scope.name(&mut l);
+        assert_eq!(l.source, "api");
     }
 
     #[test]
