@@ -57,21 +57,28 @@ impl OwnHosts {
     }
 }
 
-/// The layer that sees whose hostname a device calls: for what Floor itself answers there
-/// ([`addresses::is_floors`]) the request carries the [`floor_core::ProjectAddress`], and the
-/// handlers serve that project only.
+/// The layer that sees whose hostname a device or a project's app calls: for what Floor itself
+/// answers there ([`addresses::floors`]) the request carries the [`floor_core::ProjectAddress`],
+/// and the handlers serve that project only. A path that names another project isn't there.
 pub async fn at_project_address(
     State(own): State<OwnHosts>,
     mut req: Request,
     next: Next,
 ) -> Response {
-    if addresses::is_floors(req.method(), req.uri().path(), req.headers())
+    if let Some(floors) = addresses::floors(req.method(), req.uri().path(), req.headers())
         && let Some(host) = addresses::host_of(req.headers())
         && !own.hosts.contains(&host)
     {
         match addresses::project_at(&own.db, &host).await {
-            Ok(Some(at)) => {
+            Ok(Some(at)) if floors.is_for(&at.project) => {
                 req.extensions_mut().insert(at);
+            }
+            Ok(Some(at)) => {
+                return Error::not_found(format!(
+                    "{} serves the project {:?} only",
+                    at.hostname, at.project
+                ))
+                .into_response();
             }
             Ok(None) => {}
             // Not as if it were Floor's own address, which serves every project.
@@ -495,6 +502,18 @@ mod tests {
         assert_eq!(whose("gate.example.com", "/v1/projects").await, "floor");
         for host in ["floor.test", "admin.floor.test", "127.0.0.1:8080"] {
             assert_eq!(whose(host, token).await, "floor", "{host}");
+        }
+        // Sign-in and live updates: the project's own there, and every project's on Floor's.
+        for path in ["/auth/v1/gate/token", "/v1/projects/gate/realtime/sse"] {
+            assert_eq!(whose("gate.example.com", path).await, "gate");
+            assert_eq!(whose("floor.test", path).await, "floor");
+        }
+        for path in ["/auth/v1/lamp/token", "/v1/projects/lamp/realtime/sse"] {
+            let (status, body) =
+                send(&app, Method::POST, "gate.example.com", path, None, None).await;
+            assert_eq!(status, 404, "{path}");
+            assert!(body.contains("gate.example.com serves"), "{body}");
+            assert_eq!(whose("floor.test", path).await, "floor");
         }
     }
 }

@@ -44,7 +44,8 @@ pub mod users;
 
 use std::sync::Arc;
 
-use floor_core::{Error, Result, SecretBox};
+use axum::http::Uri;
+use floor_core::{Error, ProjectsDomain, Result, SecretBox};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -58,6 +59,16 @@ pub struct AuthState {
     pub issuer: String,
     pub(crate) send: send::Sender,
     pub(crate) limits: Arc<limits::Limits>,
+    addresses: Option<Addresses>,
+}
+
+/// Where projects' own addresses are.
+#[derive(Clone)]
+struct Addresses {
+    domain: ProjectsDomain,
+    scheme: String,
+    /// `:8080`, or nothing.
+    port: String,
 }
 
 impl AuthState {
@@ -76,6 +87,7 @@ impl AuthState {
                 Some(n) => send::Sender::Notify(Box::new(n)),
                 None => send::Sender::Log,
             },
+            addresses: None,
             limits: Arc::default(),
         }
     }
@@ -86,9 +98,46 @@ impl AuthState {
         self
     }
 
-    /// The project's auth URL: where its apps call the auth API.
-    pub fn auth_url(&self, slug: &str) -> String {
-        format!("{}/auth/v1/{slug}", self.issuer)
+    /// Projects have addresses of their own under `domain`, reached over `scheme`
+    /// (`[deploys] projects_domain`).
+    pub fn with_projects_domain(mut self, domain: ProjectsDomain, scheme: &str) -> Self {
+        // Development has no gateway in front: projects are on floord's own port.
+        let port = match (scheme, self.issuer.parse::<Uri>()) {
+            ("http", Ok(issuer)) => issuer
+                .port_u16()
+                .map_or_else(String::new, |p| format!(":{p}")),
+            _ => String::new(),
+        };
+        self.addresses = Some(Addresses {
+            domain,
+            scheme: scheme.to_owned(),
+            port,
+        });
+        self
+    }
+
+    /// The project's auth URL: where its apps call the auth API. At the project's own address
+    /// when it has one on Floor's domain, else at Floor's, which goes on answering too. Tokens
+    /// name Floor as their issuer either way.
+    pub async fn auth_url(&self, project: &Project) -> Result<String> {
+        let slug = &project.slug;
+        if let Some(a) = &self.addresses {
+            let hostname = a.domain.address(slug);
+            let has = "SELECT EXISTS (SELECT 1 FROM core.project_hostnames
+                                       WHERE hostname = $1 AND project_id = $2)";
+            if sqlx::query_scalar(has)
+                .bind(&hostname)
+                .bind(project.id)
+                .fetch_one(&self.db)
+                .await?
+            {
+                return Ok(format!(
+                    "{}://{hostname}{}/auth/v1/{slug}",
+                    a.scheme, a.port
+                ));
+            }
+        }
+        Ok(format!("{}/auth/v1/{slug}", self.issuer))
     }
 }
 

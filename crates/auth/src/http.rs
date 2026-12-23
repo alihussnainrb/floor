@@ -66,8 +66,10 @@ pub(crate) async fn open(
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned)
         .or_else(|| q.apikey.clone());
-    let key = crate::admin::publishable_key(&s.db, &project).await?;
-    if given.as_deref() != Some(key.as_str()) {
+    // Never made here: a project that has a key is one that's set up for sign-in, and gets a
+    // certificate for its address. Strangers don't decide that.
+    let key = crate::admin::made_key(&s.db, &project).await?;
+    if given.is_none() || given != key {
         let wrong = match given {
             None => "send the project's publishable key in the apikey header",
             Some(_) => "this isn't the project's publishable key",

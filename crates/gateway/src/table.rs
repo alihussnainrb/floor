@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use floor::api::RouteKind;
+use floor_core::addresses::Floors;
 use http::Uri;
 use uuid::Uuid;
 
@@ -140,7 +141,7 @@ pub(crate) fn prefix_covers(prefix: &str, path: &str) -> bool {
             && (prefix.ends_with('/') || path.as_bytes().get(prefix.len()) == Some(&b'/')))
 }
 
-/// The hostname of a project with devices, which talk to Floor there.
+/// The hostname of a project whose devices or users talk to Floor there.
 #[derive(Debug)]
 pub(crate) struct Address {
     /// To floord. Not one in `gateway.routes`: its id is nil.
@@ -173,7 +174,8 @@ impl RouteTable {
         }
     }
 
-    /// With the hostnames devices use: (hostname, project, whether it's on Floor's domain).
+    /// With the hostnames devices and projects' users call Floor at: (hostname, project, whether
+    /// it's on Floor's domain).
     pub fn with_addresses(mut self, list: Vec<(String, String, bool)>) -> Self {
         self.addresses = list
             .into_iter()
@@ -201,10 +203,19 @@ impl RouteTable {
 
     /// Where a request goes that `floors` says is one Floor itself answers on a project's
     /// hostname, or any other. On a customer's own hostname an app of theirs that covers the
-    /// path keeps it: it may well sign its devices in itself, and did before Floor could.
-    pub fn route_for(&self, host: &str, path: &str, floors: bool) -> Option<Arc<Route>> {
+    /// path keeps it: it may well sign its devices in itself, and did before Floor could. So does
+    /// an app on any hostname when the path names another project.
+    pub fn route_for(
+        &self,
+        host: &str,
+        path: &str,
+        floors: Option<Floors<'_>>,
+    ) -> Option<Arc<Route>> {
         let found = self.find(host, path);
-        if floors && let Some(a) = self.addresses.get(host) {
+        if let Some(floors) = floors
+            && let Some(a) = self.addresses.get(host)
+            && a.route.project.as_deref().is_some_and(|p| floors.is_for(p))
+        {
             let theirs = found
                 .as_ref()
                 .is_some_and(|r| matches!(r.kind, RouteKind::Upstream | RouteKind::Redirect));
@@ -306,7 +317,10 @@ mod tests {
     fn floors_paths_on_a_projects_address() {
         let addresses = |on_floors| vec![("a.example.com".into(), "sl".into(), on_floors)];
         let app = || vec![route("/", false)];
-        let kind = |t: &RouteTable, floors| t.route_for("a.example.com", "/mqtt", floors);
+        let kind = |t: &RouteTable, floors: bool| {
+            let floors = floors.then_some(Floors { names: None });
+            t.route_for("a.example.com", "/mqtt", floors)
+        };
         // On Floor's domain Floor answers its own paths, whatever is deployed there.
         let t = RouteTable::new(app()).with_addresses(addresses(true));
         assert_eq!(kind(&t, true).unwrap().kind, RouteKind::Floor);
@@ -319,7 +333,17 @@ mod tests {
         assert_eq!(kind(&t, true).unwrap().project.as_deref(), Some("sl"));
         assert!(kind(&t, false).is_none());
         assert_eq!(t.hostnames(), ["a.example.com"]);
-        assert!(t.route_for("b.example.com", "/mqtt", true).is_none());
+        let mqtt = Some(Floors { names: None });
+        assert!(t.route_for("b.example.com", "/mqtt", mqtt).is_none());
+        // Another project's sign-in isn't Floor's to answer here.
+        let t = RouteTable::new(app()).with_addresses(addresses(true));
+        let auth = |names| {
+            let floors = Some(Floors { names: Some(names) });
+            let found = t.route_for("a.example.com", &format!("/auth/v1/{names}/token"), floors);
+            found.unwrap().kind
+        };
+        assert_eq!(auth("sl"), RouteKind::Floor);
+        assert_eq!(auth("wt"), RouteKind::Upstream);
     }
 
     #[test]

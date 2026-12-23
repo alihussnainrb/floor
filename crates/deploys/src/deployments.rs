@@ -295,11 +295,18 @@ async fn address(
         }
     }
     if kind == DeployKind::App
-        && let Some((path, _)) = addresses::FLOORS.iter().find(|(p, _)| *p == prefix)
+        && let Some((path, _)) = addresses::floors_of(slug).find(|(path, asks)| {
+            *path == prefix
+                || (*asks == addresses::Asks::AnyUnder
+                    && prefix
+                        .strip_prefix(path.as_str())
+                        .is_some_and(|below| below.starts_with('/')))
+        })
         && on_floors_domain(s, project, &host).await?
     {
         return Err(Error::invalid(format!(
-            "Floor itself answers {path} on {host}, for {slug}'s devices: mount {} somewhere else",
+            "Floor itself answers {path} on {host}, for {slug}'s devices and users: mount {} \
+             somewhere else",
             target.name
         )));
     }
@@ -328,25 +335,26 @@ async fn on_floors_domain(s: &DeploysState, project: &Project, host: &str) -> Re
 }
 
 /// What an app that answers at `address` (`host` or `host/path`) never gets, because Floor
-/// answers it for the project's devices.
-fn kept_by_floor(address: &str) -> Option<String> {
+/// answers it for the project's devices and users.
+fn kept_by_floor(project: &str, address: &str) -> Option<String> {
     let (host, prefix) = routing::split_mount(address).ok()?;
     let under = |path: &str| {
         path.strip_prefix(prefix.trim_end_matches('/'))
             .is_some_and(|rest| rest.starts_with('/'))
     };
-    let paths: Vec<String> = addresses::FLOORS
-        .iter()
+    let paths: Vec<String> = addresses::floors_of(project)
         .filter(|(path, _)| under(path))
         .map(|(path, asks)| match asks {
             addresses::Asks::Post => format!("POST {path}"),
             addresses::Asks::WebSocket => format!("WebSockets at {path}"),
+            addresses::Asks::Any => path,
+            addresses::Asks::AnyUnder => format!("{path}/…"),
         })
         .collect();
     (!paths.is_empty()).then(|| {
         format!(
-            "On {host} Floor answers these itself, for the project's devices, and the app doesn't \
-             get them: {}",
+            "On {host} Floor answers these itself, for the project's devices and users, and the \
+             app doesn't get them: {}",
             paths.join(", ")
         )
     })
@@ -542,7 +550,7 @@ pub async fn create(
     )
     .await;
     if kind == DeployKind::App
-        && let Some(kept) = kept_by_floor(&hostname)
+        && let Some(kept) = kept_by_floor(&project.slug, &hostname)
         && on_floors_domain(s, &project, hostname.split('/').next().unwrap_or_default()).await?
     {
         event(s, id, "info", kept).await;
