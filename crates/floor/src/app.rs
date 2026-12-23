@@ -1,6 +1,6 @@
 //! The app: what the build step registered from the backend's files.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use crate::link::TriggerSpec;
@@ -26,52 +26,145 @@ pub enum Auth {
     Device,
 }
 
-/// `resource:action` → the roles allowed.
-#[derive(Debug, Clone, Default)]
+/// `resource:action` → the roles allowed, and those allowed only inside a limit (`user(own)`).
+#[derive(Clone, Default)]
 pub struct Permissions {
-    map: BTreeMap<String, Vec<String>>,
+    map: BTreeMap<String, Grants>,
+    limits: BTreeMap<String, crate::limit::LimitFn>,
+}
+
+/// Who has one permission.
+#[derive(Debug, Clone, Default)]
+struct Grants {
+    /// On every record.
+    roles: Vec<String>,
+    /// Only on records inside one of these limits.
+    limited: BTreeMap<String, Vec<String>>,
+}
+
+impl std::fmt::Debug for Permissions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Permissions")
+            .field("map", &self.map)
+            .field("limits", &self.limits.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 impl Permissions {
     pub fn new(entries: &[(&str, &[&str])]) -> Self {
-        let map = entries
-            .iter()
-            .map(|(p, roles)| {
-                (
-                    (*p).to_owned(),
-                    roles.iter().map(|r| (*r).to_owned()).collect(),
-                )
-            })
-            .collect();
-        Self { map }
+        let mut p = Self::default();
+        for (perm, roles) in entries {
+            p.define(perm);
+            for r in *roles {
+                p.allow(perm, r, &[]);
+            }
+        }
+        p
+    }
+
+    /// A permission, which nobody has yet.
+    pub fn define(&mut self, perm: &str) {
+        self.map.entry(perm.to_owned()).or_default();
+    }
+
+    /// Gives `role` a permission: on every record, or only inside `limits` when there are any.
+    pub fn allow(&mut self, perm: &str, role: &str, limits: &[&str]) {
+        let g = self.map.entry(perm.to_owned()).or_default();
+        if limits.is_empty() {
+            g.roles.push(role.to_owned());
+        } else {
+            g.limited
+                .entry(role.to_owned())
+                .or_default()
+                .extend(limits.iter().map(|l| (*l).to_owned()));
+        }
+    }
+
+    /// What a limit is: the keys the caller has in it (`group = groups_of` in `permissions.rs`).
+    pub fn limit<F, Fut>(&mut self, name: &str, f: F)
+    where
+        F: Fn(crate::Cx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = crate::Result<Vec<String>>> + Send + 'static,
+    {
+        self.limits
+            .insert(name.to_owned(), Arc::new(move |cx| Box::pin(f(cx))));
     }
 
     pub fn has(&self, perm: &str) -> bool {
         self.map.contains_key(perm)
     }
 
+    /// Whether `roles` have it on every record. A role with a limit doesn't.
     pub fn allows(&self, roles: &[String], perm: &str) -> bool {
         self.map
             .get(perm)
-            .is_some_and(|allowed| roles.iter().any(|r| allowed.contains(r)))
+            .is_some_and(|g| roles.iter().any(|r| g.roles.contains(r)))
     }
 
-    /// The permissions any of `roles` has, in order.
+    /// The limits `roles` have it inside of: none when they don't have it, or have it on
+    /// every record.
+    pub fn limits(&self, roles: &[String], perm: &str) -> BTreeSet<&str> {
+        if self.allows(roles, perm) {
+            return BTreeSet::new();
+        }
+        self.map
+            .get(perm)
+            .into_iter()
+            .flat_map(|g| roles.iter().filter_map(|r| g.limited.get(r)))
+            .flatten()
+            .map(String::as_str)
+            .collect()
+    }
+
+    pub(crate) fn limit_fn(&self, name: &str) -> Option<&crate::limit::LimitFn> {
+        self.limits.get(name)
+    }
+
+    /// Whether some role has it only inside a limit.
+    pub fn is_limited(&self, perm: &str) -> bool {
+        self.map.get(perm).is_some_and(|g| !g.limited.is_empty())
+    }
+
+    /// Each role that has it only inside limits, and which.
+    pub fn limited(&self, perm: &str) -> impl Iterator<Item = (&str, &[String])> {
+        self.map
+            .get(perm)
+            .into_iter()
+            .flat_map(|g| g.limited.iter())
+            .map(|(r, l)| (r.as_str(), l.as_slice()))
+    }
+
+    /// The permissions any of `roles` has on every record, in order.
     pub fn for_roles(&self, roles: &[String]) -> Vec<&str> {
         self.map
             .iter()
-            .filter(|(_, allowed)| roles.iter().any(|r| allowed.contains(r)))
+            .filter(|(_, g)| roles.iter().any(|r| g.roles.contains(r)))
             .map(|(p, _)| p.as_str())
             .collect()
     }
 
-    /// The permissions `role` has, in order.
+    /// The permissions `role` has on every record, in order.
     pub fn of_role(&self, role: &str) -> Vec<&str> {
         self.for_roles(&[role.to_owned()])
     }
 
+    /// Each permission and the roles that have it on every record.
     pub fn entries(&self) -> impl Iterator<Item = (&str, &[String])> {
-        self.map.iter().map(|(p, r)| (p.as_str(), r.as_slice()))
+        self.map
+            .iter()
+            .map(|(p, g)| (p.as_str(), g.roles.as_slice()))
+    }
+
+    /// A limit nobody defined.
+    fn undefined_limit(&self) -> Option<(&str, &str)> {
+        self.map.iter().find_map(|(p, g)| {
+            g.limited
+                .values()
+                .flatten()
+                .find(|l| *l != "own" && !self.limits.contains_key(*l))
+                .map(|l| (p.as_str(), l.as_str()))
+        })
     }
 }
 
@@ -124,6 +217,8 @@ pub(crate) struct Route {
     pub handler: HttpFn,
     pub inputs: Vec<Input>,
     pub output: Output,
+    /// The handler takes a [`crate::Limit`].
+    pub takes_limit: bool,
 }
 
 /// A realtime channel: `app:<name>` and its messages.
@@ -243,6 +338,7 @@ impl App {
             handler,
             inputs,
             output,
+            takes_limit: <H as Handler<T>>::takes_limit(),
         });
     }
 
@@ -405,13 +501,44 @@ impl App {
         if let Some(p) = self.types.problems.first() {
             return Err(p.clone());
         }
+        if let Some((p, l)) = self.permissions.undefined_limit() {
+            return Err(format!(
+                "permissions.rs limits {p:?} to {l:?} but doesn't say what that is: add `; {l} = \
+                 <an async fn giving the caller's keys>` at its end"
+            ));
+        }
         for r in &self.routes {
-            if let Auth::Can(p) = r.auth
-                && !self.permissions.has(p)
-            {
+            let Auth::Can(p) = r.auth else {
+                if r.takes_limit {
+                    return Err(format!(
+                        "{} {} takes a Limit, which needs `can = \"…\"` on the route",
+                        r.method, r.path
+                    ));
+                }
+                continue;
+            };
+            if !self.permissions.has(p) {
                 return Err(format!(
                     "{} {} needs {p:?}, which permissions.rs doesn't define",
                     r.method, r.path
+                ));
+            }
+            if self.permissions.is_limited(p) && !r.takes_limit {
+                return Err(format!(
+                    "{} {} needs {p:?}, which some roles have only on certain records: take \
+                     `limit: Limit` in the handler and check each record with it",
+                    r.method, r.path
+                ));
+            }
+        }
+        for w in &self.sockets {
+            if let Auth::Can(p) = w.auth
+                && self.permissions.is_limited(p)
+            {
+                return Err(format!(
+                    "websocket {} needs {p:?}, which some roles have only on certain records: \
+                     make it `signed_in` and ask `cx.limit({p:?})` in the handler",
+                    w.path
                 ));
             }
         }
@@ -421,6 +548,16 @@ impl App {
             {
                 return Err(format!(
                     "channel {:?} needs {p:?}, which permissions.rs doesn't define",
+                    c.name
+                ));
+            }
+            // Everyone who may listen hears every message.
+            if let Some(p) = c.can
+                && self.permissions.is_limited(p)
+            {
+                return Err(format!(
+                    "channel {:?} needs {p:?}, which some roles have only on certain records: a \
+                     channel can't be limited, so give it a permission of its own",
                     c.name
                 ));
             }
@@ -559,7 +696,13 @@ impl App {
                 "before": self.before.iter().map(|h| h.prefix.unwrap_or("/")).collect::<Vec<_>>(),
                 "after": self.after.iter().map(|h| h.prefix.unwrap_or("/")).collect::<Vec<_>>(),
             },
-            "permissions": self.permissions.entries().map(|(p, r)| json!({ "permission": p, "roles": r })).collect::<Vec<_>>(),
+            "permissions": self.permissions.entries().map(|(p, r)| {
+                let mut v = json!({ "permission": p, "roles": r });
+                if self.permissions.is_limited(p) {
+                    v["limited"] = self.permissions.limited(p).map(|(r, l)| (r.to_owned(), json!(l))).collect::<serde_json::Map<_, _>>().into();
+                }
+                v
+            }).collect::<Vec<_>>(),
             "migrations": self.migrations.as_ref().map(|m| m.names()),
         })
     }

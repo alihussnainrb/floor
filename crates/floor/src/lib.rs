@@ -53,6 +53,8 @@ mod handler;
 #[cfg(feature = "app")]
 pub mod hooks;
 #[cfg(feature = "app")]
+mod limit;
+#[cfg(feature = "app")]
 mod logs;
 #[cfg(feature = "app")]
 pub mod migrate;
@@ -91,6 +93,8 @@ pub use hooks::{RequestInfo, ResponseInfo};
 #[cfg(feature = "app")]
 pub use http::Method;
 #[cfg(feature = "app")]
+pub use limit::{Limit, Limited};
+#[cfg(feature = "app")]
 pub use link::{RealtimeMessage, User};
 #[cfg(feature = "app")]
 pub use response::{Created, IntoResponse, Json, NoContent, Response};
@@ -107,9 +111,9 @@ pub mod prelude {
     pub use crate::ws::{Message, Socket, Upgrade};
     pub use crate::{Access, Audit, Camera, Chat, ClaimCodes, Notification, Upload};
     pub use crate::{
-        Body, Channel, Created, Cx, DeviceEvent, Error, Event, Headers, Job, Json, Mqtt, MqttBatch,
-        MqttBatchRaw, MqttRaw, Multipart, NoContent, OrNotFound, Path, Query, RawQuery,
-        RequestInfo, ResponseInfo, Result, Stop,
+        Body, Channel, Created, Cx, DeviceEvent, Error, Event, Headers, Job, Json, Limit, Limited,
+        Mqtt, MqttBatch, MqttBatchRaw, MqttRaw, Multipart, NoContent, OrNotFound, Path, Query,
+        RawQuery, RequestInfo, ResponseInfo, Result, Stop,
     };
     pub use floor_macros::{
         Type, after, background, before, cron, delete, device, event, every, get, job, mqtt, patch,
@@ -195,16 +199,44 @@ macro_rules! __channel_scope {
 /// ```ignore
 /// floor::permissions! {
 ///     visits: { read: [admin, guard], remark: [admin, guard] },
-///     persons: { read: [admin, guard], write: [admin] },
+///     // A user may only on their own; a group admin only on their groups' (see `floor::Limit`).
+///     vehicles: { read: [admin, guard, user(own)], edit: [admin, user(own), "group-admin"(group)] };
+///     group = groups_of,
 /// }
 /// ```
+///
+/// A role whose name isn't a Rust word goes in quotes. `own` is the caller's own user id; any
+/// other limit is an `async fn(Cx) -> Result<Vec<String>>` giving the keys the caller has.
 #[macro_export]
 macro_rules! permissions {
-    ($($res:ident : { $($act:ident : [$($role:ident),* $(,)?]),* $(,)? }),* $(,)?) => {
+    (
+        $($res:ident : { $($act:ident : [$($role:tt $(($($limit:ident),+ $(,)?))?),* $(,)?]),* $(,)? }),* $(,)?
+        $(; $($name:ident = $keys:path),* $(,)?)?
+    ) => {
         pub fn permissions() -> $crate::Permissions {
-            $crate::Permissions::new(&[
-                $($( (concat!(stringify!($res), ":", stringify!($act)), &[$(stringify!($role)),*] as &[&str]) ),*),*
-            ])
+            #[allow(unused_mut)]
+            let mut p = $crate::Permissions::default();
+            $($(
+                p.define(concat!(stringify!($res), ":", stringify!($act)));
+                $(p.allow(
+                    concat!(stringify!($res), ":", stringify!($act)),
+                    $crate::__role!($role),
+                    &[$($(stringify!($limit)),+)?],
+                );)*
+            )*)*
+            $($(p.limit(stringify!($name), $keys);)*)?
+            p
         }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __role {
+    ($role:ident) => {
+        stringify!($role)
+    };
+    ($role:literal) => {
+        $role
     };
 }

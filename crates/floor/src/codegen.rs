@@ -408,6 +408,35 @@ pub fn typescript(app: &App) -> String {
          const allowed: readonly string[] = permissions[permission]\n  \
          return !!user?.roles?.some((r) => allowed.includes(r)) || !!user?.org_permissions?.includes(permission)\n}\n",
     );
+    if app
+        .permissions
+        .entries()
+        .any(|(p, _)| app.permissions.is_limited(p))
+    {
+        out.push_str(
+            "\n/** Roles that have a permission only on some records: `own`, or a limit of the backend's. */\n\
+             export const permissionLimits: { readonly [P in Permission]?: { readonly [role: string]: readonly string[] } } = {\n",
+        );
+        for (p, _) in app.permissions.entries() {
+            if app.permissions.is_limited(p) {
+                let roles: std::collections::BTreeMap<_, _> = app.permissions.limited(p).collect();
+                let _ = writeln!(
+                    out,
+                    "  {p:?}: {},",
+                    serde_json::to_string(&roles).unwrap_or_default()
+                );
+            }
+        }
+        out.push_str(
+            "}\n\n\
+             /** On which records a user has `permission`: `'all'`, the limits they have it inside of (`['own']`), or `[]` for none.\n \
+             *  `can` is true only for `'all'`. The backend checks each record; this is for what to draw. */\n\
+             export function limitOf(user: Parameters<typeof can>[0], permission: Permission): 'all' | readonly string[] {\n  \
+             if (can(user, permission)) return 'all'\n  \
+             const limits = permissionLimits[permission]\n  \
+             return [...new Set(user?.roles?.flatMap((r) => limits?.[r] ?? []) ?? [])]\n}\n",
+        );
+    }
     out
 }
 

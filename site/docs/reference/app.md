@@ -319,8 +319,9 @@ pub struct Permissions { /* private */ }
 |---|---|
 | `Permissions::new(entries: &[(&str, &[&str])]) -> Self` | from `("visits:read", &["admin", "guard"])` pairs |
 | `fn has(&self, perm: &str) -> bool` | whether `perm` is defined |
-| `fn allows(&self, roles: &[String], perm: &str) -> bool` | whether any of `roles` holds `perm` |
-| `fn entries(&self) -> impl Iterator<Item = (&str, &[String])>` | every permission and its roles |
+| `fn allows(&self, roles: &[String], perm: &str) -> bool` | whether any of `roles` holds `perm` on every record |
+| `fn limits(&self, roles: &[String], perm: &str) -> BTreeSet<&str>` | the limits `roles` hold `perm` inside of, when not on every record |
+| `fn entries(&self) -> impl Iterator<Item = (&str, &[String])>` | every permission and the roles that hold it on every record |
 
 ## `floor::run`
 

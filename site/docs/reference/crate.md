@@ -128,6 +128,10 @@ floor::Permissions`, with one permission per `resource:action` (`visits:read`) a
 that hold it. Routes use it with `#[get(can = "visits:read")]`, and handlers with
 `cx.can("visits:read")`.
 
+`user(own)` gives a role the permission only on its own records, and `; group = groups_of` at the
+end says what another limit is: [Limits](/docs/build/realtime-and-permissions#limits-only-their-own-records).
+A role whose name isn't a Rust word goes in quotes (`"group-admin"`).
+
 Write it in `permissions.rs` at the crate root; the build step includes it. A `can` that names
 a permission this file doesn't define stops the backend when it starts, and fails its tests.
 
