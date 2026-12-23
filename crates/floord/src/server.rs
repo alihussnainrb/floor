@@ -214,6 +214,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
                 [h, bare]
             })
             .chain(["localhost".to_owned(), "127.0.0.1".to_owned()])
+            // Super users' tokens work at the admin panel's address only, their AI tools' too.
+            .chain(admin_host.as_ref().map(crate::hosts::AdminHost::host))
             .collect(),
     );
 

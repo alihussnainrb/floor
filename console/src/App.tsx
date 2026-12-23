@@ -36,7 +36,7 @@ import { Gateway } from '@/pages/floor/Gateway'
 import { NewProject } from '@/pages/floor/NewProject'
 import { People } from '@/pages/admin/People'
 import { Resources } from '@/pages/admin/Resources'
-import { AiAllow } from '@/pages/ai/AiAllow'
+import { AiAllow, AiAllowNeedsAccount } from '@/pages/ai/AiAllow'
 import { AiToolPage } from '@/pages/ai/AiToolPage'
 import { AiToolsPage } from '@/pages/ai/AiToolsPage'
 import { CliApprove } from '@/pages/CliApprove'
@@ -99,6 +99,8 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
     return <Navigate to={to} replace state={{ from: location.pathname + location.search }} />
   }
   // A super user's session that hasn't had its second factor yet finishes signing in first.
+  // An AI tool's sign-in waits for an account in a team: say so, rather than drop it.
+  if (token.startsWith('fsu_') && location.pathname === paths.aiAllow) return <AiAllowNeedsAccount />
   if (token.startsWith('fsu_') && !inAdmin(location.pathname)) return <Navigate to={paths.admin} replace />
   return <SignedIn>{children}</SignedIn>
 }

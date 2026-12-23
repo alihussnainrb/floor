@@ -25,6 +25,11 @@ pub struct AdminHost {
 }
 
 impl AdminHost {
+    /// The address without its port, as requests name it.
+    pub fn host(&self) -> String {
+        self.host.to_string()
+    }
+
     /// From `server.admin_url`, which the config has checked is an origin.
     pub fn new(admin_url: &str) -> Self {
         let url = admin_url.trim_end_matches('/');
