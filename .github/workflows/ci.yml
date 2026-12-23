@@ -102,6 +102,18 @@ jobs:
           cd sdk-arduino/tools/idf-check
           idf.py set-target ${{ matrix.target }}
           idf.py build
+      # The project people download: the SDK as the component floor_device in components/.
+      - name: The release's ESP-IDF example
+        if: matrix.target == 'esp32'
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          deploy/package-device-sdks.sh dist c arduino
+          mkdir released
+          unzip -q dist/floor-esp-idf-example-*.zip -d released
+          cd released/floor-esp-idf-example
+          idf.py set-target ${{ matrix.target }}
+          idf.py build
 
   console:
     runs-on: ubuntu-latest
