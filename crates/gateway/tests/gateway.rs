@@ -4,7 +4,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 use axum::Router;
@@ -52,9 +52,18 @@ async fn call(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCo
     )
 }
 
+/// A port for the gateway to listen on. It's let go of here and bound again later, so it's none
+/// that a test running beside this one gets from `127.0.0.1:0`: systems hand those out from
+/// 32768 up.
 fn free_port() -> SocketAddr {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap()
+    static NEXT: AtomicU16 = AtomicU16::new(21000);
+    loop {
+        let addr = SocketAddr::from(([127, 0, 0, 1], NEXT.fetch_add(1, SeqCst)));
+        assert!(addr.port() < 32768, "no free port");
+        if std::net::TcpListener::bind(addr).is_ok() {
+            return addr;
+        }
+    }
 }
 
 /// An upstream that answers with the path and headers it got.
@@ -189,6 +198,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     config.http = Some(ports.http);
     config.https = Some(ports.https);
     config.mqtts = Some(ports.mqtts);
+    config.server_hostname = Some("floor.test".into());
     config.mqtt_upstream = Some(broker);
     config.media_upstream = Some(mediamtx().await);
     config.upstream_timeout = Duration::from_secs(5);
@@ -404,7 +414,8 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     .await;
     assert_eq!(r["healthy"], json!([]));
 
-    // MQTTS: TLS for mqtt.test reaches the broker; another hostname's TLS is cut.
+    // MQTTS: TLS for mqtt.test and for floord's own hostname reaches the broker; another
+    // hostname's TLS is cut.
     let chain: String = sqlx::query_scalar(
         "SELECT chain_pem FROM gateway.certificates WHERE hostname = 'mqtt.test'",
     )
@@ -425,6 +436,15 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
             .await
             .unwrap();
     assert!(mqtts(ports.mqtts, "sl.test", &sl_chain).await.is_err());
+    let floor_chain: String = sqlx::query_scalar(
+        "SELECT chain_pem FROM gateway.certificates WHERE hostname = 'floor.test'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    mqtts(ports.mqtts, "floor.test", &floor_chain)
+        .await
+        .unwrap();
 
     // The access log and overview.
     let (_, recent) = call(

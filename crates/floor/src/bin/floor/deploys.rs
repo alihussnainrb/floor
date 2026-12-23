@@ -47,7 +47,7 @@ pub struct BuildArgs {
 
 #[derive(Args)]
 pub struct DeployArgs {
-    /// A `.floor` file to ship as it is (`floor deploy sac-1.5.0+3f2c1ab.floor`); else the
+    /// A `.floor` file to ship as it is (`floor deploy gates-1.5.0+3f2c1ab.floor`); else the
     /// targets to build from floor.toml (default: all of them).
     #[command(flatten)]
     pub build: BuildArgs,
@@ -71,7 +71,7 @@ pub struct BuildEnvArgs {
 #[serde(deny_unknown_fields)]
 struct Manifest {
     project: String,
-    /// The release's version (`sac-<version>+<commit>.floor`); else the backend crate's.
+    /// The release's version (`gates-<version>+<commit>.floor`); else the backend crate's.
     version: Option<String>,
     #[serde(default)]
     sites: Vec<SiteSpec>,
@@ -105,9 +105,10 @@ struct AppSpec {
     build: Option<String>,
     /// The built app (a binary, or a bundle with its runtime), relative to floor.toml.
     dir: PathBuf,
-    /// Run in that folder with `sh -c`, e.g. `./sac-api`.
+    /// Run in that folder with `sh -c`, e.g. `./gates-api`.
     run: String,
-    /// `sac.example.com`, or `sac.example.com/api` to mount it under a path.
+    /// `gates.example.com`, or `gates.example.com/api` to mount it under a path. `/api` alone, or
+    /// nothing, is the project's own address.
     hostname: Option<String>,
     health: Option<String>,
     memory_mb: Option<i32>,
@@ -126,7 +127,9 @@ struct AppSpec {
 struct BackendSpec {
     #[serde(default = "api")]
     name: String,
-    /// Where it answers: `access-control.example.com/api` (the dashboard keeps the rest).
+    /// Where it answers: the path, on the project's own address (`/api`, the default, leaves the
+    /// rest to a dashboard), or on one of its hostnames (`access-control.example.com/api`).
+    #[serde(default = "api_path")]
     mount: String,
     /// Default `cargo build --release --locked`.
     build: Option<String>,
@@ -143,6 +146,10 @@ struct BackendSpec {
 
 fn api() -> String {
     "api".into()
+}
+
+fn api_path() -> String {
+    "/api".into()
 }
 
 /// What's being deployed, from GitHub Actions' environment or git.
@@ -733,34 +740,17 @@ pub enum DeploymentsCmd {
         target: Option<String>,
     },
     /// One deployment and its log.
-    Show {
-        project: String,
-        id: uuid::Uuid,
-    },
+    Show { project: String, id: uuid::Uuid },
     /// Copy a ready preview to production.
-    Promote {
-        project: String,
-        id: uuid::Uuid,
-    },
+    Promote { project: String, id: uuid::Uuid },
     /// Serve an earlier ready deployment again.
-    Rollback {
-        project: String,
-        id: uuid::Uuid,
-    },
+    Rollback { project: String, id: uuid::Uuid },
     /// Remove a pull request's previews (CI does this when the PR closes).
-    RemovePreview {
-        project: String,
-        pr: i32,
-    },
+    RemovePreview { project: String, pr: i32 },
     /// Stop serving a target everywhere (its history stays).
-    Retire {
-        project: String,
-        target: String,
-    },
+    Retire { project: String, target: String },
     /// GitHub repositories that deploy to a project.
-    Repos {
-        project: Option<String>,
-    },
+    Repos { project: Option<String> },
     /// Let a repository's GitHub Actions deploy to a project.
     Link {
         project: String,
@@ -768,18 +758,16 @@ pub enum DeploymentsCmd {
         #[arg(long, default_value = "main")]
         branch: String,
     },
-    Unlink {
-        project: String,
-        repository: String,
-    },
+    /// Stop a repository from deploying this project. What it deployed keeps running.
+    Unlink { project: String, repository: String },
     /// Variables apps get, per environment.
-    Vars {
-        project: String,
-    },
+    Vars { project: String },
+    /// Set a variable; apps get it on their next deploy. Without a value it's asked for (or read
+    /// from stdin), which keeps a secret out of shell history.
     SetVar {
         project: String,
         name: String,
-        value: String,
+        value: Option<String>,
         /// production, preview or all.
         #[arg(long, default_value = "all")]
         env: String,
@@ -787,6 +775,7 @@ pub enum DeploymentsCmd {
         #[arg(long)]
         secret: bool,
     },
+    /// Remove a variable; apps lose it on their next deploy.
     RmVar {
         project: String,
         name: String,
@@ -864,14 +853,14 @@ fn env_name(e: DeployEnvironment, pr: Option<i32>) -> String {
 pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         DeploymentsCmd::List { project, target } => {
-            let mut path = match &project {
-                Some(p) => format!("/v1/projects/{p}/deployments?limit=50"),
-                None => "/v1/admin/deployments?limit=50".into(),
-            };
+            let mut of = "deployments?limit=50".to_owned();
             if let Some(t) = &target {
-                path.push_str(&format!("&target={t}"));
+                of.push_str(&format!("&target={t}"));
             }
-            let list: Vec<Deployment> = client.get(&path).await?;
+            let mut list: Vec<Deployment> = client
+                .rows(project.as_deref(), &format!("/v1/admin/{of}"), &of)
+                .await?;
+            list.sort_by_key(|d| std::cmp::Reverse(d.created_at));
             if json {
                 return print_json(&list);
             }
@@ -970,11 +959,9 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
             println!("{target} stopped in {} environment(s)", r["stopped"]);
         }
         DeploymentsCmd::Repos { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/repos"),
-                None => "/v1/admin/repos".into(),
-            };
-            let list: Vec<LinkedRepo> = client.get(&path).await?;
+            let list: Vec<LinkedRepo> = client
+                .rows(project.as_deref(), "/v1/admin/repos", "repos")
+                .await?;
             if json {
                 return print_json(&list);
             }
@@ -1049,6 +1036,16 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
             env,
             secret,
         } => {
+            let value = match value {
+                Some(value) => value,
+                None => {
+                    let typed = crate::read_secret(&format!("Value of {name}: "))?;
+                    if typed.is_empty() {
+                        bail!("no value given for {name}");
+                    }
+                    typed
+                }
+            };
             let v: DeployVariable = client
                 .call(
                     Method::PUT,

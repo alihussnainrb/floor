@@ -36,6 +36,7 @@ GET /v1/projects/{slug}/logs?query=…     # one project's lines (its team may r
 GET /v1/projects/{slug}/logs/hits?…
 ```
 
+- **In a terminal:** `floor logs sl 'timed out' --level error --since 6h --follow`.
 - **Queries** are terms, and every one must match:
   - `timeout` or `"timed out"`: the message contains it (in any case);
   - `field:value`: a field equals it (in any case). The fields are `level`, `source`, `unit`,
@@ -69,7 +70,7 @@ far as the metrics are kept. Floor's own series:
 | `floor_http_request_duration_seconds` | route | The API's latency (a histogram) |
 | `floor_gateway_requests_total`, `floor_gateway_request_duration_seconds` | | The gateway |
 | `floor_ai_requests_total`, `floor_ai_tokens_total` | | AI |
-| `floor_device_last_seen_timestamp_seconds` | project, device, kind | When an approved device last sent anything |
+| `floor_device_last_seen_timestamp_seconds` | project, device, kind | When an approved device last sent anything, later by any time floord was away since (below) |
 | `floor_devices` | project, state (`online`/`offline`) | Approved devices |
 | `floor_whatsapp_number_connected` | project, number, label, status | 1 while a linked WhatsApp number ([whatsapp.md](whatsapp.md)) has its session |
 | `floor_camera_bitrate_kbps` | project, camera | Publishing cameras |
@@ -131,6 +132,10 @@ fires, no false resolves. Rules that ship with Floor (turn them off; they can't 
     SMS and email providers, with email for critical alerts only by default;
   - sends `alert.fired` / `alert.resolved` webhooks to the project in the series' `project`
     label (rules with `notify_webhook`).
+- **After an update or an outage of Floor itself:** no device could report while floord was
+  stopped, so that time doesn't count as silence. A device it heard from just before gets the
+  rule's usual 15 minutes to come back, and one that was already offline stays offline. A
+  sampling more than 2 minutes after the one before it is how floord knows it was away.
 - **Acknowledge and silence:** acknowledging records who is on it. Silencing (1 minute to 1 week)
   stops the messages but still shows the alert.
 
@@ -141,6 +146,7 @@ DELETE /v1/admin/alerts/rules/{name}
 POST   /v1/admin/alerts/{id}/acknowledge
 POST   /v1/admin/alerts/{id}/silence           {"minutes": 60}
 GET    /v1/projects/{slug}/alerts        # its alerts and the rules, without the recipients
+                                         # `recent` lists the newest 50 of `recent_total`
 ```
 
 If Floor itself is down, nothing inside it can say so: point an outside uptime check at

@@ -484,6 +484,7 @@ async fn sites_environments_and_rollback(db: PgPool) {
             name: "staging".into(),
             hostnames: None,
         },
+        None,
     )
     .await
     .unwrap();
@@ -669,13 +670,23 @@ async fn sites_environments_and_rollback(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = call(
-        &app,
-        Method::PUT,
-        &format!("/v1/projects/{slug}/deploy-variables/all/PORT"),
-        ADMIN,
-        Some(json!({"value": "1"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // Floor sets some itself; a project's own service client and log filter are its to set.
+    for (name, expected) in [
+        ("PORT", StatusCode::UNPROCESSABLE_ENTITY),
+        ("FLOOR_URL", StatusCode::UNPROCESSABLE_ENTITY),
+        ("FLOOR_LINK_TOKEN", StatusCode::UNPROCESSABLE_ENTITY),
+        ("FLOOR_CLIENT_ID", StatusCode::OK),
+        ("FLOOR_CLIENT_SECRET", StatusCode::OK),
+        ("FLOOR_LOG", StatusCode::OK),
+    ] {
+        let (status, body) = call(
+            &app,
+            Method::PUT,
+            &format!("/v1/projects/{slug}/deploy-variables/all/{name}"),
+            ADMIN,
+            Some(json!({"value": "1"})),
+        )
+        .await;
+        assert_eq!(status, expected, "{name}: {body}");
+    }
 }

@@ -306,7 +306,7 @@ impl App {
         ));
     }
 
-    /// A cron schedule (`#[cron("0 2 * * *")]`), read in `timezone` (Asia/Karachi when `None`).
+    /// A cron schedule (`#[cron("0 2 * * *")]`), read in `timezone` (the project's when `None`).
     /// Its runs come as jobs, so one that falls during a deploy runs on the new version.
     pub fn cron<H: TickHandler>(
         &mut self,

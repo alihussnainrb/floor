@@ -51,16 +51,90 @@ memory_mb = 128
 - **Addresses:** a hostname (`sac.example.com`), or a hostname and a path for an app or backend
   mounted under it (`sac.example.com/api`). The app sees the whole path (`/api/visits`). A site
   serves a whole hostname.
+- **Without a hostname** (`mount = "/api"`, the default; a site or app with no `hostname`), a
+  target answers at the project's own address: where it serves already, else the project's
+  [address on Floor's domain](#project-addresses), else the only hostname the project has. With
+  several, the deploy fails and lists them: name one.
 - **SPA fallback:** with `spa = true`, an unknown path gets `index.html` only when the client
   asks for HTML (a browser's `Accept: text/html`); a `fetch`, a script or a device gets a JSON
   404 (`{"error":"not_found"}`), never a 200 of HTML that breaks its parser. Paths an app or
   backend is mounted on under the same hostname (`/api`), and `spa_exclude` (up to 32
   prefixes, whole segments), always 404 from the site.
 - **Environments:** floor.toml names production's addresses; staging serves the same targets at
-  `staging.<hostname>`.
+  `staging.<hostname>`, or on Floor's domain at `<project>-staging.<domain>`.
 - **Apps on Bun or Node:** compile them to one file (`bun build --compile`) or ship the runtime
   in `dir`. An app runs as its own user with the system read-only, so it can't use what's
   installed on the server.
+
+## Project addresses
+
+With `[deploys] projects_domain` set, every project answers at `<project>.<domain>` from the
+moment it's made, and each environment at `<project>-<environment>.<domain>`. A customer can't
+add a hostname (nothing proves it's theirs), so without this a new customer has nowhere to
+deploy to until a super admin gives their project one. It's off until it's set.
+
+```toml
+[deploys]
+projects_domain = "floor-apps.example"
+
+[gateway.acme.dns]                  # one certificate for *.floor-apps.example
+provider = "cloudflare"
+api_token = "…"
+```
+
+To turn it on:
+
+1. **Pick a domain apart from Floor's own.** Projects are other people's pages. On Floor's domain
+   one could take a name that passes for Floor, or set cookies Floor's console gets. floord
+   refuses to start with `server.public_url`'s or `admin_url`'s hostname, anything under them, or
+   a domain above them, and warns about a neighbour (`projects.example.com` beside
+   `floor.example.com`). While every project is yours, see
+   [sharing Floor's domain](#sharing-floors-domain).
+2. **Point `*.<domain>` at the server** and give floord DNS access for the certificate
+   ([gateway.md](gateway.md#certificates)). Without `[gateway.acme.dns]` each address gets a
+   certificate of its own once something is deployed to it, and Let's Encrypt limits how many a
+   domain gets in a week.
+3. **Before customers use it, get the domain on the
+   [Public Suffix List](https://publicsuffix.org/submit/).** Until browsers know it, a page at
+   `a.<domain>` can set a cookie for `<domain>` that they then send to every other project there:
+   enough to put someone in another session, or to make their requests too large to answer.
+   Browsers can take months to pick the list up, so apps should also name their session cookies
+   `__Host-…`, which no other hostname can set.
+
+### Sharing Floor's domain
+
+While every project on this Floor belongs to people you trust, `trusted_projects = true` lets
+projects use the domain Floor itself is under: `gate.example.com` beside a Floor at
+`app.example.com`.
+
+```toml
+[deploys]
+projects_domain = "example.com"
+trusted_projects = true
+```
+
+- **DNS:** point `*.example.com` at the server. Names with a record of their own (`www`, the
+  website) keep it. DNS access for floord can wait: without `[gateway.acme.dns]` each address gets
+  its own certificate, and Let's Encrypt gives a domain 50 new ones a week.
+- **What stays Floor's:** its own hostnames and anything under them, the names on them (no project
+  gets the address `app.example.com`), the names that pass for Floor's, and its sign-in cookie,
+  which no other hostname can set. floord refuses to start when `[sign_in] passkey_rp_id` is a
+  domain projects share.
+- **What doesn't:** a project's page can still set cookies for `example.com`, and browsers treat
+  its requests to Floor as coming from the same site. So before strangers sign up, give projects a
+  domain of their own and take `trusted_projects` out. Hostnames that projects already have keep
+  working, as long as the DNS record stays.
+
+What to know about addresses:
+
+- **Projects from before it was set** have no address yet. They get it with their first deploy
+  that names no hostname, or when it's added in Settings › General.
+- **Customers may drop their project's address and take it back,** but no other name on the
+  domain. Names that pass for Floor's (`login`, `billing`, `support`) and `xn--` ones, which show
+  in other letters, are refused when a customer makes a project.
+- **A deleted project's name stays with its team,** so nobody else gets its address.
+- **Changing the domain** moves nothing: projects keep the hostnames they have, so keep the old
+  one's DNS and certificate until nothing serves there.
 
 ## The release file
 
@@ -91,7 +165,8 @@ floor build-env                               # Floor's variables for a build st
 ## Setting a repo up
 
 1. Add the production hostnames to the project: its Settings › General, or
-   `floor projects update`.
+   `floor projects update`. One with an [address on Floor's domain](#project-addresses) can deploy
+   without any.
 2. Link the repo to the project, with the branch that deploys production:
    ```bash
    floor deployments link sac acme/access-control --branch main
@@ -116,7 +191,7 @@ floor build-env                               # Floor's variables for a build st
      floor:
        uses: alihussnainrb/floor/.github/workflows/floor-deploy.yml@main
        with:
-         floor-url: https://usefloor.dev
+         floor-url: https://app.usefloor.dev
          bun: true
    ```
 6. **The floor CLI:** the workflow installs it from Floor itself (`floor-url`'s `/install.sh`,
@@ -148,8 +223,8 @@ and run it again to upgrade; see the [README](../README.md#install-the-floor-cli
 Apps get their environment's variables as environment variables, plus:
 - `PORT`, the port it must listen on, on 127.0.0.1 or every address: its own for as long as it
   serves, from 20000 to 29999. It may listen on no other port of that range;
-- `FLOOR_PROJECT` (e.g. `sac-staging`), `FLOOR_ENVIRONMENT` (`production`, `staging`) and
-  `FLOOR_DEPLOYMENT`;
+- `FLOOR_URL` (Floor's API), `FLOOR_PROJECT` (e.g. `sac-staging`), `FLOOR_ENVIRONMENT`
+  (`production`, `staging`) and `FLOOR_DEPLOYMENT`;
 - `DATABASE_URL`, when the project has a database (unless a variable sets it);
 - `FLOOR_CACHE_URL` (and `REDIS_URL`, unless a variable sets it) and `FLOOR_CACHE_PREFIX`, when
   the project has a cache: its own Valkey user, limited to keys under the prefix;
@@ -190,9 +265,11 @@ app it finds on another's port, and that app's deployment log says so.
 - **Its branch:** each environment is linked to one branch of the repository, and a push to that
   branch deploys it. A branch deploys one environment only.
 - **Its addresses:** made with the environment, each of the project's addresses as
-  `<environment>.<address>` (`staging.dashboard.street-lights.example.com`). floor.toml names
-  production's addresses; in an environment each target is served at its own instead. Point the
-  DNS at the server, and the gateway gets the certificates.
+  `<environment>.<address>` (`staging.dashboard.street-lights.example.com`), and
+  `sl-staging.<domain>` on Floor's domain when it has one for
+  [project addresses](#project-addresses). floor.toml names production's addresses; in an
+  environment each target is served at its own instead. Point the DNS of your own hostnames at
+  the server, and the gateway gets the certificates.
 - **What it costs:** an environment runs only what it deploys: its apps. Delete one you don't need (delete its database and cache first).
 - **Deleting the project:** its environments go first.
 
@@ -238,7 +315,7 @@ Reporting is best effort: GitHub being down never fails a deploy.
 
 **Setting it up (once):** in your GitHub organization's settings, make a GitHub App:
 
-1. **Webhook:** URL `https://usefloor.dev/v1/github/webhook`, with a random secret.
+1. **Webhook:** URL `https://app.usefloor.dev/v1/github/webhook`, with a random secret.
 2. **Permissions:**
    - Checks: write;
    - Deployments: write;
@@ -277,7 +354,7 @@ page says how to add it and takes a typed `owner/name` instead.
 
 ```bash
 floor deployments set-var sl API_URL https://api.street-lights.example.com --env production
-floor deployments set-var sl DB_PASSWORD … --env production --secret
+floor deployments set-var sl DB_PASSWORD --env production --secret   # asks for it, or reads stdin
 floor deployments vars sl
 ```
 
@@ -286,6 +363,10 @@ floor deployments vars sl
   `preview` and `all` remain for the old previews; set `all` or `production`.)
 - **Storage:** values are sealed under the master key. Secret ones are never shown again.
 - **When they apply:** on an app's next deploy.
+- **Names:** `PORT` and names that start with `FLOOR_` are Floor's own, except a
+  project's own settings: `FLOOR_CLIENT_ID` and `FLOOR_CLIENT_SECRET`, the service client an app
+  calls Floor's API with ([data.md](data.md)), and the framework's `FLOOR_LOG`,
+  `FLOOR_LOG_FORMAT` and `FLOOR_DB_POOL` ([framework.md](framework.md)).
 
 ## Configuration
 
@@ -295,7 +376,8 @@ scheme = "https"
 apps = true                                # run apps (systemd, or child processes on a laptop)
 # apps_dir = "apps"                        # each release's app files, under floord's folder
 # releases_dir = "releases"                # the .floor files kept per project
-github_audience = "https://usefloor.dev"   # default server.public_url
+# projects_domain = "floor-apps.example"   # every project answers at <project>.<domain>
+github_audience = "https://app.usefloor.dev"   # default server.public_url
 # team_apps = 3                            # what one customer team's apps may take together
 # team_memory_mb = 1024
 # team_cpu = 2.0

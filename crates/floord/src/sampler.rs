@@ -47,10 +47,18 @@ async fn sample(src: &Sources) -> String {
 
     match floor_devices::registry::list(&src.db, None, Some("active")).await {
         Ok(devices) => {
+            // Coming back from an update or an outage, floord hasn't heard from anyone for as long
+            // as it was away. Counting that as silence would report the whole fleet offline.
+            let away = src
+                .ops
+                .tsdb
+                .away(time::OffsetDateTime::now_utc())
+                .await
+                .unwrap_or_default();
             help(
                 &mut out,
                 "floor_device_last_seen_timestamp_seconds",
-                "When an approved device last reported (unix seconds).",
+                "When an approved device last reported (unix seconds), later by any time floord was away since.",
             );
             for d in devices.iter().filter(|d| d.status == DeviceStatus::Active) {
                 if let Some(t) = d.last_seen_at {
@@ -62,7 +70,7 @@ async fn sample(src: &Sources) -> String {
                             ("device", &d.hardware_id),
                             ("kind", &d.kind),
                         ],
-                        t.unix_timestamp() as f64,
+                        floor_ops::tsdb::heard_since(t, &away).unix_timestamp() as f64,
                     );
                 }
             }

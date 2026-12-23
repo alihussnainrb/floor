@@ -14,7 +14,7 @@ use reqwest::Method;
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
@@ -63,8 +63,8 @@ pub enum MessagesCmd {
     },
     /// The message log, newest first.
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
         /// queued, sent, delivered or failed.
         #[arg(long)]
         status: Option<String>,
@@ -77,21 +77,20 @@ pub enum MessagesCmd {
     Retry { id: String },
     /// Counts by status over 30 days.
     Stats {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
 }
 
 #[derive(Subcommand)]
 pub enum TemplatesCmd {
+    /// The project's message templates.
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
-    Show {
-        project: String,
-        name: String,
-    },
+    /// One template, in every language it has.
+    Show { project: String, name: String },
     /// Create a template or save its next version from a JSON file:
     /// {"channel": "email", "content": {"en": {"subject", "text", "html"}, "ur": {…}},
     ///  "variables": [{"name", "required", "sample"}]}
@@ -110,10 +109,8 @@ pub enum TemplatesCmd {
         #[arg(long)]
         lang: Option<String>,
     },
-    Delete {
-        project: String,
-        name: String,
-    },
+    /// Delete a template.
+    Delete { project: String, name: String },
 }
 
 #[derive(Subcommand)]
@@ -128,12 +125,9 @@ pub enum EmailCmd {
         project: Option<String>,
     },
     /// Check a domain's SPF, DKIM and DMARC records now.
-    CheckDomain {
-        domain: String,
-    },
-    RemoveDomain {
-        domain: String,
-    },
+    CheckDomain { domain: String },
+    /// Remove a sending domain.
+    RemoveDomain { domain: String },
     /// Add a From address on one of the sending domains.
     AddSender {
         address: String,
@@ -142,19 +136,18 @@ pub enum EmailCmd {
         #[arg(long)]
         project: Option<String>,
     },
-    RemoveSender {
-        address: String,
-    },
+    /// Remove a sender address.
+    RemoveSender { address: String },
     /// Addresses Floor won't send to.
     Suppressions,
+    /// Stop sending to an address.
     Suppress {
         address: String,
         #[arg(long, default_value = "")]
         detail: String,
     },
-    Unsuppress {
-        address: String,
-    },
+    /// Send to an address again.
+    Unsuppress { address: String },
 }
 
 fn parse_var(s: &str) -> Result<(String, String), String> {
@@ -279,21 +272,23 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             status,
             limit,
         } => {
-            let mut path = format!("/v1/admin/messages?limit={limit}");
-            if let Some(p) = &project {
-                path.push_str(&format!("&project={p}"));
-            }
+            let mut of = format!("messages?limit={limit}");
             if let Some(s) = &status {
-                path.push_str(&format!("&status={s}"));
+                of.push_str(&format!("&status={s}"));
             }
-            let list: Vec<Message> = client.get(&path).await?;
+            let mut list: Vec<Message> = client
+                .rows(project.slug(), &format!("/v1/admin/{of}"), &of)
+                .await?;
+            // Several projects' messages come one project after another.
+            list.sort_by_key(|m| std::cmp::Reverse(m.created_at));
+            list.truncate(limit as usize);
             if json {
                 return print_json(&list);
             }
             message_rows(&list);
         }
         MessagesCmd::Show { id } => {
-            let d: MessageDetail = client.get(&format!("/v1/admin/messages/{id}")).await?;
+            let (_, d): (_, MessageDetail) = client.find(&format!("messages/{id}")).await?;
             if json {
                 return print_json(&d);
             }
@@ -331,17 +326,22 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             println!("\n{}", d.text);
         }
         MessagesCmd::Retry { id } => {
-            let m: Message = client
-                .post_empty(&format!("/v1/admin/messages/{id}/retry"))
-                .await?;
+            let (path, _): (_, MessageDetail) = client.find(&format!("messages/{id}")).await?;
+            let m: Message = client.post_empty(&format!("{path}/retry")).await?;
             println!("{} queued again", m.id);
         }
         MessagesCmd::Stats { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/admin/messages/stats?project={p}"),
-                None => "/v1/admin/messages/stats".into(),
+            let all: Option<MessageStats> = match project.slug() {
+                Some(p) => Some(
+                    client
+                        .get(&format!("/v1/projects/{p}/messages/stats"))
+                        .await?,
+                ),
+                None => client.wide("/v1/admin/messages/stats").await?,
             };
-            let s: MessageStats = client.get(&path).await?;
+            let Some(s) = all else {
+                bail!("say which project: floor messages stats --project <project>");
+            };
             if json {
                 return print_json(&s);
             }
@@ -357,11 +357,9 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
 pub async fn templates(client: &Client, cmd: TemplatesCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         TemplatesCmd::List { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/templates"),
-                None => "/v1/admin/templates".into(),
-            };
-            let list: Vec<Template> = client.get(&path).await?;
+            let list: Vec<Template> = client
+                .rows(project.slug(), "/v1/admin/templates", "templates")
+                .await?;
             if json {
                 return print_json(&list);
             }

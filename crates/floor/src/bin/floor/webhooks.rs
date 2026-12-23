@@ -19,15 +19,15 @@ use serde_json::Value;
 use sha2::Sha256;
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
 pub enum WebhooksCmd {
     /// Endpoints of one project (or every project).
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// Add an endpoint; prints its signing secret once.
     Add {
@@ -54,24 +54,16 @@ pub enum WebhooksCmd {
         #[arg(long, action = clap::ArgAction::Set)]
         enabled: Option<bool>,
     },
-    Remove {
-        project: String,
-        id: String,
-    },
+    /// Remove an endpoint. Nothing more is sent to it.
+    Remove { project: String, id: String },
     /// A new signing secret; the old one stops working at once.
-    RotateSecret {
-        project: String,
-        id: String,
-    },
+    RotateSecret { project: String, id: String },
     /// Send a webhook.test event to one endpoint.
-    Test {
-        project: String,
-        id: String,
-    },
+    Test { project: String, id: String },
     /// The delivery log, newest first.
     Deliveries {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
         /// pending, delivered, retrying or failed.
         #[arg(long)]
         status: Option<String>,
@@ -79,15 +71,9 @@ pub enum WebhooksCmd {
         limit: i64,
     },
     /// One delivery: what was sent and what came back.
-    Delivery {
-        project: String,
-        id: String,
-    },
+    Delivery { project: String, id: String },
     /// Queue a delivery again with fresh attempts.
-    Redeliver {
-        project: String,
-        id: String,
-    },
+    Redeliver { project: String, id: String },
     /// Queue every failed delivery again (of one project, or all).
     RedeliverFailed {
         #[arg(long)]
@@ -126,11 +112,9 @@ fn print_secret(s: &WebhookSecret) {
 pub async fn webhooks(client: &Client, cmd: WebhooksCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         WebhooksCmd::List { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/webhooks"),
-                None => "/v1/admin/webhooks".into(),
-            };
-            let list: Vec<WebhookEndpoint> = client.get(&path).await?;
+            let list: Vec<WebhookEndpoint> = client
+                .rows(project.slug(), "/v1/admin/webhooks", "webhooks")
+                .await?;
             if json {
                 return print_json(&list);
             }
@@ -244,14 +228,17 @@ pub async fn webhooks(client: &Client, cmd: WebhooksCmd, json: bool) -> anyhow::
             status,
             limit,
         } => {
-            let mut path = match &project {
-                Some(p) => format!("/v1/projects/{p}/webhook-deliveries?limit={limit}"),
-                None => format!("/v1/admin/webhooks/deliveries?limit={limit}"),
-            };
+            let mut query = format!("limit={limit}");
             if let Some(s) = &status {
-                path.push_str(&format!("&status={s}"));
+                query.push_str(&format!("&status={s}"));
             }
-            let list: Vec<WebhookDelivery> = client.get(&path).await?;
+            let list: Vec<WebhookDelivery> = client
+                .rows(
+                    project.slug(),
+                    &format!("/v1/admin/webhooks/deliveries?{query}"),
+                    &format!("webhook-deliveries?{query}"),
+                )
+                .await?;
             if json {
                 return print_json(&list);
             }

@@ -291,6 +291,57 @@ async fn audit_and_alerts(db: PgPool) {
     assert_eq!(actors, json!(["admin token"]));
 }
 
+/// A project's page has its own alerts, however many another project has at the same time.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_noisy_neighbour_hides_nothing(db: PgPool) {
+    let ops = OpsState::new(db.clone(), OpsConfig::default()).unwrap();
+    let app = Router::new()
+        .nest("/v1", floor_ops::http::operator_router(ops.clone()))
+        .nest("/v1/admin", floor_ops::http::admin_router(ops));
+    for slug in ["quiet", "noisy"] {
+        sqlx::query("INSERT INTO core.projects (id, slug, name) VALUES ($1, $2, $2)")
+            .bind(uuid::Uuid::now_v7())
+            .bind(slug)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    // One resolved an hour ago in the quiet project; two hundred since in the noisy one.
+    for (project, count, minutes) in [("quiet", 1, 60), ("noisy", 200, 5)] {
+        sqlx::query(
+            "INSERT INTO ops.alerts
+                 (id, rule_id, fingerprint, labels, state, started_at, fired_at, resolved_at, last_seen_at)
+             SELECT gen_random_uuid(), (SELECT id FROM ops.alert_rules ORDER BY name LIMIT 1),
+                    $1 || n, jsonb_build_object('project', $1), 'resolved',
+                    now() - interval '2 hours', now() - interval '2 hours',
+                    now() - make_interval(mins => $3), now()
+               FROM generate_series(1, $2) n",
+        )
+        .bind(project)
+        .bind(count)
+        .bind(minutes)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    let recent = |path: &'static str| {
+        let app = app.clone();
+        async move {
+            let (status, o) = call(&app, Method::GET, path, None).await;
+            assert_eq!(status, StatusCode::OK, "{o}");
+            let listed = o["recent"].as_array().unwrap().clone();
+            (listed, o["recent_total"].as_i64().unwrap())
+        }
+    };
+    let (quiet, total) = recent("/v1/projects/quiet/alerts").await;
+    assert_eq!((quiet.len(), total), (1, 1));
+    assert_eq!(quiet[0]["labels"]["project"], "quiet");
+    let (noisy, total) = recent("/v1/projects/noisy/alerts").await;
+    assert_eq!((noisy.len(), total), (50, 200));
+    let (all, total) = recent("/v1/admin/alerts").await;
+    assert_eq!((all.len(), total), (50, 201));
+}
+
 /// What a handler notes overrides what the route says, and root routers (the registries)
 /// keep their own paths.
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -556,4 +607,36 @@ async fn customers_see_only_their_projects_alerts(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{a}");
     assert!(a["acknowledged_by"].as_str().unwrap().contains('@'), "{a}");
+}
+
+/// An update or an outage of floord's own: the time it was away is remembered across restarts.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn time_away_is_remembered(db: PgPool) {
+    let config = || OpsConfig {
+        metrics_days: 7,
+        ..OpsConfig::default()
+    };
+    // Postgres keeps microseconds.
+    let now = time::OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .unwrap();
+    let ago = |m: i64| now - time::Duration::minutes(m);
+    let points = || floor_ops::tsdb::parse_exposition("floor_up 1\n");
+
+    let ops = OpsState::new(db.clone(), config()).unwrap();
+    assert_eq!(ops.tsdb.away(now).await.unwrap(), []);
+    for m in [241, 240] {
+        ops.tsdb.record(ago(m), points()).await.unwrap();
+    }
+
+    // Back after four hours, before and after the first sampling.
+    let ops = OpsState::new(db.clone(), config()).unwrap();
+    let away = [(ago(240), ago(1))];
+    assert_eq!(ops.tsdb.away(ago(1)).await.unwrap(), away);
+    ops.tsdb.record(ago(1), points()).await.unwrap();
+    assert_eq!(ops.tsdb.away(now).await.unwrap(), away);
+
+    // And after another, quick restart.
+    let ops = OpsState::new(db, config()).unwrap();
+    assert_eq!(ops.tsdb.away(now).await.unwrap(), away);
 }

@@ -6,13 +6,13 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
-use axum::{Json, Router, middleware};
+use axum::{Extension, Json, Router, middleware};
 use floor::api::{Health, HealthCheck, HealthStatus};
 use floor_core::CoreState;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
-use tower::ServiceBuilder;
+use tower::{ServiceBuilder, ServiceExt};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
@@ -51,6 +51,8 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 pub struct AppParts {
     pub core: CoreState,
+    /// Where projects get addresses of their own (`deploys.projects_domain`).
+    pub projects_domain: Option<floor_core::ProjectsDomain>,
     pub identity: IdentityState,
     pub data: DataState,
     pub jobs: JobsState,
@@ -129,7 +131,12 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             require_superuser,
         ));
     // Projects' and teams' routes: their people, and super users.
-    let v1 = floor_core::http::router(parts.core)
+    let projects = floor_core::http::router(parts.core);
+    let projects = match parts.projects_domain {
+        Some(domain) => projects.layer(Extension(domain)),
+        None => projects,
+    };
+    let v1 = projects
         .merge(floor_identity::http::operator_router(identity.clone()))
         .merge(floor_auth::admin::operator_router(parts.auth.clone()))
         .merge(floor_devices::http::operator_router(identity.clone()))
@@ -245,6 +252,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .route("/readyz", get(readyz).with_state(db))
         .nest("/v1", v1)
         .route_layer(middleware::from_fn(telemetry::track_http));
+    // MCP and the assistant speak their own protocols, but answer refusals in JSON as well.
+    let router = router.layer(middleware::map_response(floor_core::json_refusals));
 
     // The console is a single-page app: unknown paths get index.html so client-side routes
     // (e.g. /projects/sl) survive a reload.
@@ -316,42 +325,64 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
                 // Extractors read at most this; a route can allow more (deploy uploads).
                 .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES)),
         );
-    // Outermost, so a browser's preflight is answered before auth sees it. Tokens go in the
-    // Authorization header, never cookies, so credentials aren't allowed. The early-access form
-    // may post from anywhere: the landing page can live on another host.
-    let origins: Vec<HeaderValue> = cors_origins
+    cross_origin(router, &cors_origins)
+}
+
+/// Lets browsers on `origins` (`server.cors_origins`) call the API from their own pages, and
+/// browsers anywhere call what's [`open_to_any_origin`]. Outermost, so a preflight is answered
+/// before auth sees it. Tokens go in the Authorization header, never cookies, so credentials
+/// aren't allowed.
+fn cross_origin(router: Router, origins: &[String]) -> Router {
+    let origins: Vec<HeaderValue> = origins
         .iter()
         .filter_map(|o| HeaderValue::from_str(o).ok())
         .collect();
-    router.layer(
-        tower_http::cors::CorsLayer::new()
-            .allow_origin(tower_http::cors::AllowOrigin::predicate(
-                move |origin: &HeaderValue, parts: &axum::http::request::Parts| {
-                    origins.contains(origin) || open_to_any_origin(parts.uri.path())
-                },
-            ))
-            .allow_methods(tower_http::cors::Any)
-            .allow_headers([
-                AUTHORIZATION,
-                header::CONTENT_TYPE,
-                HeaderName::from_static("x-request-id"),
-            ])
-            .expose_headers([
-                HeaderName::from_static("x-request-id"),
-                HeaderName::from_static("x-floor-expires-at"),
-                header::RETRY_AFTER,
-            ])
-            .max_age(Duration::from_secs(3600)),
-    )
+    let cors = tower_http::cors::CorsLayer::new()
+        .allow_origin(tower_http::cors::AllowOrigin::predicate(
+            move |origin: &HeaderValue, parts: &axum::http::request::Parts| {
+                origins.contains(origin) || open_to_any_origin(parts.uri.path())
+            },
+        ))
+        .allow_methods(tower_http::cors::Any)
+        .allow_headers([
+            AUTHORIZATION,
+            header::CONTENT_TYPE,
+            HeaderName::from_static("x-request-id"),
+        ])
+        .expose_headers([
+            HeaderName::from_static("x-request-id"),
+            HeaderName::from_static("x-floor-expires-at"),
+            header::RETRY_AFTER,
+        ])
+        .max_age(Duration::from_secs(3600));
+    // The layer answers every preflight it sees, also with a refusal, so the routers that
+    // decide for themselves have to be asked without it.
+    let with = router.clone().layer(cors);
+    Router::new().fallback_service(tower::service_fn(move |req: axum::extract::Request| {
+        if decides_its_own_origins(req.uri().path()) {
+            router.clone().oneshot(req)
+        } else {
+            with.clone().oneshot(req)
+        }
+    }))
 }
 
-/// Public routes any website may call from a browser: asking for early access, and asking for
-/// a feature.
+/// Routers with a CORS layer of their own: a project's auth API takes any origin (its
+/// publishable key is public, and every product has a site of its own), and sign-in with Floor
+/// takes the origins its clients registered.
+fn decides_its_own_origins(path: &str) -> bool {
+    ["/auth/v1/", "/oauth/", "/.well-known/"]
+        .iter()
+        .any(|p| path.starts_with(p))
+}
+
+/// Public routes any website may call from a browser: asking for early access, asking for a
+/// feature, and a product's live updates, which its own signed-in users stream with their token.
 fn open_to_any_origin(path: &str) -> bool {
     matches!(
         path,
         "/v1/early-access" | "/v1/early-access/status" | "/v1/feature-requests"
-    )
+    ) || (path.starts_with("/v1/projects/") && path.ends_with("/realtime/sse"))
 }
 
 /// Who the client is. The gateway (on this machine) says so in `X-Real-IP`; anyone else
@@ -552,5 +583,69 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => {},
         () = terminate => {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Method, Request};
+    use tower_http::cors::{Any, CorsLayer};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_products_site_can_call_what_is_for_it() {
+        // The auth API as floor-auth mounts it: any origin, and the publishable key's header.
+        let auth = Router::new()
+            .route("/auth/v1/{project}/signup", get(|| async { "ok" }))
+            .layer(
+                CorsLayer::new()
+                    .allow_origin(Any)
+                    .allow_headers([HeaderName::from_static("apikey")]),
+            );
+        let app = cross_origin(
+            Router::new()
+                .merge(auth)
+                .route("/v1/projects", get(|| async { "ok" }))
+                .route("/v1/projects/{slug}/realtime/sse", get(|| async { "ok" })),
+            &["https://dash.example.com".to_owned()],
+        );
+        let allowed = async |method: Method, path: &str, origin: &str| {
+            let req = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::ORIGIN, origin)
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "apikey")
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            let of = |name: HeaderName| {
+                let v = res.headers().get(name)?;
+                v.to_str().ok().map(str::to_owned)
+            };
+            (
+                of(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+                of(header::ACCESS_CONTROL_ALLOW_HEADERS),
+            )
+        };
+        let (shop, dash) = ("https://shop.example.org", "https://dash.example.com");
+        for method in [Method::OPTIONS, Method::GET] {
+            // The auth API's own rules reach the browser, whoever's site it is.
+            let (origin, headers) = allowed(method.clone(), "/auth/v1/shop/signup", shop).await;
+            assert_eq!(origin.as_deref(), Some("*"), "{method}");
+            if method == Method::OPTIONS {
+                assert_eq!(headers.as_deref(), Some("apikey"));
+            }
+            // Live updates too; the rest of the API only from the configured origins.
+            let live = "/v1/projects/shop/realtime/sse";
+            let (origin, _) = allowed(method.clone(), live, shop).await;
+            assert_eq!(origin.as_deref(), Some(shop), "{method}");
+            let (origin, _) = allowed(method.clone(), "/v1/projects", shop).await;
+            assert_eq!(origin, None, "{method}");
+            let (origin, _) = allowed(method.clone(), "/v1/projects", dash).await;
+            assert_eq!(origin.as_deref(), Some(dash), "{method}");
+        }
     }
 }

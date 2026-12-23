@@ -78,6 +78,35 @@ describe('Floor Auth', () => {
     expect(JSON.parse(storage.getItem('floor-auth:sac')!).refresh_token).toBe('far_2')
   })
 
+  test("two tabs on one session: the second takes the first one's, and neither is signed out", async () => {
+    let refreshes = 0
+    const f = fake((path, body) => {
+      if (path !== '/token') return json({}, 404)
+      refreshes++
+      return body.refresh_token === 'far_1' && refreshes === 1 ? json(session(2)) : json({ error: { code: 'unauthorized', message: 'unauthorized' } }, 401)
+    })
+    const storage = memory()
+    storage.setItem('floor-auth:sac', JSON.stringify(session(1, 30)))
+    const open = () => createAuth({ url: 'https://floor.test', project: 'sac', key: 'k', storage, fetch: f.fetch })
+    const [a, b, c] = [open(), open(), open()]
+    // At the same moment: the one Floor refuses finds the other's session stored.
+    expect(await Promise.all([a.accessToken(), b.accessToken()])).toEqual(['access-2', 'access-2'])
+    // Later, before this tab heard of it: no second refresh.
+    const before = refreshes
+    expect(await c.accessToken()).toBe('access-2')
+    expect(refreshes).toBe(before)
+    expect(JSON.parse(storage.getItem('floor-auth:sac')!).refresh_token).toBe('far_2')
+  })
+
+  test('a publishable key that was rolled signs nobody out', async () => {
+    const f = fake(() => json({ error: { code: 'wrong_key', message: "this isn't the project's publishable key" } }, 401))
+    const storage = memory()
+    storage.setItem('floor-auth:sac', JSON.stringify(session(1, 30)))
+    const auth = createAuth({ url: 'https://floor.test', project: 'sac', key: 'old', storage, fetch: f.fetch })
+    await expect(auth.accessToken()).rejects.toMatchObject({ status: 401, code: 'wrong_key' })
+    expect(JSON.parse(storage.getItem('floor-auth:sac')!).refresh_token).toBe('far_1')
+  })
+
   test('a refused refresh signs out; codes, links and sign-out', async () => {
     const f = fake((path, body) => {
       if (path === '/token') return json({ error: { code: 'unauthorized', message: 'unauthorized' } }, 401)
@@ -121,6 +150,58 @@ describe('Floor Auth', () => {
     expect(f.seen.at(-1)!.auth).toBe('Bearer access-3')
     await auth.verifyCode({ phone: '+923001234567', code: '482913' })
     expect(f.seen.at(-1)!.auth).toBe('Bearer access-3')
+  })
+})
+
+describe('Floor Auth links', () => {
+  /** A page at `href`: what `handleLink` reads and changes of it. */
+  function page(href: string) {
+    const g = globalThis as unknown as { location?: unknown; history?: unknown }
+    const before = { location: g.location, history: g.history }
+    g.location = new URL(href)
+    g.history = { state: { from: 'router' }, replaceState: (_: unknown, __: string, to: string) => void (g.location = new URL(to, href)) }
+    return { href: () => String(g.location), done: () => void Object.assign(g, before) }
+  }
+
+  test('a link signs in once, however often the page asks, and leaves the address bar', async () => {
+    const f = fake((_, body) => (body.token === 'fal_1' ? json(session(1)) : json({ error: { code: 'invalid', message: 'used' } }, 422)))
+    const at = page('https://desk.test/in?next=%2Ftickets#type=confirm&token=fal_1')
+    try {
+      const auth = createAuth({ url: 'https://floor.test', project: 'sac', key: 'k', storage: memory(), fetch: f.fetch })
+      const [a, b] = await Promise.all([auth.handleLink(), auth.handleLink()])
+      expect([a.session?.access_token, b.session?.access_token]).toEqual(['access-1', 'access-1'])
+      expect(f.seen.length).toBe(1)
+      expect(at.href()).toBe('https://desk.test/in?next=%2Ftickets')
+      expect(await auth.handleLink()).toEqual({ link: null, session: null })
+    } finally {
+      at.done()
+    }
+  })
+
+  test('a refused link leaves too; one that never reached Floor, or asks for a password, stays', async () => {
+    let up = false
+    const f = fake(() => {
+      if (!up) throw new TypeError('offline')
+      return json({ error: { code: 'invalid', message: 'used' } }, 422)
+    })
+    const auth = createAuth({ url: 'https://floor.test', project: 'sac', key: 'k', storage: memory(), fetch: f.fetch })
+    let at = page('https://desk.test/#type=sign_in&token=fal_2')
+    try {
+      await expect(auth.handleLink()).rejects.toThrow()
+      expect(at.href()).toContain('fal_2')
+      up = true
+      await expect(auth.handleLink()).rejects.toBeInstanceOf(FloorError)
+      expect(at.href()).toBe('https://desk.test/')
+    } finally {
+      at.done()
+    }
+    at = page('https://desk.test/#type=reset&token=fal_3')
+    try {
+      expect((await auth.handleLink()).link?.type).toBe('reset')
+      expect(at.href()).toContain('fal_3')
+    } finally {
+      at.done()
+    }
   })
 })
 

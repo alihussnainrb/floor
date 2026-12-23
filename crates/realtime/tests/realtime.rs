@@ -297,12 +297,14 @@ async fn new_projects_scope_channels_by_organization(db: PgPool) {
                 roles: vec!["admin".into()],
                 permission: Some("alerts:read".into()),
                 org: true,
+                from_settings: false,
             },
             floor_realtime::access::ChannelAccess {
                 name: "lanes".into(),
                 roles: vec![],
                 permission: None,
                 org: false,
+                from_settings: false,
             },
         ],
     )
@@ -352,6 +354,129 @@ async fn new_projects_scope_channels_by_organization(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+/// A backend that isn't on the framework: its channels come from the settings, and it publishes
+/// into an organization over HTTP.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn channels_declared_in_settings_keep_organizations_apart(db: PgPool) {
+    use floor_realtime::access::{ChannelAccess, declare_channels, set_channels};
+
+    project(&db, "desk").await;
+    let (app, state) = app(&db);
+    let mut orgs = Vec::new();
+    for slug in ["acme", "globex"] {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO auth.orgs (id, project_id, slug, name)
+             SELECT $1, id, $2, $2 FROM core.projects WHERE slug = 'desk'",
+        )
+        .bind(id)
+        .bind(slug)
+        .execute(&db)
+        .await
+        .unwrap();
+        orgs.push(id.to_string());
+    }
+    let tickets = ChannelAccess {
+        name: "tickets".into(),
+        roles: vec![],
+        permission: Some("tickets:read".into()),
+        org: true,
+        from_settings: true,
+    };
+    let settings = declare_channels(&state, "desk", std::slice::from_ref(&tickets))
+        .await
+        .unwrap();
+    assert_eq!(settings.channels, std::slice::from_ref(&tickets));
+    for bad in [
+        ChannelAccess {
+            name: "app:tickets".into(),
+            ..tickets.clone()
+        },
+        ChannelAccess {
+            name: "Tickets ".into(),
+            ..tickets.clone()
+        },
+        ChannelAccess {
+            permission: Some("tickets".into()),
+            ..tickets.clone()
+        },
+    ] {
+        assert!(
+            declare_channels(&state, "desk", std::slice::from_ref(&bad))
+                .await
+                .is_err(),
+            "{bad:?}"
+        );
+    }
+
+    // One listener in each organization, and someone whose role doesn't allow it.
+    let listen = async |org: &str, permissions: Value| {
+        let token = user_token_with(
+            &db,
+            "desk",
+            json!({ "org_id": org, "org_permissions": permissions }),
+        )
+        .await;
+        let uri =
+            format!("/v1/projects/desk/realtime/sse?channels=app:tickets&access_token={token}");
+        sse(&app, &uri).await
+    };
+    let (status, _) = listen(&orgs[0], json!([])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, mut acme) = listen(&orgs[0], json!(["tickets:read"])).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, mut globex) = listen(&orgs[1], json!(["tickets:read"])).await;
+    assert_eq!(next_event(&mut acme).await["channel"], "_ready");
+    assert_eq!(next_event(&mut globex).await["channel"], "_ready");
+
+    // Published by slug, then by id: each reaches only its organization.
+    let publish = async |org: &str, n: u32| {
+        post(
+            &app,
+            "/v1/projects/desk/realtime/publish",
+            ADMIN,
+            json!({ "channel": "app:tickets", "org": org, "data": { "n": n } }),
+        )
+        .await
+    };
+    let (status, r) = publish("acme", 1).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    let (status, r) = publish(&orgs[1], 2).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(next_event(&mut acme).await["data"]["n"], 1);
+    assert_eq!(next_event(&mut globex).await["data"]["n"], 2);
+    assert!(maybe_event(&mut acme).await.is_none());
+    let (status, _) = publish("initech", 3).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "an organization that isn't there"
+    );
+
+    // A framework backend going live replaces its own channels, not these; and a name it
+    // declares is its own from then on.
+    let lanes = ChannelAccess {
+        name: "lanes".into(),
+        roles: vec![],
+        permission: None,
+        org: false,
+        from_settings: false,
+    };
+    set_channels(&state, "desk", vec![lanes.clone()])
+        .await
+        .unwrap();
+    let now = floor_realtime::access::settings(&state, "desk")
+        .await
+        .unwrap();
+    assert_eq!(now.channels, [lanes.clone(), tickets]);
+    let taken = declare_channels(&state, "desk", std::slice::from_ref(&lanes))
+        .await
+        .unwrap_err();
+    assert!(matches!(taken, floor_core::Error::Conflict(_)), "{taken:?}");
+    let cleared = declare_channels(&state, "desk", &[]).await.unwrap();
+    assert_eq!(cleared.channels, [lanes]);
 }
 
 /// Someone signed in to the project's own auth, in organization `org`: their id and a token.
@@ -410,6 +535,7 @@ async fn open_streams_follow_roles_organizations_and_rules(db: PgPool) {
         roles: roles.iter().map(|r| (*r).to_owned()).collect(),
         permission: None,
         org: false,
+        from_settings: false,
     };
     set_channels(&state, "sl", vec![channel(&["guard"])])
         .await

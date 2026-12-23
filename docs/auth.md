@@ -31,6 +31,8 @@ The auth API refuses a method that's off (403, "… isn't turned on for this pro
 
 A project's apps call `/auth/v1/{project}/…` with its publishable key in an `apikey` header
 (or `?apikey=`). Any origin may call it: it uses no cookies, and the key only names the project.
+A missing or wrong key answers 401 with the code `wrong_key`, so an app still open with a key
+that was rolled since keeps its session (a 401 `unauthorized` means signed out).
 
 | Call | Does |
 |---|---|
@@ -48,7 +50,7 @@ A project's apps call `/auth/v1/{project}/…` with its publishable key in an `a
 
 **A session:**
 - **The access token** is a Floor JWT: `aud` and `project` are the project, `roles` the person's role, `token_use: "access"`, `pool: "project"`, and `sid` the session. `email_verified` and `phone_number_verified` say whether the person showed that the `email` and the `phone` beside them are theirs. A backend reads it as before: `cx.user()`, `cx.can()`.
-- **The refresh token** (`far_…`) rotates on each use. The one before it, used again, means a copy exists, so the session ends.
+- **The refresh token** (`far_…`) rotates on each use. The one before it, used again, means a copy exists, so the session ends. For 30 seconds after a refresh it still gets the current one instead: that's two tabs refreshing together, or a phone that lost the answer and asked again.
 
 **Links** (confirm, reset, invite, magic link):
 - They go to one of the project's redirect URLs, with the token in the fragment (`#type=reset&token=fal_…`), so no server log sees it.

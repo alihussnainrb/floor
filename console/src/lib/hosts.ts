@@ -28,6 +28,18 @@ export function onAdminHost(): boolean {
   return a !== null && window.location.origin === a
 }
 
+/** The address Floor gives the project `slug`, when this Floor has a domain for projects. */
+export function projectAddress(slug: string): string | null {
+  return config.projects_domain ? `${slug}.${config.projects_domain}` : null
+}
+
+/** The addresses a new environment `name` of a project starts with: one for each of the project's, and Floor's. */
+export function environmentAddresses(project: { slug: string; hostnames: string[] }, name: string): string[] {
+  const floors = projectAddress(project.slug)
+  const own = projectAddress(`${project.slug}-${name}`)
+  return [...(own ? [own] : []), ...project.hostnames.filter((h) => h !== floors).map((h) => `${name}.${h}`)]
+}
+
 function originOf(url: string): string | null {
   try {
     return new URL(url).origin

@@ -12,7 +12,7 @@ use floor::api::{
 use reqwest::Method;
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
@@ -21,8 +21,8 @@ pub enum MediaCmd {
     Status,
     /// Cameras, of one project or all.
     Cameras {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// Add a camera: a stream a device pushes to <project>/<device>/<stream>.
     Add {
@@ -56,10 +56,8 @@ pub enum MediaCmd {
         #[arg(long)]
         record_days: Option<i32>,
     },
-    Remove {
-        project: String,
-        name: String,
-    },
+    /// Remove a camera.
+    Remove { project: String, name: String },
     /// Open a viewer lease and keep renewing it: prints the WHEP URLs and viewer token.
     Watch {
         project: String,
@@ -72,14 +70,11 @@ pub enum MediaCmd {
     },
     /// Open viewer leases.
     Leases {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// End a lease (pinned ones too).
-    End {
-        project: String,
-        lease: String,
-    },
+    End { project: String, lease: String },
     /// Save a JPEG of the camera now.
     Snapshot {
         project: String,
@@ -154,11 +149,9 @@ pub async fn media(client: &Client, cmd: MediaCmd, json: bool) -> anyhow::Result
             );
         }
         MediaCmd::Cameras { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/media/cameras"),
-                None => "/v1/admin/media/cameras".into(),
-            };
-            let list: Vec<Camera> = client.get(&path).await?;
+            let list: Vec<Camera> = client
+                .rows(project.slug(), "/v1/admin/media/cameras", "media/cameras")
+                .await?;
             if json {
                 return print_json(&list);
             }
@@ -314,11 +307,9 @@ pub async fn media(client: &Client, cmd: MediaCmd, json: bool) -> anyhow::Result
             }
         }
         MediaCmd::Leases { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/media/leases"),
-                None => "/v1/admin/media/leases".into(),
-            };
-            let list: Vec<ViewerLease> = client.get(&path).await?;
+            let list: Vec<ViewerLease> = client
+                .rows(project.slug(), "/v1/admin/media/leases", "media/leases")
+                .await?;
             if json {
                 return print_json(&list);
             }

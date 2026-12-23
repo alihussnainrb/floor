@@ -25,7 +25,7 @@ matching prefix wins; `/api` covers `/api` and `/api/x`, not `/apix`.
 | `redirect` | `308` to `redirect_to` plus the request's path and query |
 
 ```bash
-floor gateway add usefloor.dev --kind floor
+floor gateway add app.usefloor.dev --kind floor
 floor gateway add street-lights.example.com --project sl --upstream http://10.0.0.5:3000
 floor gateway add street-lights.example.com --project sl --path /api --upstream http://10.0.0.6:4000 --strip-prefix --rate-limit 600
 floor gateway add media.example.com --kind media
@@ -94,9 +94,10 @@ floor gateway certs                         # status, issuer, expiry, next renew
 floor gateway renew street-lights.example.com   # ask again now (after fixing DNS, say)
 ```
 
-**Wildcards (DNS-01):** the preview domain gets one wildcard certificate (`*.preview.example.com`)
-that covers every preview hostname one label under it, so previews never wait for a
-certificate of their own.
+**Wildcards (DNS-01):** the domain projects get addresses on (`[deploys] projects_domain`,
+[deploys.md](deploys.md#project-addresses)) gets one wildcard certificate (`*.floor-apps.example`)
+that covers every address one label under it, so a first deploy never waits for a certificate.
+The old preview domain (`preview_domain`) has one too.
 
 - **Validation:** Let's Encrypt validates a wildcard only over DNS-01. floord writes the
   `_acme-challenge` TXT record through Cloudflare's API, waits for it to spread, and removes it
@@ -148,7 +149,9 @@ Devices connect to `mqtt.example.com:8883`, check the certificate as usual (Let'
 every trust store, ESP-IDF's bundle included), and sign in to floord's broker with their Floor
 device token ([mqtt.md](mqtt.md)).
 
-- **Hostname check.** The gateway only accepts TLS for hostnames with an `mqtt` route.
+- **Hostname check.** The gateway accepts TLS only for floord's own hostname
+  (`server.public_url`'s, where the device SDKs connect unless told otherwise) and for hostnames
+  with an `mqtt` route. A project's hostname is neither until it has such a route.
 - **Broker connection.** It connects to `mqtt_upstream` and passes the bytes both ways.
 - **Device addresses.** `mqtt_proxy_protocol` (on by default) sends a PROXY v2 header, so the
   broker sees each device's real address. The broker believes the header only from this
@@ -230,6 +233,6 @@ narrow interface, so swapping the proxy engine later wouldn't touch the API, CLI
   need a design first.
 - **Load-balancing options**: weights, sticky sessions, retries on another upstream, and
   active HTTP health checks (the check is TCP connect).
-- **More certificate options**: wildcards for hostnames other than the preview domain, uploaded
+- **More certificate options**: wildcards for a project's own domain, uploaded
   certificates, and HSTS.
 - **Wider limits**: rate limits per project or per API key, rather than per client address.

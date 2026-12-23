@@ -51,7 +51,7 @@ them, then dropped: floord makes its own from what it stored):
 ```bash
 tar -cf floor.tar -C dist .
 curl -fsS -X PUT --data-binary @floor.tar -H "Authorization: Bearer $FLOOR_TOKEN" \
-  "https://usefloor.dev/packages/binaries/floor/0.2.0?description=The%20floor%20command-line%20tool"
+  "https://app.usefloor.dev/packages/binaries/floor/0.2.0?description=The%20floor%20command-line%20tool"
 ```
 
 The floor CLI's `cli-release` workflow does that on every `cli-v*` tag, with no secret: it

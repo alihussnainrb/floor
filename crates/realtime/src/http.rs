@@ -360,10 +360,14 @@ async fn handle_client(
         if !publisher {
             return json!({ "error": "signed-in users can listen but not publish; publish from the product's backend" });
         }
-        return match app_channel(&p.channel) {
-            Ok(()) => {
-                let n = match p.org.as_deref() {
-                    Some(o) => s.hub.publish_in(slug, p.channel, o, p.data),
+        let org = match app_channel(&p.channel) {
+            Ok(()) => org_id(s, slug, p.org.as_deref()).await,
+            Err(e) => Err(e),
+        };
+        return match org {
+            Ok(org) => {
+                let n = match org {
+                    Some(o) => s.hub.publish_in(slug, p.channel, &o, p.data),
                     None => s.hub.publish(slug, p.channel, p.data),
                 };
                 json!({ "ok": true, "delivered": n })
@@ -380,9 +384,28 @@ struct PublishBody {
     channel: String,
     #[serde(default)]
     data: Value,
-    /// Into one organization (its Auth org id): only its members hear it.
+    /// Into one organization (its Auth org's id or slug): only its members hear it.
     #[serde(default)]
     org: Option<String>,
+}
+
+/// The organization a message is published into, by its id. Listeners are matched by id, so a
+/// slug is looked up; one that isn't the project's is an error, not a message nobody hears.
+async fn org_id(s: &RealtimeState, slug: &str, org: Option<&str>) -> Result<Option<String>> {
+    let Some(org) = org else { return Ok(None) };
+    if let Ok(id) = org.parse::<uuid::Uuid>() {
+        return Ok(Some(id.to_string()));
+    }
+    let id: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT o.id FROM auth.orgs o JOIN core.projects p ON p.id = o.project_id
+          WHERE p.slug = $1 AND o.slug = $2",
+    )
+    .bind(slug)
+    .bind(org)
+    .fetch_optional(&s.identity.db)
+    .await?;
+    id.map(|id| Some(id.to_string()))
+        .ok_or_else(|| Error::not_found(format!("no organization {org:?} in {slug:?}")))
 }
 
 fn app_channel(channel: &str) -> Result<()> {
@@ -409,8 +432,8 @@ async fn publish(
     }
     app_channel(&body.channel)?;
     floor_core::projects::id_for_slug(&s.identity.db, &slug).await?;
-    let n = match body.org.as_deref() {
-        Some(o) => s.hub.publish_in(&slug, body.channel, o, body.data),
+    let n = match org_id(&s, &slug, body.org.as_deref()).await? {
+        Some(o) => s.hub.publish_in(&slug, body.channel, &o, body.data),
         None => s.hub.publish(&slug, body.channel, body.data),
     };
     Ok(Json(json!({ "delivered": n })))

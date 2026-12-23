@@ -263,8 +263,8 @@ macro_rules! select_templates {
                     t.variables, t.version, t.updated_at, t.updated_by,
                     (SELECT count(*) FROM notify.messages m
                       WHERE m.project_id = t.project_id AND m.template = t.name
-                        AND m.created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Karachi')
-                                            AT TIME ZONE 'Asia/Karachi') AS sent_today
+                        AND m.created_at >= date_trunc('day', now() AT TIME ZONE p.timezone)
+                                            AT TIME ZONE p.timezone) AS sent_today
              FROM notify.templates t JOIN core.projects p ON p.id = t.project_id ",
             $tail
         )

@@ -1124,9 +1124,7 @@ fn spec_text(s: &Spec) -> String {
             "cron {}: {} ({})",
             c.name,
             c.schedule,
-            c.timezone
-                .as_deref()
-                .unwrap_or(floor_jobs::cron::DEFAULT_TIMEZONE)
+            c.timezone.as_deref().unwrap_or("the project's time zone")
         ),
         Spec::Channel(c) => format!("channel app:{}", c.name),
         Spec::MqttBatch {

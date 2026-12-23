@@ -63,36 +63,82 @@ pub struct Field {
 #[derive(Debug, Default, Clone)]
 pub struct Registry {
     pub types: BTreeMap<String, Shape>,
-    /// Name → the Rust type it was first defined by, to catch two types with one name.
+    /// Name → the Rust type it was given to, so two types never share one.
     owners: HashMap<String, &'static str>,
+    /// Rust type → the name it was given, when that isn't its own.
+    given: HashMap<&'static str, String>,
     pub problems: Vec<String>,
 }
 
 impl Registry {
     /// Defines `name` (once) and refers to it. `rust` is `std::any::type_name::<Self>()`.
+    ///
+    /// Two route files may each have a `ListQuery`: the first (routes go in file order) keeps the
+    /// name, and the others are named after their file as well (`GatewaysListQuery`). A name set
+    /// with `#[floor(rename = "…")]` is never changed: two types asking for the same one is an
+    /// error.
     pub fn named(
         &mut self,
         rust: &'static str,
         name: &str,
         define: impl FnOnce(&mut Self) -> Shape,
     ) -> Shape {
-        match self.owners.get(name) {
-            Some(owner) if *owner == rust => {}
-            Some(owner) => {
-                self.problems.push(format!("two types are named {name} ({owner} and {rust}); rename one with #[floor(rename = \"…\")]"));
-            }
-            None => {
-                self.owners.insert(name.to_owned(), rust);
-                // A placeholder first, so a type that refers to itself ends.
-                self.types.insert(name.to_owned(), Shape::Any);
-                let shape = define(self);
-                self.types.insert(name.to_owned(), shape);
+        if let Some(given) = self.given.get(rust) {
+            return Shape::Named {
+                name: given.clone(),
+            };
+        }
+        let mut name = name.to_owned();
+        if let Some(owner) = self.owners.get(&name).copied()
+            && owner != rust
+        {
+            let free = (short_name(rust) == name)
+                .then(|| qualified(rust, &name).find(|n| !self.owners.contains_key(n)))
+                .flatten();
+            match free {
+                Some(free) => {
+                    self.given.insert(rust, free.clone());
+                    name = free;
+                }
+                None => self.problems.push(format!("two types are named {name} ({owner} and {rust}); rename one with #[floor(rename = \"…\")]")),
             }
         }
-        Shape::Named {
-            name: name.to_owned(),
+        if !self.owners.contains_key(&name) {
+            self.owners.insert(name.clone(), rust);
+            // A placeholder first, so a type that refers to itself ends.
+            self.types.insert(name.clone(), Shape::Any);
+            let shape = define(self);
+            self.types.insert(name.clone(), shape);
         }
+        Shape::Named { name }
     }
+}
+
+/// `gate::api::visits::index::ListQuery` → `ListQuery`. Generic arguments are left on.
+fn short_name(rust: &str) -> &str {
+    let end = rust.find('<').unwrap_or(rust.len());
+    &rust[rust[..end].rfind("::").map_or(0, |i| i + 2)..]
+}
+
+/// Names for a type whose own is taken, from its module: `gate::api::visits::__id::ListQuery`
+/// is `VisitsIdListQuery`, then `VisitsIdListQuery2`, ….
+fn qualified<'a>(rust: &'a str, name: &'a str) -> impl Iterator<Item = String> + 'a {
+    let end = rust.find('<').unwrap_or(rust.len());
+    let path: String = rust[..end]
+        .rsplit_once("::")
+        .map_or("", |(module, _)| module)
+        .split("::")
+        .skip(1)
+        .filter(|m| !matches!(*m, "api" | "on" | "jobs" | "index"))
+        .flat_map(|m| m.trim_start_matches("r#").split('_'))
+        .filter(|w| !w.is_empty())
+        .map(|w| w[..1].to_ascii_uppercase() + &w[1..])
+        .collect();
+    let first = format!("{path}{name}");
+    (1..1_000).map(move |n| match n {
+        1 => first.clone(),
+        n => format!("{first}{n}"),
+    })
 }
 
 /// A type the client knows the shape of.
@@ -243,5 +289,45 @@ impl Shape {
             Shape::Optional { .. } | Shape::Null => true,
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named(reg: &mut Registry, rust: &'static str, name: &str) -> String {
+        match reg.named(rust, name, |_| Shape::Null) {
+            Shape::Named { name } => name,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn two_files_may_name_a_type_the_same() {
+        let mut reg = Registry::default();
+        let mut name = |rust| named(&mut reg, rust, "ListQuery");
+        assert_eq!(name("gate::api::alerts::index::ListQuery"), "ListQuery");
+        assert_eq!(name("gate::api::gates::index::ListQuery"), "GatesListQuery");
+        assert_eq!(
+            name("gate::api::gates::__id::open_all::ListQuery"),
+            "GatesIdOpenAllListQuery"
+        );
+        // Met again, each keeps its name.
+        assert_eq!(name("gate::api::alerts::index::ListQuery"), "ListQuery");
+        assert_eq!(name("gate::api::gates::index::ListQuery"), "GatesListQuery");
+        // `api/index.rs` has no module to add: a number.
+        assert_eq!(name("gate::api::index::ListQuery"), "ListQuery2");
+        assert_eq!(reg.types.len(), 4);
+        assert!(reg.problems.is_empty(), "{:?}", reg.problems);
+    }
+
+    #[test]
+    fn a_name_someone_chose_is_never_changed() {
+        let mut reg = Registry::default();
+        named(&mut reg, "gate::model::Visit", "Visit");
+        named(&mut reg, "gate::api::visits::Row", "Visit");
+        assert_eq!(reg.problems.len(), 1);
+        assert!(reg.problems[0].contains("two types are named Visit"));
     }
 }

@@ -9,26 +9,31 @@
 //! working token gets 401 with a pointer to the protected-resource metadata, which is how MCP
 //! clients find the sign-in.
 
+mod answer;
 pub mod assistant;
 
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, USER_AGENT, WWW_AUTHENTICATE};
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use floor_identity::IdentityState;
-use floor_identity::auth::{self, Access};
+use floor_identity::auth::{self, Access, Principal};
 use http_body_util::BodyExt;
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    CacheScope, CallToolResult, ContentBlock, Implementation, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
-use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
+use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -37,12 +42,20 @@ use tower::ServiceExt;
 /// The most of an API answer handed to the model; longer answers are cut (and say so).
 const MAX_ANSWER: usize = 100_000;
 
+/// The most projects one call goes through when it names none.
+const MAX_PROJECTS: usize = 20;
+
+/// Tools about all of Floor, offered only to its super users: the API refuses everyone else.
+const FLOOR_WIDE: [&str; 2] = ["query_metrics", "audit_log"];
+
 const INSTRUCTIONS: &str = "Floor is a platform for connected products: projects (one per product) with their \
 databases, caches, queues, deployments, devices, cameras, releases and messages. \
-Start with list_projects. Read tools are safe to call; call_api with a method other than GET \
-changes things exactly like the console would, and is recorded in Floor's audit log under your \
-operator's name. Prefer the specific tools; use call_api for anything else in Floor's /v1 API \
-(the console's network calls show the shape).";
+Start with list_projects: most tools take a project's slug, and read every project you can reach \
+when you leave it out. Read tools are safe to call; call_api with a method other than GET \
+changes things exactly like the console would, and is recorded in Floor's audit log under the \
+name of the person who connected you. Prefer the specific tools; use call_api for anything else \
+in Floor's /v1 API, nearly all of it under /v1/projects/{slug}/, and search_docs to learn how \
+something works or how to write code for Floor.";
 
 /// The MCP service for `/mcp`, with its own sign-in check in front.
 pub fn router(identity: IdentityState, api: Router, allowed_hosts: Vec<String>) -> Router {
@@ -62,9 +75,13 @@ pub fn router(identity: IdentityState, api: Router, allowed_hosts: Vec<String>) 
         .layer(middleware::from_fn_with_state(identity, signed_in))
 }
 
-/// Only an operator (or their token) may talk to the MCP server at all. Unsigned requests learn
+/// Only people who sign in to Floor (or their token) may talk to the MCP server at all. Unsigned requests learn
 /// where to sign in (RFC 9728).
-async fn signed_in(State(identity): State<IdentityState>, req: Request, next: Next) -> Response {
+async fn signed_in(
+    State(identity): State<IdentityState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
     // The session's own requests (GET for the event stream, DELETE to end it) only read.
     // Any token may connect: each tool calls Floor's API with it, which checks its reach.
     match auth::operator(
@@ -75,7 +92,11 @@ async fn signed_in(State(identity): State<IdentityState>, req: Request, next: Ne
     )
     .await
     {
-        Ok(_) => next.run(req).await,
+        Ok(caller) => {
+            // For the tools, which see the request: what to offer, and where to look.
+            req.extensions_mut().insert(caller);
+            next.run(req).await
+        }
         Err(floor_core_error) => {
             let status = floor_core_error.into_response().status();
             if status == StatusCode::UNAUTHORIZED {
@@ -85,7 +106,7 @@ async fn signed_in(State(identity): State<IdentityState>, req: Request, next: Ne
                 );
                 let mut res = (
                     StatusCode::UNAUTHORIZED,
-                    "Sign in to Floor: an operator's access token (flp_…) or OAuth.",
+                    "Sign in to Floor: your access token (flp_…) or OAuth.",
                 )
                     .into_response();
                 if let Ok(v) =
@@ -121,7 +142,7 @@ pub struct ProjectParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DeploymentsParam {
-    /// Only this project's deployments.
+    /// Only this project's deployments, by its slug; left out, every project you can reach.
     pub project: Option<String>,
     /// How many, newest first (default 25).
     pub limit: Option<u32>,
@@ -135,10 +156,33 @@ pub struct DeploymentParam {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct DevicesParam {
+pub struct OneProjectParam {
+    /// The project's slug; left out, every project you can reach.
     pub project: Option<String>,
-    /// pending, active or revoked.
-    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DevicesParam {
+    /// The project's slug.
+    pub project: String,
+    /// Part of the name, hardware id, type or a label (e.g. the site).
+    pub search: Option<String>,
+    /// `online`, `offline`, `pending` (waiting for approval) or `revoked`.
+    pub state: Option<String>,
+    /// Only one organization's devices, by its slug or id.
+    pub org: Option<String>,
+    /// Only devices running this firmware version.
+    pub firmware: Option<String>,
+    /// How many to list (default 50, at most 500). The counts cover every match.
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeviceParam {
+    /// The project's slug.
+    pub project: String,
+    /// The device's hardware id, e.g. `SL-GW-0142`.
+    pub device: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -156,11 +200,6 @@ pub struct ReadDocParam {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct IdParam {
-    pub id: String,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
 pub struct LogsParam {
     /// Words and `field:value` terms, all of which must match, e.g. `timeout source:postgres`;
     /// `-term` leaves lines out.
@@ -170,31 +209,43 @@ pub struct LogsParam {
     /// How far back, in minutes (default 60).
     pub minutes: Option<u32>,
     pub limit: Option<u32>,
-    /// Only this project's lines (a customer must name one of their team's projects).
+    /// Only this project's lines, by its slug: name one when you can.
     pub project: Option<String>,
 }
 
-/// `/v1/admin/logs` with the query, or one project's logs.
-pub(crate) fn logs_path(p: LogsParam) -> String {
-    let q = qs(&[
+fn logs_query(p: LogsParam) -> String {
+    qs(&[
         ("query", p.query),
         ("levels", p.levels),
         ("minutes", Some(p.minutes.unwrap_or(60).to_string())),
         ("limit", Some(p.limit.unwrap_or(200).to_string())),
-    ]);
-    match p.project {
-        Some(slug) => format!("/v1/projects/{}/logs{q}", enc(&slug)),
-        None => format!("/v1/admin/logs{q}"),
+    ])
+}
+
+fn deployments_query(limit: Option<u32>) -> String {
+    qs(&[("limit", Some(limit.unwrap_or(25).to_string()))])
+}
+
+/// `/v1/admin/{what}`, or one project's.
+fn under(project: Option<&str>, what: &str) -> String {
+    match project {
+        Some(slug) => format!("/v1/projects/{}/{what}", enc(slug)),
+        None => format!("/v1/admin/{what}"),
     }
+}
+
+/// `/v1/admin/logs` with the query, or one project's logs.
+pub(crate) fn logs_path(p: LogsParam) -> String {
+    let project = p.project.clone();
+    under(project.as_deref(), &format!("logs{}", logs_query(p)))
 }
 
 /// Deployments, all or one project's (the project route works for customers too).
 pub(crate) fn deployments_path(p: DeploymentsParam) -> String {
-    let limit = qs(&[("limit", Some(p.limit.unwrap_or(25).to_string()))]);
-    match p.project {
-        Some(slug) => format!("/v1/projects/{}/deployments{limit}", enc(&slug)),
-        None => format!("/v1/admin/deployments{limit}"),
-    }
+    under(
+        p.project.as_deref(),
+        &format!("deployments{}", deployments_query(p.limit)),
+    )
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -259,23 +310,62 @@ fn enc(s: &str) -> String {
 /// What Floor's API answered a call made in-process.
 pub(crate) struct Answer {
     pub ok: bool,
-    /// The API's status code.
-    pub status: u16,
-    /// The body (JSON pretty-printed), cut at the limit; `Floor answered …` when it failed.
+    /// The body (JSON without spacing), cut at the limit; `Floor answered …` when it failed.
     pub text: String,
+}
+
+/// What Floor's API said to a call, before it's written for the model.
+struct Reply {
+    status: StatusCode,
+    body: Bytes,
+}
+
+impl Reply {
+    fn answer(&self, max: usize) -> Answer {
+        let text = match serde_json::from_slice::<Value>(&self.body) {
+            Ok(v) => answer::json(&v, max),
+            Err(_) => answer::cut(String::from_utf8_lossy(&self.body).into_owned(), max),
+        };
+        self.with_text(text)
+    }
+
+    /// The answer with `text` for its body, unless the call failed: then what Floor said.
+    fn with_text(&self, text: String) -> Answer {
+        let status = self.status;
+        let ok = status.is_success();
+        Answer {
+            ok,
+            text: match (ok, text.is_empty()) {
+                (true, true) => format!("Done ({status})."),
+                (true, false) => text,
+                (false, _) => format!("Floor answered {status}: {text}"),
+            },
+        }
+    }
+
+    /// The body as `T`, written by `write`; as it is when it failed or isn't a `T`.
+    fn read<T: serde::de::DeserializeOwned>(
+        &self,
+        max: usize,
+        write: impl FnOnce(T) -> String,
+    ) -> Answer {
+        match serde_json::from_slice::<T>(&self.body) {
+            Ok(v) if self.status.is_success() => self.with_text(write(v)),
+            _ => self.answer(max),
+        }
+    }
 }
 
 /// Call Floor's API in-process with the caller's own token and address (from `headers`), so
 /// the API checks and records them as usual. `agent` is the user agent the audit log shows.
-pub(crate) async fn forward(
+async fn send(
     api: &Router,
     headers: &http::HeaderMap,
     agent: &str,
     method: Method,
     path: &str,
     body: Option<&Value>,
-    max: usize,
-) -> Result<Answer, String> {
+) -> Result<Reply, String> {
     let mut req = Request::builder().method(method).uri(path);
     for name in [
         AUTHORIZATION.as_str(),
@@ -301,43 +391,49 @@ pub(crate) async fn forward(
         .await
         .unwrap_or_else(|e| match e {});
     let status = res.status();
-    let bytes = res
+    let body = res
         .into_body()
         .collect()
         .await
         .map(|b| b.to_bytes())
         .unwrap_or_default();
-    let mut text = match serde_json::from_slice::<Value>(&bytes) {
-        Ok(v) => serde_json::to_string_pretty(&v).unwrap_or_default(),
-        Err(_) => String::from_utf8_lossy(&bytes).into_owned(),
-    };
-    if text.len() > max {
-        let mut cut = max;
-        while !text.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        text.truncate(cut);
-        text.push_str("\n… (cut: ask for less, e.g. with a limit)");
-    }
-    if status.is_success() {
-        if text.is_empty() {
-            text = format!("Done ({status}).");
-        }
-        Ok(Answer {
-            ok: true,
-            status: status.as_u16(),
-            text,
-        })
-    } else {
-        Ok(Answer {
-            ok: false,
-            status: status.as_u16(),
-            text: format!("Floor answered {status}: {text}"),
-        })
-    }
+    Ok(Reply { status, body })
+}
+
+/// [`send`], with the answer written for the model in at most `max` bytes.
+pub(crate) async fn forward(
+    api: &Router,
+    headers: &http::HeaderMap,
+    agent: &str,
+    method: Method,
+    path: &str,
+    body: Option<&Value>,
+    max: usize,
+) -> Result<Answer, String> {
+    Ok(send(api, headers, agent, method, path, body)
+        .await?
+        .answer(max))
 }
 
 // --- tools -----------------------------------------------------------------------------------
+
+fn result(answer: Answer) -> CallToolResult {
+    let text = vec![ContentBlock::text(answer.text)];
+    if answer.ok {
+        CallToolResult::success(text)
+    } else {
+        CallToolResult::error(text)
+    }
+}
+
+/// Whether the caller runs this Floor (a super user, or the admin token), from the request
+/// [`signed_in`] let through.
+fn super_user(extensions: &http::Extensions) -> bool {
+    matches!(
+        extensions.get::<Principal>(),
+        Some(Principal::AdminToken | Principal::Operator { .. })
+    )
+}
 
 #[tool_router]
 impl FloorMcp {
@@ -345,29 +441,27 @@ impl FloorMcp {
         Self { api, db }
     }
 
-    /// Call Floor's API as the MCP caller.
-    async fn call(
+    /// Call Floor's API as the MCP caller, and note it for their page of AI tools.
+    async fn send(
         &self,
         tool: &str,
         parts: &http::request::Parts,
         method: Method,
         path: &str,
         body: Option<&Value>,
-    ) -> Result<CallToolResult, ErrorData> {
+    ) -> Result<Reply, ErrorData> {
         let agent = parts
             .headers
             .get(USER_AGENT)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("unknown");
-        let method_name = method.clone();
-        let answer = forward(
+        let reply = send(
             &self.api,
             &parts.headers,
             &format!("floor-mcp ({agent})"),
-            method,
+            method.clone(),
             path,
             body,
-            MAX_ANSWER,
         )
         .await
         .map_err(|e| ErrorData::invalid_params(e, None))?;
@@ -377,16 +471,86 @@ impl FloorMcp {
                 &self.db,
                 secret,
                 tool,
-                method_name.as_str(),
+                method.as_str(),
                 path,
-                answer.status,
+                reply.status.as_u16(),
             )
             .await;
         }
-        Ok(if answer.ok {
-            CallToolResult::success(vec![ContentBlock::text(answer.text)])
+        Ok(reply)
+    }
+
+    /// Read one API path.
+    async fn get(
+        &self,
+        tool: &str,
+        parts: &http::request::Parts,
+        path: &str,
+    ) -> Result<CallToolResult, ErrorData> {
+        let reply = self.send(tool, parts, Method::GET, path, None).await?;
+        Ok(result(reply.answer(MAX_ANSWER)))
+    }
+
+    /// Read `what` (e.g. `alerts`, with any query string) of one project. Without one: all of
+    /// Floor's for its super users, and for a customer, each of their projects' in turn, since
+    /// the API has no route across those. `write` turns an answer into text of at most so many
+    /// bytes.
+    async fn get_projects(
+        &self,
+        tool: &str,
+        parts: &http::request::Parts,
+        project: Option<String>,
+        what: &str,
+        write: impl Fn(&Reply, usize) -> Answer,
+    ) -> Result<CallToolResult, ErrorData> {
+        if project.is_none() && !super_user(&parts.extensions) {
+            return self.get_each(tool, parts, what, write).await;
+        }
+        let path = under(project.as_deref(), what);
+        let reply = self.send(tool, parts, Method::GET, &path, None).await?;
+        Ok(result(write(&reply, MAX_ANSWER)))
+    }
+
+    async fn get_each(
+        &self,
+        tool: &str,
+        parts: &http::request::Parts,
+        what: &str,
+        write: impl Fn(&Reply, usize) -> Answer,
+    ) -> Result<CallToolResult, ErrorData> {
+        let list = self
+            .send(tool, parts, Method::GET, "/v1/projects", None)
+            .await?;
+        let projects: Vec<floor::api::Project> = match serde_json::from_slice(&list.body) {
+            Ok(projects) if list.status.is_success() => projects,
+            _ => return Ok(result(list.answer(MAX_ANSWER))),
+        };
+        if projects.is_empty() {
+            return Ok(CallToolResult::success(vec![ContentBlock::text(
+                "You have no projects yet.",
+            )]));
+        }
+        if projects.len() > MAX_PROJECTS {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "You can reach {} projects: name one (list_projects shows them).",
+                projects.len()
+            ))]));
+        }
+        let max = MAX_ANSWER / projects.len();
+        let mut all_failed = true;
+        let mut sections = Vec::with_capacity(projects.len());
+        for p in &projects {
+            let path = under(Some(&p.slug), what);
+            let reply = self.send(tool, parts, Method::GET, &path, None).await?;
+            let answer = write(&reply, max);
+            all_failed &= !answer.ok;
+            sections.push(format!("## {}\n{}", p.slug, answer.text.trim_end()));
+        }
+        let text = vec![ContentBlock::text(sections.join("\n\n"))];
+        Ok(if all_failed {
+            CallToolResult::error(text)
         } else {
-            CallToolResult::error(vec![ContentBlock::text(answer.text)])
+            CallToolResult::success(text)
         })
     }
 
@@ -429,20 +593,18 @@ impl FloorMcp {
         &self,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call("whoami", &parts, Method::GET, "/v1/auth/me", None)
-            .await
+        self.get("whoami", &parts, "/v1/auth/me").await
     }
 
     #[tool(
-        description = "Every project on this Floor (one per product): slug, name, hostnames.",
+        description = "Every project you can reach (one per product): slug, name, hostnames.",
         annotations(read_only_hint = true)
     )]
     async fn list_projects(
         &self,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call("list_projects", &parts, Method::GET, "/v1/projects", None)
-            .await
+        self.get("list_projects", &parts, "/v1/projects").await
     }
 
     #[tool(
@@ -455,8 +617,7 @@ impl FloorMcp {
         Parameters(p): Parameters<ProjectParam>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/v1/projects/{}", enc(&p.project));
-        self.call("get_project", &parts, Method::GET, &path, None)
-            .await
+        self.get("get_project", &parts, &path).await
     }
 
     #[tool(
@@ -468,8 +629,8 @@ impl FloorMcp {
         Extension(parts): Extension<http::request::Parts>,
         Parameters(p): Parameters<DeploymentsParam>,
     ) -> Result<CallToolResult, ErrorData> {
-        let path = deployments_path(p);
-        self.call("list_deployments", &parts, Method::GET, &path, None)
+        let what = format!("deployments{}", deployments_query(p.limit));
+        self.get_projects("list_deployments", &parts, p.project, &what, Reply::answer)
             .await
     }
 
@@ -487,12 +648,11 @@ impl FloorMcp {
             enc(&p.project),
             enc(&p.id)
         );
-        self.call("get_deployment", &parts, Method::GET, &path, None)
-            .await
+        self.get("get_deployment", &parts, &path).await
     }
 
     #[tool(
-        description = "Search the server's logs (the system journal): floord's, the daemons' and the apps'.",
+        description = "Search logs, newest first: what your apps print, their requests and triggers (time, level, source, message, fields). For Floor's super users, its own services' too.",
         annotations(read_only_hint = true)
     )]
     async fn search_logs(
@@ -500,8 +660,19 @@ impl FloorMcp {
         Extension(parts): Extension<http::request::Parts>,
         Parameters(p): Parameters<LogsParam>,
     ) -> Result<CallToolResult, ErrorData> {
-        let path = logs_path(p);
-        self.call("search_logs", &parts, Method::GET, &path, None)
+        let minutes = p.minutes.unwrap_or(60);
+        let project = p.project.clone();
+        let what = format!("logs{}", logs_query(p));
+        let write = |reply: &Reply, max: usize| {
+            reply.read(max, |lines: Vec<floor::api::LogLine>| {
+                if lines.is_empty() {
+                    format!("No lines match in the last {minutes} minutes.")
+                } else {
+                    answer::log_lines(&lines, max)
+                }
+            })
+        };
+        self.get_projects("search_logs", &parts, project, &what, write)
             .await
     }
 
@@ -521,19 +692,25 @@ impl FloorMcp {
             ),
             None => format!("/v1/admin/metrics/query{}", qs(&[("query", Some(p.query))])),
         };
-        self.call("query_metrics", &parts, Method::GET, &path, None)
-            .await
+        self.get("query_metrics", &parts, &path).await
     }
 
     #[tool(
-        description = "Alerts firing now and recently, and the alert rules.",
+        description = "Alerts firing now and resolved in the last 24 hours, by rule (how many, and the first of each), and the alert rules.",
         annotations(read_only_hint = true)
     )]
     async fn alerts(
         &self,
         Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<OneProjectParam>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call("alerts", &parts, Method::GET, "/v1/admin/alerts", None)
+        let write = |reply: &Reply, max: usize| {
+            reply.read(max, |overview| {
+                let alerts = answer::alerts(overview);
+                answer::cut(serde_json::to_string(&alerts).unwrap_or_default(), max)
+            })
+        };
+        self.get_projects("alerts", &parts, p.project, "alerts", write)
             .await
     }
 
@@ -564,8 +741,7 @@ impl FloorMcp {
                 ("limit", Some(p.limit.unwrap_or(50).to_string())),
             ])
         );
-        self.call("audit_log", &parts, Method::GET, &path, None)
-            .await
+        self.get("audit_log", &parts, &path).await
     }
 
     #[tool(
@@ -575,13 +751,14 @@ impl FloorMcp {
     async fn list_releases(
         &self,
         Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<OneProjectParam>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(
+        self.get_projects(
             "list_releases",
             &parts,
-            Method::GET,
-            "/v1/admin/releases",
-            None,
+            p.project,
+            "releases",
+            Reply::answer,
         )
         .await
     }
@@ -593,9 +770,84 @@ impl FloorMcp {
     async fn queues(
         &self,
         Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<OneProjectParam>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call("queues", &parts, Method::GET, "/v1/admin/queues", None)
+        self.get_projects("queues", &parts, p.project, "queues", Reply::answer)
             .await
+    }
+
+    #[tool(
+        description = "A project's devices: how many match, by state and by firmware version, and the first of them (hardware id, name, type, state, firmware, organization, labels, last seen).",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_devices(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DevicesParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if let Some(state) = p.state.as_deref()
+            && !["online", "offline", "pending", "revoked"]
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(state))
+        {
+            return Err(ErrorData::invalid_params(
+                format!("state is online, offline, pending or revoked, not {state}"),
+                None,
+            ));
+        }
+        let path = format!("/v1/projects/{}/devices", enc(&p.project));
+        let filter = answer::DeviceFilter {
+            search: p.search,
+            state: p.state,
+            org: p.org,
+            firmware: p.firmware,
+            limit: p.limit.unwrap_or(50).clamp(1, 500) as usize,
+        };
+        let reply = self
+            .send("list_devices", &parts, Method::GET, &path, None)
+            .await?;
+        Ok(result(reply.read(MAX_ANSWER, |devices| {
+            let fleet = answer::fleet(devices, &filter);
+            let json = serde_json::to_string(&fleet).unwrap_or_default();
+            answer::cut(json, MAX_ANSWER)
+        })))
+    }
+
+    #[tool(
+        description = "One device: its state, firmware, last seen, health and labels, and its configuration (what Floor wants and what the device last reported). Commands it was sent: call_api GET /v1/projects/{slug}/devices/{hardware id}/commands.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_device(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeviceParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!(
+            "/v1/projects/{}/devices/{}",
+            enc(&p.project),
+            enc(&p.device)
+        );
+        let device = self
+            .send("get_device", &parts, Method::GET, &path, None)
+            .await?;
+        if !device.status.is_success() {
+            return Ok(result(device.answer(MAX_ANSWER)));
+        }
+        let config = self
+            .send(
+                "get_device",
+                &parts,
+                Method::GET,
+                &format!("{path}/config"),
+                None,
+            )
+            .await?;
+        let value = |r: &Reply| serde_json::from_slice::<Value>(&r.body).unwrap_or_default();
+        let mut both = serde_json::json!({ "device": value(&device) });
+        if config.status.is_success() {
+            both["config"] = value(&config);
+        }
+        Ok(result(device.with_text(answer::json(&both, MAX_ANSWER))))
     }
 
     #[tool(
@@ -627,13 +879,53 @@ impl FloorMcp {
                 None,
             ));
         }
-        self.call("call_api", &parts, method, &p.path, p.body.as_ref())
-            .await
+        let reply = self
+            .send("call_api", &parts, method, &p.path, p.body.as_ref())
+            .await?;
+        let mut answer = reply.answer(MAX_ANSWER);
+        // Floor's own API is its super users'; a path from before it moved says where it went.
+        let floors = match reply.status {
+            StatusCode::FORBIDDEN => true,
+            StatusCode::GONE => !super_user(&parts.extensions),
+            _ => false,
+        };
+        if floors && !p.path.starts_with("/v1/projects/") {
+            answer
+                .text
+                .push_str("\nWhat belongs to one project is under /v1/projects/{slug}/.");
+        }
+        Ok(result(answer))
     }
 }
 
 #[tool_handler]
 impl ServerHandler for FloorMcp {
+    /// The tools this caller can use: the ones about all of Floor are its super users'.
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let mut tools = Self::tool_router().list_all();
+        let everything = context
+            .extensions
+            .get::<http::request::Parts>()
+            .is_some_and(|parts| super_user(&parts.extensions));
+        if !everything {
+            tools.retain(|t| !FLOOR_WIDE.contains(&t.name.as_ref()));
+        }
+        let list = ListToolsResult::with_all_items(tools);
+        // The list depends on who asks, so nobody else may be given it from a cache.
+        let cache_hints = context
+            .protocol_version()
+            .is_some_and(|v| v >= ProtocolVersion::V_2026_07_28);
+        Ok(if cache_hints {
+            list.with_ttl_ms(0).with_cache_scope(CacheScope::Private)
+        } else {
+            list
+        })
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("floor", env!("CARGO_PKG_VERSION")))

@@ -11,6 +11,7 @@ const SET_BY_FLOOR: [string, (slug: string) => string][] = [
   ['FLOOR_CACHE_URL', () => "The project's cache. REDIS_URL too, unless you set your own"],
   ['FLOOR_PROJECT', (s) => s],
   ['FLOOR_ENVIRONMENT', () => 'production, or the environment’s name'],
+  ['FLOOR_URL', () => 'This Floor’s address, for its API'],
   ['FLOOR_DEPLOYMENT', () => 'The id of the deploy that is running'],
 ]
 
@@ -34,7 +35,7 @@ export function Variables() {
           <Card className="gap-0 overflow-hidden p-0" aria-labelledby="vr-floor">
             <CardHeader className="flex-col items-start gap-0.5 border-b border-divider">
               <CardTitle id="vr-floor">Set by Floor</CardTitle>
-              <span className="text-[13px] text-muted-foreground">Every deploy gets these. PORT and names starting FLOOR_ are Floor&apos;s own.</span>
+              <span className="text-[13px] text-muted-foreground">Every deploy gets these. PORT and names starting FLOOR_ are Floor&apos;s own, except FLOOR_CLIENT_ID, FLOOR_CLIENT_SECRET, FLOOR_LOG, FLOOR_LOG_FORMAT and FLOOR_DB_POOL: those are yours to set.</span>
             </CardHeader>
             <dl className="m-0 flex flex-col text-[14px]">
               {SET_BY_FLOOR.map(([n, what]) => (

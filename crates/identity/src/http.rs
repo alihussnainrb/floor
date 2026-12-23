@@ -55,7 +55,8 @@ async fn sessions_only(
         )
     {
         return Error::forbidden(
-            "access tokens can't change accounts, sign-in or tokens; use the console",
+            "access tokens (what `floor login` saves is one) can't change accounts, roles, \
+             sign-in clients or tokens; use the console",
         )
         .into_response();
     }

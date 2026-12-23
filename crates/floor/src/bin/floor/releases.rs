@@ -15,7 +15,7 @@ use reqwest::Method;
 use sha2::{Digest, Sha256};
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -26,9 +26,8 @@ pub enum Kind {
 
 #[derive(Subcommand)]
 pub enum KeysCmd {
-    List {
-        project: String,
-    },
+    /// The keys whose signatures the project's releases are checked with.
+    List { project: String },
     /// Register a P-256 public key (PEM) that signs this project's releases.
     Add {
         project: String,
@@ -36,28 +35,22 @@ pub enum KeysCmd {
         public_key: PathBuf,
     },
     /// Stop accepting new releases signed with it.
-    Revoke {
-        project: String,
-        name: String,
-    },
+    Revoke { project: String, name: String },
 }
 
 #[derive(Subcommand)]
 pub enum ReleasesCmd {
     /// Releases of one project, or all.
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// One release: rollout, devices and timeline. RELEASE is an id or target@version.
-    Show {
-        project: String,
-        release: String,
-    },
+    Show { project: String, release: String },
     /// Announce, upload and verify a signed file.
     Upload {
         project: String,
-        /// The device type, e.g. sl-gateway.
+        /// The device type, e.g. gate-controller.
         target: String,
         version: String,
         file: PathBuf,
@@ -91,31 +84,21 @@ pub enum ReleasesCmd {
         #[arg(long = "device")]
         devices: Option<Vec<String>>,
     },
+    /// Pause a rollout: devices that haven't installed it yet aren't offered it.
     Pause {
         project: String,
         release: String,
         #[arg(long, default_value = "")]
         reason: String,
     },
-    Resume {
-        project: String,
-        release: String,
-    },
+    /// Go on with a paused rollout.
+    Resume { project: String, release: String },
     /// Stop the rollout for good.
-    Abort {
-        project: String,
-        release: String,
-    },
+    Abort { project: String, release: String },
     /// Skip the soak and offer it to everyone left.
-    Advance {
-        project: String,
-        release: String,
-    },
+    Advance { project: String, release: String },
     /// Delete a release that isn't rolling out.
-    Remove {
-        project: String,
-        release: String,
-    },
+    Remove { project: String, release: String },
     /// Signing keys.
     #[command(subcommand)]
     Keys(KeysCmd),
@@ -188,11 +171,9 @@ pub async fn releases(client: &Client, cmd: ReleasesCmd, json: bool) -> anyhow::
     let base = |p: &str, id: &str| format!("/v1/projects/{p}/releases/{id}");
     match cmd {
         ReleasesCmd::List { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/releases"),
-                None => "/v1/admin/releases".into(),
-            };
-            let list: Vec<Release> = client.get(&path).await?;
+            let list: Vec<Release> = client
+                .rows(project.slug(), "/v1/admin/releases", "releases")
+                .await?;
             if json {
                 return print_json(&list);
             }

@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, Input } from '@/components/ui/input'
 import { PageSkeleton } from '@/components/ui/skeleton'
 import { api, type Deployment, errorMessage, type LinkedRepo, type Project } from '@/lib/api'
+import { environmentAddresses } from '@/lib/hosts'
 import { paths } from '@/lib/paths'
 import { useCreateEnvironment, useDeleteProject, useEnvironmentDeploys, useLinkRepo } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
@@ -124,7 +125,7 @@ function AddDialog({ root, repo, open, onOpenChange }: { root: Project; repo: Li
             <span className="text-[14px] font-medium text-heading">What it gets of its own</span>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2">
               {[
-                ['Addresses', root.hostnames.length ? root.hostnames.map((h) => `${n || 'staging'}.${h}`).join(', ') : 'Add them in its settings'],
+                ['Addresses', environmentAddresses(root, n || 'staging').join(', ') || 'Add them in its settings'],
                 ['A database', `${root.slug}-${n || 'staging'}, made when it needs one`],
                 ['Devices and their topics', `${root.slug}-${n || 'staging'}/…`],
                 ['Files, key-value, queues, secrets, sign-in', 'Set up separately'],

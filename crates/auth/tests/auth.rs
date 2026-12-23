@@ -146,7 +146,7 @@ async fn setup(db: PgPool) -> T {
 async fn methods_are_off_until_turned_on(db: PgPool) {
     let t = setup(db).await;
     // No key: refused. With it, every method is off.
-    let (status, _) = t
+    let (status, e) = t
         .call(
             Method::GET,
             "/auth/v1/sac/settings",
@@ -156,6 +156,7 @@ async fn methods_are_off_until_turned_on(db: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(e["error"]["code"], "wrong_key");
     let (status, s) = t
         .call(
             Method::GET,
@@ -276,7 +277,7 @@ async fn passwords_codes_resets_and_invites(db: PgPool) {
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Refresh rotates; the old refresh token used again ends the session.
+    // Refresh rotates; the old refresh token used again later ends the session.
     let first = session["refresh_token"].as_str().unwrap().to_owned();
     let (status, next) = t
         .post(
@@ -286,6 +287,19 @@ async fn passwords_codes_resets_and_invites(db: PgPool) {
         .await;
     assert_eq!(status, StatusCode::OK, "{next}");
     let second = next["refresh_token"].as_str().unwrap().to_owned();
+    // Right after, it's another tab or an answer that got lost: the same new one.
+    let (status, again) = t
+        .post(
+            "/token",
+            json!({ "grant_type": "refresh_token", "refresh_token": first }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["refresh_token"], json!(second));
+    sqlx::query("UPDATE auth.sessions SET rotated_at = now() - interval '31 seconds'")
+        .execute(&db)
+        .await
+        .unwrap();
     let (status, _) = t
         .post(
             "/token",
@@ -702,6 +716,61 @@ async fn people_with_a_project_role_move_to_its_auth(db: PgPool) {
         json!("https://sac.test/*"),
         "{keys}"
     );
+}
+
+/// Tabs share a session, and all of them refresh when its access token runs out.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn tabs_that_refresh_together_keep_their_session(db: PgPool) {
+    let t = setup(db.clone()).await;
+    let (status, _) = t
+        .admin(
+            Method::PUT,
+            "/settings",
+            json!({
+                "methods": { "email_password": { "on": true, "confirm_email": false, "min_length": 10 } },
+                "signup": "open", "signup_role": "resident",
+                "session_days": 30, "access_minutes": 60, "invite_days": 7,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, up) = t
+        .post(
+            "/signup",
+            json!({ "email": "ana@example.com", "password": "hunter22hunter" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{up}");
+    let first = up["session"]["refresh_token"].clone();
+    let refresh = async |token: &Value| {
+        t.post(
+            "/token",
+            json!({ "grant_type": "refresh_token", "refresh_token": token }),
+        )
+        .await
+    };
+    let tabs = tokio::join!(
+        refresh(&first),
+        refresh(&first),
+        refresh(&first),
+        refresh(&first)
+    );
+    let tabs = [tabs.0, tabs.1, tabs.2, tabs.3];
+    for (status, body) in &tabs {
+        assert_eq!(*status, StatusCode::OK, "{body}");
+        assert_eq!(body["refresh_token"], tabs[0].1["refresh_token"]);
+    }
+    // The next refresh is an ordinary one, and signing out ends it for every tab.
+    let (status, next) = refresh(&tabs[3].1["refresh_token"]).await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert_ne!(next["refresh_token"], tabs[0].1["refresh_token"]);
+    sqlx::query("UPDATE auth.sessions SET revoked_at = now()")
+        .execute(&db)
+        .await
+        .unwrap();
+    for token in [&tabs[0].1["refresh_token"], &next["refresh_token"]] {
+        assert_eq!(refresh(token).await.0, StatusCode::UNAUTHORIZED);
+    }
 }
 
 /// Sign-ups open, by password (confirmed later, or not) and by code.

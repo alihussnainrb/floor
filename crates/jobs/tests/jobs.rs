@@ -341,7 +341,7 @@ async fn cron_enqueues_on_schedule(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{entry}");
-    assert_eq!(entry["timezone"], "Asia/Karachi");
+    assert_eq!(entry["timezone"], "UTC");
     assert!(entry["next_run_at"].is_string());
 
     // Not due yet: nothing happens.
@@ -383,4 +383,75 @@ async fn cron_enqueues_on_schedule(db: PgPool) {
 
     let (status, _) = call(&app, Method::DELETE, &format!("{c}/sweep"), json!(null)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// "02:00" is the project's, until a schedule names a zone of its own.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn schedules_follow_the_projects_time_zone(db: PgPool) {
+    let (app, jobs) = setup(&db).await;
+    let c = "/v1/projects/sl/cron";
+    let put = async |name: &str, body: Value| {
+        let (status, entry) = call(&app, Method::PUT, &format!("{c}/{name}"), body).await;
+        assert_eq!(status, StatusCode::OK, "{entry}");
+        entry
+    };
+    let move_to = async |zone: &str| {
+        call(
+            &app,
+            Method::PATCH,
+            "/v1/projects/sl",
+            json!({ "timezone": zone }),
+        )
+        .await
+    };
+    let nightly = json!({ "schedule": "0 2 * * *", "queue": "reports" });
+    let mut own = nightly.clone();
+    own["timezone"] = json!("asia/tokyo");
+    let mut paused = nightly.clone();
+    paused["enabled"] = json!(false);
+
+    let ours = put("ours", nightly.clone()).await;
+    assert_eq!(ours["follows_project"], true);
+    let tokyo = put("tokyo", own).await;
+    assert_eq!(tokyo["timezone"], "Asia/Tokyo");
+    assert_eq!(tokyo["follows_project"], false);
+    put("paused", paused).await;
+
+    for bad in ["Berlin", "+05:00", ""] {
+        let (status, body) = move_to(bad).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {body}");
+    }
+    // Karachi has no summer time, so 02:00 there is 21:00 UTC all year.
+    let (status, project) = move_to("asia/karachi").await;
+    assert_eq!(status, StatusCode::OK, "{project}");
+    assert_eq!(project["timezone"], "Asia/Karachi");
+    assert_eq!(floor_jobs::cron::run_due(&jobs).await.unwrap(), 0);
+
+    let of = async |name: &str| {
+        let (_, list) = call(&app, Method::GET, c, json!(null)).await;
+        let list = list.as_array().unwrap().clone();
+        list.into_iter().find(|e| e["name"] == name).unwrap()
+    };
+    let moved = of("ours").await;
+    assert_eq!(moved["timezone"], "Asia/Karachi");
+    let next = moved["next_run_at"].as_str().unwrap();
+    assert!(next.contains("T21:00:00"), "{next}");
+    let still = of("tokyo").await;
+    assert_eq!(still["timezone"], "Asia/Tokyo");
+    assert_eq!(still["next_run_at"], tokyo["next_run_at"]);
+    // A paused one moves without waking up.
+    let paused = of("paused").await;
+    assert_eq!(paused["timezone"], "Asia/Karachi");
+    assert_eq!(paused["next_run_at"], Value::Null);
+
+    // An environment starts on its project's zone.
+    let (status, staging) = call(
+        &app,
+        Method::POST,
+        "/v1/projects/sl/environments",
+        json!({ "name": "staging" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{staging}");
+    assert_eq!(staging["timezone"], "Asia/Karachi");
 }

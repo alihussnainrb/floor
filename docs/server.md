@@ -95,8 +95,8 @@ email sender. `floor server upgrade` runs it with `FLOOR_UPGRADE=1`
   Uncomment the line: an empty `FLOORD_…=` line still counts as set, and floord refuses to start.
 - **Blob storage** needs nothing filled in: install.sh runs Garage, adds `[data.blob]` to
   `floord.toml` and writes its keys to `floord.env`. It's reached at `files.<floord's hostname>`
-  (`files.usefloor.dev`; `FLOOR_FILES_HOST` for another): a `*.usefloor.dev` DNS record pointing
-  at the server covers it, and every other `<name>.usefloor.dev` too.
+  (`files.app.usefloor.dev`; `FLOOR_FILES_HOST` for another): a `*.app.usefloor.dev` DNS record pointing
+  at the server covers it, and every other `<name>.app.usefloor.dev` too.
 - **`floord.toml`:** in `/etc/floor/floord.toml`.
 - **pgBackRest for R2:** `/etc/pgbackrest/pgbackrest.conf`, with the keys in
   `/etc/pgbackrest/conf.d/secrets.conf`.
@@ -107,7 +107,7 @@ Then run `systemctl restart floord`.
 certificate from Let's Encrypt once the route exists and port 80 is reachable:
 
 ```bash
-floor gateway add usefloor.dev --kind floor
+floor gateway add app.usefloor.dev --kind floor
 ```
 
 **Firewall:** open these ports and nothing else. Every other service listens on 127.0.0.1.

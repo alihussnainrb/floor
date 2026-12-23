@@ -3,7 +3,7 @@ title: "Deploy a backend"
 description: "Ship a backend (and its dashboard) to Floor from your machine, then from GitHub on every push."
 ---
 
-By the end of this page your backend runs on Floor's server at its own address, and every push to `main` deploys it again. You need a backend that builds (see [Your first backend](/docs/start/first-backend)), the `floor` CLI signed in (see [Install](/docs/start/install)), and a project on Floor with the hostname you want to serve.
+By the end of this page your backend runs on Floor's server at its own address, and every push to `main` deploys it again. You need a backend that builds (see [Your first backend](/docs/start/first-backend)), the `floor` CLI signed in (see [Install](/docs/start/install)), and a project on Floor.
 
 A deploy builds everything `floor.toml` names into one `.floor` release file, ships it to Floor, runs the backend's migrations, starts the new version next to the old one, and switches traffic once it answers. Nothing needs Docker or a registry.
 
@@ -17,7 +17,8 @@ version = "1.5.0"                          # optional: else the backend crate's 
 
 # The backend: the crate next to floor.toml.
 [backend]
-mount = "access-control.example.com/api"   # a hostname of the project, and the path it serves under
+mount = "access-control.example.com/api"   # a hostname of the project, and the path it serves under;
+                                           # "/api" alone: the project's own address
 health = "/api/health"                     # must answer below 500 before it goes live (default /)
 memory_mb = 256                            # default 256
 cpu = 1                                    # cores (default 1)
@@ -34,8 +35,9 @@ hostname = "access-control.example.com"
 spa = true                                 # unknown paths get index.html
 ```
 
-- **`mount`** is a hostname, or a hostname and a path. The backend sees the whole path (`/api/visits`). Mounting it under the dashboard's hostname means the dashboard calls it without CORS.
-- **`project`** is the project's slug. The hostname must be one of the project's hostnames (Settings › General in the console, or `floor projects update sac --host …`, which replaces the list, so repeat `--host` for each).
+- **`mount`** is a hostname, a hostname and a path, or a path alone. The backend sees the whole path (`/api/visits`). Mounting it under the dashboard's hostname means the dashboard calls it without CORS.
+- **Without a hostname** (`mount = "/api"`, and a site with no `hostname`), both answer at the project's own address, the one `floor projects show sac` prints. That's enough for a first deploy: Floor gives each project an address, `<project>.<its domain for projects>`, with its certificate.
+- **`project`** is the project's slug. A hostname in `floor.toml` must be one of the project's (Settings › General in the console, or `floor projects update sac --host …`, which replaces the list, so repeat `--host` for each). If the project has no address at all, the Floor you use gives none: add a hostname first.
 - **`[[sites]]`** is optional. A site serves a whole hostname from blob storage.
 - **`[[apps]]`** is for a program that isn't a Floor backend: a built folder and a `run` command, listening on `$PORT`. It takes the same `health`, `memory_mb`, `cpu`, `idle` and `outbound` keys.
 
@@ -122,7 +124,7 @@ jobs:
   floor:
     uses: alihussnainrb/floor/.github/workflows/floor-deploy.yml@main
     with:
-      floor-url: https://usefloor.dev
+      floor-url: https://app.usefloor.dev
       bun: true            # set up Bun for the dashboard's build command
 ```
 
@@ -149,11 +151,11 @@ Variables and secrets live in Floor, per environment, not in GitHub. Build comma
 
 ```bash
 floor deployments set-var sac VITE_API_URL https://access-control.example.com/api --env production
-floor deployments set-var sac GATE_VENDOR_TOKEN … --env production --secret
+floor deployments set-var sac GATE_VENDOR_TOKEN --env production --secret
 floor deployments vars sac
 ```
 
-Secret values are never shown again and are masked in CI logs. A change applies on the next deploy. In the console: Settings › Variables and secrets.
+Without a value on the command line, `set-var` asks for it or reads it from stdin, which keeps a secret out of your shell history. Secret values are never shown again and are masked in CI logs. A change applies on the next deploy. In the console: Settings › Variables and secrets.
 
 A backend can also read values while it runs with `cx.secret("NAME")`. These are the page's "For apps" section, or `floor secrets set sac NAME` (which reads the value from stdin; add `--plain` for one that isn't sensitive). Each is a secret or a plain value, and a change is read the next call, with no deploy.
 

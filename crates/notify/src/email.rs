@@ -515,7 +515,8 @@ pub async fn remove_sender(s: &NotifyState, id: Uuid) -> Result<()> {
 }
 
 /// The From address for a project's email: the one asked for (it must be the project's), else
-/// the project's first sender, else the platform's.
+/// the project's first sender, else the platform's. From the platform's, a project's email is
+/// named after the project ("Frostline via Floor"): its customers don't know Floor.
 pub(crate) async fn pick_sender(
     s: &NotifyState,
     project_id: Option<Uuid>,
@@ -524,8 +525,10 @@ pub(crate) async fn pick_sender(
     if let Some(from) = from {
         let (address, _) = parse_address(from)?;
         let found: Option<(String, String)> = sqlx::query_as(
-            "SELECT address, name FROM notify.email_senders
-             WHERE address = $1 AND (project_id IS NOT DISTINCT FROM $2 OR project_id IS NULL)",
+            "SELECT s.address, CASE WHEN s.project_id IS NULL AND p.id IS NOT NULL AND s.name <> ''
+                                    THEN p.name || ' via ' || s.name ELSE s.name END
+             FROM notify.email_senders s LEFT JOIN core.projects p ON p.id = $2
+             WHERE s.address = $1 AND (s.project_id IS NOT DISTINCT FROM $2 OR s.project_id IS NULL)",
         )
         .bind(&address)
         .bind(project_id)
@@ -536,9 +539,11 @@ pub(crate) async fn pick_sender(
         });
     }
     let found: Option<(String, String)> = sqlx::query_as(
-        "SELECT address, name FROM notify.email_senders
-         WHERE project_id IS NOT DISTINCT FROM $1 OR project_id IS NULL
-         ORDER BY project_id IS NULL, created_at LIMIT 1",
+        "SELECT s.address, CASE WHEN s.project_id IS NULL AND p.id IS NOT NULL AND s.name <> ''
+                                THEN p.name || ' via ' || s.name ELSE s.name END
+         FROM notify.email_senders s LEFT JOIN core.projects p ON p.id = $1
+         WHERE s.project_id IS NOT DISTINCT FROM $1 OR s.project_id IS NULL
+         ORDER BY s.project_id IS NULL, s.created_at LIMIT 1",
     )
     .bind(project_id)
     .fetch_optional(&s.db)
