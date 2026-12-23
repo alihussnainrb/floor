@@ -1,5 +1,6 @@
 import type { Claims } from './jwt.js'
 import { forbidden, unauthorized } from './errors.js'
+import { allows, limitsOf, type Permissions } from './limit.js'
 
 /** Who may call a route. Every route says; a route without one fails at startup and at build. */
 export type Access =
@@ -33,9 +34,6 @@ export interface Caller {
   device?: string
 }
 
-/** Role lists per permission: `{ "visits:read": ["admin", "guard"] }`. */
-export type Permissions = Record<string, string[]>
-
 export function callerOf(c: Claims): Caller {
   const kind = c.token_use === 'device' ? 'device' : c.token_use === 'service' ? 'service' : 'user'
   return {
@@ -56,13 +54,6 @@ export function callerOf(c: Claims): Caller {
   }
 }
 
-/** Whether `caller` may `perm`: one of their project roles is listed for it, or their role in the active organization allows it. */
-export function allows(permissions: Permissions, caller: Caller | undefined, perm: string): boolean {
-  if (!caller) return false
-  const roles = permissions[perm] ?? []
-  return caller.roles.some((r) => roles.includes(r)) || caller.orgPermissions.includes(perm)
-}
-
 /** The token kinds a route takes, before roles are looked at. */
 export function usesFor(a: Access): string[] {
   if ('device' in a) return ['device']
@@ -73,7 +64,10 @@ export function describe(a: Access): Record<string, unknown> {
   return { ...a }
 }
 
-/** Throws 401/403 unless `caller` passes `a`. A device token is refused on every non-device route. */
+/**
+ * Throws 401/403 unless `caller` passes `a`. A device token is refused on every non-device route.
+ * Someone with a permission only inside a limit passes: the handler has the limit.
+ */
 export function check(a: Access, caller: Caller | undefined, permissions: Permissions): void {
   if ('public' in a) return
   if (!caller) throw unauthorized()
@@ -92,7 +86,7 @@ export function check(a: Access, caller: Caller | undefined, permissions: Permis
     return
   }
   if ('can' in a) {
-    if (!allows(permissions, caller, a.can)) throw forbidden(`you may not ${a.can}`)
+    if (!allows(permissions, caller, a.can) && limitsOf(permissions, caller, a.can).length === 0) throw forbidden(`you may not ${a.can}`)
     return
   }
 }

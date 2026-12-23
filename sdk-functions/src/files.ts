@@ -2,9 +2,8 @@
 
 import type { AppParts, EventEntry, RouteEntry } from './app.js'
 import { METHODS } from './app.js'
-import type { Channel } from './define.js'
+import type { Channel, PermissionMap } from './define.js'
 import { isEventDef, isRouteDef } from './define.js'
-import type { Permissions } from './access.js'
 
 export interface FileModules {
   routes: { file: string; path: string; mod: Record<string, unknown> }[]
@@ -38,7 +37,7 @@ export function fromFiles(f: FileModules): AppParts {
     if (!isEventDef(def)) throw new Error(`${e.file}: export default mqtt(...), device(...), job(...), cron(...) or event(...)`)
     events.push({ name: e.name, def, file: e.file })
   }
-  const permissions = (f.permissions?.default ?? {}) as Permissions
+  const permissions = (f.permissions?.default ?? {}) as PermissionMap
   const channels = Object.values(f.channels ?? {}).filter(
     (v): v is Channel => !!v && typeof v === 'object' && typeof (v as Channel).name === 'string',
   )

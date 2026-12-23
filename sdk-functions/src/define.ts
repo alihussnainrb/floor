@@ -1,11 +1,13 @@
 import type { Context } from 'hono'
-import type { Access, Permissions } from './access.js'
+import type { Access } from './access.js'
 import { validateAccess } from './access.js'
 import type { Cx } from './cx.js'
+import type { Grants, Limit, LimitKeys, Permissions } from './limit.js'
 
 // --- routes ----------------------------------------------------------------------------------
 
-export type RouteHandler = (c: Context, cx: Cx) => Response | Promise<Response>
+/** `limit` says which records the caller may use the route's `can` on; see `permissions`. */
+export type RouteHandler = (c: Context, cx: Cx, limit: Limit) => Response | Promise<Response>
 
 export interface RouteOptions {
   /** Largest body: `"20mb"` (1kb to 1gb). Default 1 MiB. */
@@ -173,13 +175,75 @@ export function isRouteDef(v: unknown): v is RouteDef {
 
 // --- permissions and channels ----------------------------------------------------------------
 
-/** Which project roles may do what: `permissions({ 'visits:read': ['admin', 'guard'] })`. */
-export function permissions(map: Permissions): Permissions {
-  for (const [perm, roles] of Object.entries(map)) {
-    if (!/^[a-z0-9_.-]+:[a-z0-9_.*-]+$/i.test(perm)) throw new Error(`permission "${perm}" must be resource:action`)
-    if (!Array.isArray(roles)) throw new Error(`permission "${perm}": a list of roles`)
+/** A role, or roles that have it only inside a limit: `{ user: 'own', 'group-admin': ['own', 'group'] }`. */
+export type Grant = string | Record<string, string | string[]>
+
+/** `resource:action` and who may: `{ 'visits:read': ['admin', 'guard'] }`. */
+export type PermissionMap = Record<string, Grant[]>
+
+const LIMIT = /^[a-z][a-z0-9_-]{0,63}$/i
+
+/**
+ * Which project roles may do what. A role can have a permission only on some records: `own` is
+ * the caller's own (their user id), and any other limit is a function that gives the caller's
+ * keys.
+ *
+ * ```ts
+ * export default permissions(
+ *   {
+ *     'vehicles:read': ['admin', 'guard', { user: 'own' }],
+ *     'vehicles:edit': ['admin', { user: 'own', 'group-admin': ['own', 'group'] }],
+ *   },
+ *   { group: (cx) => groupsOf(cx.user().sub) },
+ * )
+ * ```
+ *
+ * A route on such a permission takes the caller's limit and checks each record with it:
+ *
+ * ```ts
+ * export const PATCH = route({ can: 'vehicles:edit' }, async (c, cx, limit) => {
+ *   const v = await load(cx, c.req.param('id'))
+ *   limit.check({ own: v.owner_id, group: v.group_id })
+ *   ...
+ * })
+ * ```
+ */
+export function permissions(map: PermissionMap, limits: Record<string, LimitKeys> = {}): Permissions {
+  const defined = new Map(Object.entries(limits))
+  for (const [name, keys] of defined) {
+    if (!LIMIT.test(name)) throw new Error(`limit "${name}": letters, digits, _ -, up to 64`)
+    if (typeof keys !== 'function') throw new Error(`limit "${name}": a function that gives the caller's keys`)
   }
-  return map
+  const grants = new Map<string, Grants>()
+  for (const [perm, who] of Object.entries(map)) {
+    if (!/^[a-z0-9_.-]+:[a-z0-9_.*-]+$/i.test(perm)) throw new Error(`permission "${perm}" must be resource:action`)
+    if (!Array.isArray(who)) throw new Error(`permission "${perm}": a list of roles`)
+    const g: Grants = { roles: [], limited: new Map() }
+    for (const w of who) {
+      if (typeof w === 'string' && w) {
+        g.roles.push(w)
+        continue
+      }
+      if (!w || typeof w !== 'object' || Array.isArray(w)) throw new Error(`permission "${perm}": a role, or { role: limit }`)
+      for (const [role, l] of Object.entries(w)) {
+        const names = Array.isArray(l) ? l : [l]
+        if (names.length === 0) throw new Error(`permission "${perm}": say which limit ${role} has, or list it as a role`)
+        for (const n of names) {
+          if (n !== 'own' && !defined.has(n)) {
+            throw new Error(`permission "${perm}" limits ${role} to "${n}", but nothing says what that is: permissions({ ... }, { ${n}: (cx) => keys })`)
+          }
+        }
+        g.limited.set(role, [...new Set([...(g.limited.get(role) ?? []), ...names])])
+      }
+    }
+    grants.set(perm, g)
+  }
+  return { kind: 'permissions', grants, limits: defined }
+}
+
+/** A plain map does too, when no role has a limit of the app's own. */
+export function asPermissions(p: Permissions | PermissionMap | undefined): Permissions {
+  return p && (p as Permissions).kind === 'permissions' ? (p as Permissions) : permissions((p ?? {}) as PermissionMap)
 }
 
 export interface ChannelAccess {

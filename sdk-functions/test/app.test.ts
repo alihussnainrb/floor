@@ -174,6 +174,6 @@ describe('the manifest', () => {
       { name: 'receipts', queue: 'receipts', concurrency: 2 },
     ])
     expect(m.channels).toEqual([{ name: 'lanes', roles: ['admin', 'guard'], org: true }])
-    expect(m.permissions['visits:read']).toEqual(['admin', 'guard'])
+    expect(m.permissions['visits:read']).toEqual({ roles: ['admin', 'guard'] })
   })
 })

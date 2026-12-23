@@ -1,16 +1,17 @@
 import { SQL } from 'bun'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import type { Access, Caller, Permissions } from './access.js'
+import type { Access, Caller } from './access.js'
 import { callerOf, check, usesFor } from './access.js'
 import type { Bindings } from './bindings.js'
 import { HttpBindings, NoBindings } from './bindings.js'
 import type { Db, EventInfo } from './cx.js'
 import { Cx } from './cx.js'
-import type { Channel, CronRun, DeviceEvent, EventDef, JobRun, MqttMessage, ProjectEvent, RouteDef } from './define.js'
-import { isEventDef, isRouteDef } from './define.js'
+import type { Channel, CronRun, DeviceEvent, EventDef, JobRun, MqttMessage, PermissionMap, ProjectEvent, RouteDef } from './define.js'
+import { asPermissions, isEventDef, isRouteDef } from './define.js'
 import { FloorCallError, HttpError, badRequest } from './errors.js'
 import { TokenVerifier } from './jwt.js'
+import { isLimited, limitFor, type Limit, type Permissions } from './limit.js'
 import { DEFAULT_BODY, DEFAULT_TIMEOUT, parseDuration, parseSize } from './limits.js'
 import { SignatureError, verifyEvent } from './signature.js'
 
@@ -80,7 +81,7 @@ export interface EventEntry {
 export interface AppParts {
   routes?: RouteEntry[]
   events?: EventEntry[]
-  permissions?: Permissions
+  permissions?: Permissions | PermissionMap
   channels?: Channel[]
   /** An existing Hono app to add Floor to (its own routes stay as they are). */
   hono?: Hono
@@ -96,7 +97,7 @@ export interface Manifest {
   routes: { method: string; path: string; access: Access; body_bytes: number; timeout_ms: number }[]
   events: Record<string, unknown>[]
   channels: { name: string; roles: string[]; permission?: string; org: boolean }[]
-  permissions: Permissions
+  permissions: Record<string, { roles: string[]; limited?: Record<string, string[]> }>
   limits: { memory_mb?: number; concurrency?: number; idle?: string }
 }
 
@@ -138,7 +139,7 @@ export class FloorApp {
 
   constructor(private parts: AppParts) {
     this.routes = [...(parts.routes ?? [])].sort(bySpecificity)
-    this.permissions = parts.permissions ?? {}
+    this.permissions = asPermissions(parts.permissions)
     this.channels = parts.channels ?? []
     this.config = parts.config
     this.events = new Map()
@@ -160,6 +161,23 @@ export class FloorApp {
       seen.add(key)
       parseSize(r.def.options.body ?? DEFAULT_BODY, `${where} ${r.method}`)
       parseDuration(r.def.options.timeout ?? DEFAULT_TIMEOUT, `${where} ${r.method} timeout`)
+      // Forgetting the limit would give a role that may on its own records every record.
+      const takesLimit = r.def.handler.length > 2
+      const can = 'can' in r.def.access ? r.def.access.can : undefined
+      if (can === undefined && takesLimit) throw new Error(`${where}: ${r.method} takes a limit, which needs { can: '...' } on the route`)
+      if (can !== undefined && isLimited(this.permissions, can) && !takesLimit) {
+        throw new Error(
+          `${where}: ${r.method} needs "${can}", which some roles have only on certain records: take the limit, (c, cx, limit) => ..., and check each record with it`,
+        )
+      }
+    }
+    for (const ch of this.channels) {
+      // Everyone who may listen hears every message.
+      if (ch.permission && isLimited(this.permissions, ch.permission)) {
+        throw new Error(
+          `channel "${ch.name}" needs "${ch.permission}", which some roles have only on certain records: a channel can't be limited, so give it a permission of its own`,
+        )
+      }
     }
     this.hono = parts.hono ?? new Hono()
     this.mount()
@@ -261,6 +279,13 @@ export class FloorApp {
     return org
   }
 
+  /** The handler, with the caller's limit when the route has a `can`; without one it takes none (see the constructor). */
+  private async handle(r: RouteEntry, c: Context, cx: Cx, caller: Caller | undefined): Promise<Response> {
+    const a = r.def.access
+    const limit = 'can' in a && caller ? await limitFor(this.permissions, caller, a.can, cx) : undefined
+    return r.def.handler(c, cx, limit as Limit)
+  }
+
   private mount(): void {
     this.own.get('/_floor/health', (c) => c.json({ ok: true, deployment: this.cfg().deployment }))
     this.own.post('/_floor/events/:name', (c) => this.deliver(c))
@@ -285,7 +310,7 @@ export class FloorApp {
           }, timeout)
         })
         try {
-          return await Promise.race([Promise.resolve(r.def.handler(c, cx)), late])
+          return await Promise.race([this.handle(r, c, cx, caller), late])
         } catch (e) {
           // Reading the body failed because it's too big, however the handler put it.
           throw over() ?? e
@@ -393,7 +418,12 @@ export class FloorApp {
       channels: this.channels
         .filter((ch) => ch.roles?.length || ch.permission || ch.org)
         .map((ch) => ({ name: ch.name, roles: ch.roles ?? [], permission: ch.permission, org: !!ch.org })),
-      permissions: this.permissions,
+      permissions: Object.fromEntries(
+        [...this.permissions.grants].map(([perm, g]) => [
+          perm,
+          g.limited.size ? { roles: g.roles, limited: Object.fromEntries(g.limited) } : { roles: g.roles },
+        ]),
+      ),
       limits: { memory_mb: l.memoryMb, concurrency: l.concurrency, idle: l.idle },
     }
   }
@@ -502,7 +532,7 @@ export function createApp(parts: AppParts): FloorApp {
  */
 export function floor(
   hono: Hono,
-  o: { events?: Record<string, EventDef>; permissions?: Permissions; channels?: Channel[]; config?: Config } = {},
+  o: { events?: Record<string, EventDef>; permissions?: Permissions | PermissionMap; channels?: Channel[]; config?: Config } = {},
 ): FloorApp {
   return new FloorApp({
     hono,

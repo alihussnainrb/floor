@@ -41,8 +41,20 @@ pub struct Manifest {
     pub handlers: Vec<Handler>,
     pub channels: Vec<ChannelSpec>,
     /// Which project roles may do what.
-    pub permissions: BTreeMap<String, Vec<String>>,
+    pub permissions: BTreeMap<String, Grants>,
     pub limits: Limits,
+}
+
+/// Who has one permission. The function checks it; unknown keys are refused, since ignoring one
+/// would show the wrong people as having it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grants {
+    /// The roles that have it on every record.
+    pub roles: Vec<String>,
+    /// By role: only on records inside one of these limits (`own`, or one of the app's).
+    #[serde(default)]
+    pub limited: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +156,7 @@ struct Written {
     #[serde(default)]
     channels: Vec<WrittenChannel>,
     #[serde(default)]
-    permissions: BTreeMap<String, Vec<String>>,
+    permissions: BTreeMap<String, Grants>,
     #[serde(default)]
     limits: WrittenLimits,
 }
@@ -502,6 +514,25 @@ impl Manifest {
         if w.permissions.len() > MAX_PERMISSIONS {
             return Err(format!("at most {MAX_PERMISSIONS} permissions"));
         }
+        for (name, g) in &w.permissions {
+            if let Some((role, _)) = g.limited.iter().find(|(_, l)| l.is_empty()) {
+                return Err(format!(
+                    "permission {name:?} limits {role:?} to nothing: name a limit, or leave \
+                     the role out"
+                ));
+            }
+        }
+        // Everyone who may listen hears every message.
+        if let Some((c, p)) = channels.iter().find_map(|c| {
+            let p = c.permission.as_ref()?;
+            let limited = !w.permissions.get(p)?.limited.is_empty();
+            limited.then_some((&c.name, p))
+        }) {
+            return Err(format!(
+                "channel {c:?} needs {p:?}, which some roles have only on certain records: give \
+                 it a permission of its own"
+            ));
+        }
 
         let memory_mb = w.limits.memory_mb.unwrap_or(DEFAULT_MEMORY_MB);
         if !(64..=8192).contains(&memory_mb) {
@@ -571,7 +602,10 @@ mod tests {
                 { "name": "alerts", "events": ["alert.*"] }
             ],
             "channels": [{ "name": "lanes", "roles": ["admin", "guard"], "org": true }],
-            "permissions": { "visits:read": ["admin", "guard"] },
+            "permissions": {
+                "visits:read": { "roles": ["admin", "guard"] },
+                "visits:edit": { "roles": ["admin"], "limited": { "user": ["own"] } }
+            },
             "limits": { "memory_mb": 256, "concurrency": 32, "idle": "60s" }
         });
         let m = Manifest::parse("gate", m.to_string().as_bytes()).unwrap();
@@ -599,6 +633,9 @@ mod tests {
         );
         assert_eq!(m.handlers[4].on.queue(), Some(("receipts".into(), 2)));
         assert!(m.channels[0].org);
+        assert_eq!(m.permissions["visits:read"].roles, ["admin", "guard"]);
+        assert!(m.permissions["visits:read"].limited.is_empty());
+        assert_eq!(m.permissions["visits:edit"].limited["user"], ["own"]);
         assert_eq!(m.limits.idle, Duration::from_secs(60));
     }
 
@@ -685,6 +722,25 @@ mod tests {
                 ),
                 "are Floor's",
             ),
+            // The form before limits, a misspelt key, and a limit that names nothing.
+            (
+                with("permissions", json!({ "a:b": ["admin"] })),
+                "expected a sequence",
+            ),
+            (
+                with(
+                    "permissions",
+                    json!({ "a:b": { "roles": [], "limit": { "user": ["own"] } } }),
+                ),
+                "limit",
+            ),
+            (
+                with(
+                    "permissions",
+                    json!({ "a:b": { "roles": [], "limited": { "user": [] } } }),
+                ),
+                "limits \"user\" to nothing",
+            ),
             (with("limits", json!({ "idle": "1s" })), "limits.idle"),
             (
                 with("limits", json!({ "concurrency": 0 })),
@@ -694,5 +750,16 @@ mod tests {
             let why = got.expect_err(says);
             assert!(why.contains(says), "{why:?} should say {says:?}");
         }
+    }
+
+    #[test]
+    fn a_channel_cant_use_a_limited_permission() {
+        let mut v = base();
+        v["channels"] = json!([{ "name": "vehicles", "permission": "vehicles:read" }]);
+        v["permissions"] = json!({ "vehicles:read": { "roles": ["admin"] } });
+        Manifest::parse("gate", v.to_string().as_bytes()).unwrap();
+        v["permissions"]["vehicles:read"]["limited"] = json!({ "user": ["own"] });
+        let why = Manifest::parse("gate", v.to_string().as_bytes()).unwrap_err();
+        assert!(why.contains("a permission of its own"), "{why}");
     }
 }

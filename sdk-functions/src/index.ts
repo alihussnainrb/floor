@@ -8,8 +8,10 @@ export type {
   CronRun,
   DeviceEvent,
   EventDef,
+  Grant,
   JobRun,
   MqttMessage,
+  PermissionMap,
   ProjectEvent,
   RouteDef,
   RouteHandler,
@@ -17,7 +19,9 @@ export type {
 } from './define.js'
 export { Cx } from './cx.js'
 export type { Db, EventInfo, Lock, RateLimit, Sql } from './cx.js'
-export type { Access, Caller, Permissions } from './access.js'
+export type { Access, Caller } from './access.js'
+export { Limit } from './limit.js'
+export type { LimitKeys, Permissions, RecordKeys } from './limit.js'
 export type { Bindings } from './bindings.js'
 export { HttpBindings } from './bindings.js'
 export {

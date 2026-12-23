@@ -1,6 +1,6 @@
 import type { Bindings } from './bindings.js'
-import type { Caller, Permissions } from './access.js'
-import { allows } from './access.js'
+import type { Caller } from './access.js'
+import { allows, limitFor, type Limit, type Permissions } from './limit.js'
 import { forbidden, tooManyRequests, unauthorized } from './errors.js'
 import type { Channel } from './define.js'
 
@@ -105,13 +105,25 @@ export class Cx {
     return d
   }
 
+  /**
+   * Whether the caller may `perm` on every record. False for a role that may only on some
+   * (`{ user: 'own' }`): ask `limit` which.
+   */
   can(perm: string): boolean {
     return allows(this.init.permissions, this.caller, perm)
   }
 
-  /** A 403 unless the caller may `perm`. */
+  /** A 403 unless the caller may `perm` on every record. */
   require(perm: string): void {
     if (!this.can(perm)) throw forbidden(`you may not ${perm}`)
+  }
+
+  /**
+   * Which records the caller may use `perm` on; a 403 when none. For a `signedIn` route or a
+   * second permission: a route with `can` has it as its handler's third argument.
+   */
+  async limit(perm: string): Promise<Limit> {
+    return limitFor(this.init.permissions, this.user(), perm, this)
   }
 
   // --- data -------------------------------------------------------------------------------

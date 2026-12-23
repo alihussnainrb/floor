@@ -50,6 +50,27 @@ export default mqtt('+/events', async (m, cx) => {
   `{ roles }`, `{ can: 'visits:read' }` (from `permissions.ts`, or the caller's organization
   role) or `{ device: true }`. The build fails otherwise. Limits per route:
   `route({ role: 'admin', body: '20mb', timeout: '2m' }, …)` (default 1 MiB and 60 s).
+- **A role can have a permission on some records only**, such as its own:
+
+  ```ts
+  // permissions.ts: `own` is the caller's user id; another limit is a function giving their keys
+  export default permissions(
+    { 'vehicles:edit': ['admin', { user: 'own', 'group-admin': ['own', 'group'] }] },
+    { group: (cx) => groupsOf(cx) },
+  )
+
+  // api/vehicles/[id].ts
+  export const PATCH = route({ can: 'vehicles:edit' }, async (c, cx, limit) => {
+    const v = await load(cx, c.req.param('id'))
+    limit.check({ own: v.owner_id, group: v.group_id }) // 403 when it isn't theirs
+    …
+  })
+  ```
+
+  `limit.allows(keys)` answers instead of throwing, and `limit.all()` and `limit.keys('own')` are
+  for a query. The build fails when such a route's handler doesn't take `limit` as its third
+  argument. On a `signedIn` route ask `await cx.limit('vehicles:edit')`; `cx.can()` is false for
+  someone who has it only on some records.
 - **Event handlers:** `mqtt(filter)`, `mqtt(filter, { batch: { max, windowMs } })`,
   `device(events)`, `job({ queue, concurrency })`, `cron(schedule, { timezone })`,
   `event(patterns)`. Throw an `HttpError` with a 4xx to reject an event for good; any other
@@ -57,7 +78,7 @@ export default mqtt('+/events', async (m, cx) => {
 - **`cx`:** `db`, `kv` (get, set, delete, incr, cas, lock, rateLimit), `realtime.publish`,
   `mqtt.publish`, `devices` (get, command, config), `queue(name).add`, `files`,
   `messages.send`, `secret`, and the caller: `user()`, `org()`, `device()`, `can()`,
-  `require()`; `event` (id, type, attempt) in a handler; `signal`, aborted when nobody waits for
+  `require()`, `limit()`; `event` (id, type, attempt) in a handler; `signal`, aborted when nobody waits for
   the answer any more.
 - **An existing Hono app:** `export const app = floor(hono, { events: { receipts: job(…) } })`,
   then `serve(app)`. Don't make it the default export: Bun would also serve it on port 3000.

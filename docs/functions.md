@@ -151,6 +151,13 @@ role, keeps what their last token allows for up to 15 minutes. A route where tha
 A device's organization isn't in its token (devices move between organizations): the framework
 asks the bindings (`GET /v1/devices/{id}`) and keeps the answer for a minute.
 
+**A permission can hold for some records only** (a user's own vehicles, a group's visits). The
+token says who the caller is, and the function compares that with each record: the caller's id for
+`own`, or the keys the app's own function gives. A role with such a limit passes the route's
+`can`, so an app whose handler forgets the limit doesn't build or start. A role that has the
+permission in full wins over one that has it in a limit, and an organization's role that has it,
+has it in full.
+
 Answers for refused callers: 401 with no or a bad token, 403 with a valid token that isn't
 allowed (another project, a missing role or permission, a device token on a non-device route).
 Errors are JSON: `{ "error": { "code": "forbidden", "message": "you may not visits:read" } }`.
@@ -284,7 +291,10 @@ refuses a bad one with the reason (as it refuses a bad link hello today).
     { "name": "alerts", "events": ["alert.*"] }
   ],
   "channels": [{ "name": "lanes", "roles": ["admin", "guard"], "org": true }],
-  "permissions": { "visits:read": ["admin", "guard"] },
+  "permissions": {
+    "visits:read": { "roles": ["admin", "guard"] },
+    "visits:edit": { "roles": ["admin"], "limited": { "user": ["own"] } }
+  },
   "limits": { "memory_mb": 256, "concurrency": 32, "idle": "60s" }
 }
 ```
@@ -299,7 +309,10 @@ Rules floord checks, the same as the link's today:
 - Queues and channels: lowercase letters, digits, `.`, `_`, `-`, up to 64.
 - Cron: five fields or `@daily`-style; without a `timezone`, the project's (Settings › General).
 - Device events: `online`, `offline`, `health`, `config`, `command`.
-
+- `permissions`: the `roles` that have each one on every record, and in `limited` the roles that
+  have it only inside the limits named (`own`, or one of the app's). The function applies them; a
+  channel can't use a permission with a limited role, because everyone who may listen hears
+  every message.
 - `limits`: `memory_mb` 64 to 8192 (default 256), `concurrency` up to 1,000 events at once
   (default 32), `idle` 10 s to 24 h (default 60 s).
 - Up to 1,000 routes, 64 event handlers and 500 permissions; the file up to 4 MB.
