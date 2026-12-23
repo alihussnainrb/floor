@@ -661,6 +661,10 @@ export interface Device {
   health_at: string | null
   /** The version of its type's definition the device says it speaks. */
   type_version: number | null
+  /** The URL it last signed in at: its project's address, or Floor's. */
+  address?: string | null
+  /** The hostname it last connected to MQTT at. */
+  mqtt_host?: string | null
 }
 
 // --- device types and telemetry ---

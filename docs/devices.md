@@ -11,6 +11,15 @@ to the device's own topics and video paths.
 Firmware rarely needs to write it by hand: see [Device SDKs](#device-sdks) for Rust (Linux and
 gateways), C (any RTOS), ESP-IDF and Arduino.
 
+**Which address.** `{floor}` below is the project's own address: the project's settings in the
+console show it, and `https://sl.floor.example` stands for it here. The broker is at the same
+name: `sl.floor.example:8883`, or `wss://sl.floor.example/mqtt`. Only that
+project's devices get in there. Floor's own address (`server.public_url`) works for every project,
+and is the one to use on a Floor without project addresses. Build one of them into the firmware
+and use it throughout: the device signs for the URL it calls, and Floor Connect rings it there. A
+project's address answers from its first claim code, device type or enrollment group on
+([gateway.md](gateway.md#project-addresses)).
+
 ## 1. First boot: make a key
 
 Generate a P-256 (secp256r1) key pair and keep the private key in flash (NVS on ESP32, a
@@ -171,7 +180,7 @@ so nothing listens on it and no port is opened on its network.
 2. Floor rings the device on `<project>/<device>/connect/ring` (not retained):
 
    ```json
-   { "session": "01a2…", "ticket": "flx_…", "url": "https://sl.usefloor.dev/v1/connect/agent",
+   { "session": "01a2…", "ticket": "flx_…", "url": "https://sl.floor.example/v1/connect/agent",
      "kind": "shell", "cols": 120, "rows": 32, "expires_at": "2026-12-18T07:36:00Z" }
    ```
 

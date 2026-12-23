@@ -94,7 +94,7 @@ struct Inner {
 /// use floor_device::{Config, Device, DeviceKey, Event};
 ///
 /// let (key, _) = DeviceKey::load_or_create("/var/lib/floor/device.key")?;
-/// let config = Config::new("https://sl.usefloor.dev", "sl", "SL-GW-0142")
+/// let config = Config::new("https://sl.floor.example", "sl", "SL-GW-0142")
 ///     .claim_code("K4M7-77Q2-X9AB")
 ///     .kind("sl-gateway")
 ///     .firmware_version("3.0.11");
@@ -137,10 +137,17 @@ struct ApiErrorDetail {
 impl Device {
     pub fn new(config: Config, key: DeviceKey) -> Result<Self> {
         config.validate()?;
-        let http = reqwest::Client::builder()
+        // A bad root certificate shows here, not at the first connection.
+        crate::connection::tls_client(&config.root_certificates)?;
+        let mut http = reqwest::Client::builder()
             .user_agent(concat!("floor-device-rs/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(CONNECT_TIMEOUT)
-            .build()?;
+            .connect_timeout(CONNECT_TIMEOUT);
+        for pem in &config.root_certificates {
+            for cert in reqwest::Certificate::from_pem_bundle(pem.as_bytes())? {
+                http = http.add_root_certificate(cert);
+            }
+        }
+        let http = http.build()?;
         Ok(Self {
             inner: Arc::new(Inner { config, key, http }),
         })

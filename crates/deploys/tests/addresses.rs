@@ -221,3 +221,51 @@ async fn on_floors_domain_a_first_deploy_needs_no_hostname(db: PgPool) {
     let named = announce(&s, "login", "api", Some("login.floor-apps.test/api")).await;
     assert!(named.is_err());
 }
+
+/// Floor answers a project's devices at its address on Floor's domain. A deploy that would lose
+/// requests to that is told so.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_deploy_hears_what_floor_answers_itself(db: PgPool) {
+    let domain = ProjectsDomain::new("floor-apps.test", &["floor.test"], false).unwrap();
+    let s = deploys(&db, Some(domain));
+    project(&db, "gate", &["gate.floor-apps.test", "gate.example.com"]).await;
+    let told = async |at: &str| -> Option<String> {
+        announce(&s, "gate", "api", Some(at)).await.unwrap();
+        sqlx::query_scalar(
+            "SELECT message FROM deploys.events
+              WHERE message LIKE '%Floor answers%'
+                AND deployment_id = (SELECT id FROM deploys.deployments ORDER BY created_at DESC LIMIT 1)",
+        )
+        .fetch_optional(&db)
+        .await
+        .unwrap()
+    };
+    let all = told("gate.floor-apps.test").await.unwrap();
+    for kept in [
+        "POST /v1/devices/claim",
+        "POST /v1/devices/token",
+        "WebSockets at /v1/connect/agent",
+        "WebSockets at /mqtt",
+    ] {
+        assert!(all.contains(kept), "{kept}: {all}");
+    }
+    let some = told("gate.floor-apps.test/v1").await.unwrap();
+    assert!(
+        some.contains("/v1/devices/token") && !some.contains("/mqtt"),
+        "{some}"
+    );
+    // Nothing of Floor's under it, or a hostname of the customer's own, where the app gets all.
+    assert_eq!(told("gate.floor-apps.test/api").await, None);
+    assert_eq!(told("gate.example.com").await, None);
+    assert_eq!(told("gate.example.com/mqtt").await, None);
+    // One Floor gave before its domain changed is still Floor's to answer devices at.
+    sqlx::query("UPDATE core.project_hostnames SET from_floor = true WHERE hostname = $1")
+        .bind("gate.example.com")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(told("gate.example.com").await.is_some());
+    // Mounted at one of them, the app would never be asked.
+    let refused = announce(&s, "gate", "api", Some("gate.floor-apps.test/mqtt")).await;
+    assert!(refused.unwrap_err().contains("Floor itself answers /mqtt"));
+}

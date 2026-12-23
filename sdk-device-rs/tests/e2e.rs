@@ -5,7 +5,10 @@
 //!   cargo test -p usefloor-device --test e2e -- --ignored --test-threads 1
 //! ```
 //!
-//! `FLOOR_E2E_URL` defaults to `http://127.0.0.1:8080` (MQTT on 1883 of the same host). The
+//! `FLOOR_E2E_URL` defaults to `http://127.0.0.1:8080` (MQTT on 1883 of the same host). To have
+//! the devices use another address, the project's own, set `FLOOR_E2E_DEVICE_URL`
+//! (`https://sac.localhost:8443`), with its certificate in the file `FLOOR_E2E_CA` when that's
+//! self-signed. The
 //! token needs write access to the project's devices. The tests make claim codes, devices and
 //! a small device type (`sdk-e2e`), and revoke and delete their devices afterwards.
 
@@ -17,6 +20,9 @@ use serde_json::{Value, json};
 #[derive(Clone)]
 struct Floor {
     url: String,
+    /// Where devices find Floor.
+    device_url: String,
+    ca: Option<String>,
     project: String,
     http: reqwest::Client,
     token: String,
@@ -24,8 +30,13 @@ struct Floor {
 
 impl Floor {
     fn from_env() -> Self {
+        let url = std::env::var("FLOOR_E2E_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
         Self {
-            url: std::env::var("FLOOR_E2E_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into()),
+            device_url: std::env::var("FLOOR_E2E_DEVICE_URL").unwrap_or_else(|_| url.clone()),
+            ca: std::env::var("FLOOR_E2E_CA")
+                .ok()
+                .map(|path| std::fs::read_to_string(path).expect("FLOOR_E2E_CA")),
+            url,
             project: std::env::var("FLOOR_E2E_PROJECT").unwrap_or_else(|_| "sac".into()),
             http: reqwest::Client::new(),
             token: std::env::var("FLOOR_E2E_TOKEN")
@@ -49,6 +60,14 @@ impl Floor {
         let text = res.text().await.unwrap();
         assert!(status.is_success(), "{method} {path}: {status} {text}");
         serde_json::from_str(&text).unwrap_or(Value::Null)
+    }
+
+    fn device(&self, hw: &str) -> Config {
+        let config = Config::new(&self.device_url, &self.project, hw);
+        match &self.ca {
+            Some(pem) => config.root_certificate(pem),
+            None => config,
+        }
     }
 
     async fn get(&self, path: &str) -> Value {
@@ -207,7 +226,8 @@ async fn device_claims_connects_publishes_and_answers() {
     let floor = Floor::from_env();
     floor.ensure_type().await;
     let hw = hardware_id("E2E");
-    let config = Config::new(&floor.url, &floor.project, &hw)
+    let config = floor
+        .device(&hw)
         .claim_code(floor.claim_code().await)
         .kind("sdk-e2e")
         .firmware_version("rs-e2e-0.1.0");
@@ -329,7 +349,8 @@ async fn gateway_speaks_for_children_through_approval_and_revocation() {
     // A has an auto-approve code; B has none, so it waits for an operator.
     let claim_a = gw
         .add(
-            Config::new(&floor.url, &floor.project, &a)
+            floor
+                .device(&a)
                 .claim_code(floor.claim_code().await)
                 .kind("sdk-e2e"),
         )
@@ -337,7 +358,8 @@ async fn gateway_speaks_for_children_through_approval_and_revocation() {
         .unwrap();
     let claim_b = gw
         .add(
-            Config::new(&floor.url, &floor.project, &b)
+            floor
+                .device(&b)
                 .kind("sdk-e2e")
                 .approval_retry(Duration::from_secs(1)),
         )
@@ -460,7 +482,8 @@ async fn offline_readings_reach_floor_in_a_batch() {
     let dir = std::env::temp_dir().join(format!("floor-e2e-{hw}"));
     let spool = dir.join("outbox.spool");
     let key = DeviceKey::generate().unwrap();
-    let config = Config::new(&floor.url, &floor.project, &hw)
+    let config = floor
+        .device(&hw)
         .claim_code(floor.claim_code().await)
         .kind("sdk-e2e")
         .outbox(Outbox::new().spool(&spool).batch_size(2));
@@ -539,9 +562,10 @@ async fn offline_readings_reach_floor_in_a_batch() {
 async fn device_connects_over_websocket() {
     let floor = Floor::from_env();
     let hw = hardware_id("WS");
-    let ws = floor.url.replacen("http", "ws", 1) + "/mqtt";
+    let ws = floor.device_url.replacen("http", "ws", 1) + "/mqtt";
     let device = Device::new(
-        Config::new(&floor.url, &floor.project, &hw)
+        floor
+            .device(&hw)
             .claim_code(floor.claim_code().await)
             .mqtt(ws),
         DeviceKey::generate().unwrap(),
@@ -589,7 +613,7 @@ async fn connect_answers_a_ring_with_a_shell() {
     let email = format!("{}@example.com", hardware_id("PERSON").to_lowercase());
     let made = floor
         .http
-        .post(format!("{}/v1/users", floor.url))
+        .post(format!("{}/v1/admin/users", floor.url))
         .bearer_auth(&floor.token)
         .json(
             &json!({ "email": email, "name": "Connect E2E", "org": org, "team_role": "owner",
@@ -618,7 +642,8 @@ async fn connect_answers_a_ring_with_a_shell() {
 
     let hw = hardware_id("CONNECT");
     let device = Device::new(
-        Config::new(&floor.url, &floor.project, &hw)
+        floor
+            .device(&hw)
             .claim_code(floor.claim_code().await)
             .connect(
                 ConnectPolicy::shell("/bin/sh")

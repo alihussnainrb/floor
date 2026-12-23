@@ -43,7 +43,7 @@ const PASSED_ON: [&str; 9] = [
 /// use floor_device::{Config, ConnectPolicy};
 ///
 /// // A login shell as the `floor` user (floord runs as root here), at most 2 at once.
-/// let config = Config::new("https://sl.usefloor.dev", "sl", "SL-GW-0142").connect(
+/// let config = Config::new("https://sl.floor.example", "sl", "SL-GW-0142").connect(
 ///     ConnectPolicy::shell("/usr/sbin/runuser")
 ///         .args(["-l", "floor"])
 ///         .max_sessions(2),
@@ -151,6 +151,7 @@ struct Ring {
 
 pub(crate) struct Agent {
     policy: ConnectPolicy,
+    root_certificates: Vec<String>,
     /// Only dial back to the Floor this device belongs to.
     origin: String,
     open: Arc<AtomicUsize>,
@@ -160,6 +161,7 @@ impl Agent {
     pub(crate) fn new(policy: ConnectPolicy, cfg: &Config) -> Self {
         Self {
             policy,
+            root_certificates: cfg.root_certificates.clone(),
             origin: origin_of(&cfg.url),
             open: Arc::new(AtomicUsize::new(0)),
         }
@@ -209,9 +211,10 @@ impl Agent {
         }))
         .await;
         let (policy, open, sink) = (self.policy.clone(), self.open.clone(), sink.clone());
+        let roots = self.root_certificates.clone();
         tokio::spawn(async move {
             let session = ring.session.clone();
-            let reason = match run_session(ring, &policy).await {
+            let reason = match run_session(ring, &policy, &roots).await {
                 Ok(r) => r,
                 Err(e) => e,
             };
@@ -362,14 +365,18 @@ impl Shell {
 }
 
 /// Run one session to its end; the reason it ended.
-async fn run_session(ring: Ring, policy: &ConnectPolicy) -> Result<String, String> {
+async fn run_session(
+    ring: Ring,
+    policy: &ConnectPolicy,
+    own_roots: &[String],
+) -> Result<String, String> {
     let url = format!(
         "{}?session={}&ticket={}",
         ws_url(&ring.url),
         ring.session,
         ring.ticket
     );
-    let tls = crate::connection::tls_client().map_err(|e| e.to_string())?;
+    let tls = crate::connection::tls_client(own_roots).map_err(|e| e.to_string())?;
     let dial = tokio_tungstenite::connect_async_tls_with_config(
         url,
         None,
@@ -478,25 +485,25 @@ mod tests {
     #[test]
     fn origins_compare_hosts_and_ports() {
         assert_eq!(
-            origin_of("https://sl.usefloor.dev"),
-            "https://sl.usefloor.dev:443"
+            origin_of("https://sl.floor.example"),
+            "https://sl.floor.example:443"
         );
         assert_eq!(
-            origin_of("https://sl.usefloor.dev/v1/connect/agent"),
-            "https://sl.usefloor.dev:443"
+            origin_of("https://sl.floor.example/v1/connect/agent"),
+            "https://sl.floor.example:443"
         );
         assert_eq!(
-            origin_of("wss://SL.usefloor.dev:443/x"),
-            "https://sl.usefloor.dev:443"
+            origin_of("wss://SL.floor.example:443/x"),
+            "https://sl.floor.example:443"
         );
         assert_eq!(origin_of("http://127.0.0.1:8080"), "http://127.0.0.1:8080");
         assert_ne!(
             origin_of("https://evil.dev/v1"),
-            origin_of("https://sl.usefloor.dev")
+            origin_of("https://sl.floor.example")
         );
         assert_ne!(
-            origin_of("https://sl.usefloor.dev@evil.dev/"),
-            origin_of("https://sl.usefloor.dev")
+            origin_of("https://sl.floor.example@evil.dev/"),
+            origin_of("https://sl.floor.example")
         );
     }
 

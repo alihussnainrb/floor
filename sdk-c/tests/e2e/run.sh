@@ -3,6 +3,10 @@
 #
 #   FLOOR_OPERATOR_TOKEN=flp_... FLOOR_PROJECT=<slug> sdk-c/tests/e2e/run.sh <build>/floor_e2e
 #
+# FLOOR_URL is where the script calls Floor (http://127.0.0.1:8080). To have the device use another
+# address, the project's own, set FLOOR_DEVICE_URL (https://<project>.localhost:8443), with
+# SSL_CERT_FILE naming its certificate when that's self-signed.
+#
 # The token needs write access to the project's devices. The script:
 #   1. publishes a small device type, sdk-e2e, so Floor stores the device's telemetry;
 #   2. makes an auto-approve claim code;
@@ -14,6 +18,7 @@
 set -euo pipefail
 
 URL=${FLOOR_URL:-http://127.0.0.1:8080}
+DEVICE_URL=${FLOOR_DEVICE_URL:-$URL}
 P=${FLOOR_PROJECT:?set FLOOR_PROJECT}
 TOKEN=${FLOOR_OPERATOR_TOKEN:?set FLOOR_OPERATOR_TOKEN}
 BIN=${1:?give the floor_e2e binary}
@@ -52,7 +57,7 @@ CODE=$(api -X POST "$URL/v1/projects/$P/claim-codes" \
 echo "made one (auto-approve)"
 
 step "device $P/$HW"
-FLOOR_URL=$URL FLOOR_PROJECT=$P FLOOR_HARDWARE_ID=$HW FLOOR_CLAIM_CODE=$CODE \
+FLOOR_URL=$DEVICE_URL FLOOR_PROJECT=$P FLOOR_HARDWARE_ID=$HW FLOOR_CLAIM_CODE=$CODE \
   FLOOR_KEY="$WORK/device.key" FLOOR_KIND=sdk-e2e FLOOR_WAIT_SECONDS=30 \
   "$BIN" >"$WORK/device.log" 2>&1 &
 PID=$!

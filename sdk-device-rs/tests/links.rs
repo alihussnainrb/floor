@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use floor_device::{Config, Connection, Device, DeviceKey, Event, Outbox};
-use floor_mqtt::{AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Rule, Taking};
+use floor_mqtt::{At, AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Rule, Taking};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -18,7 +18,13 @@ const DEVICE: &str = "sl/GW-1/";
 struct Everyone;
 
 impl Authenticator for Everyone {
-    fn authenticate(&self, _: &str, username: Option<&str>, _: Option<&[u8]>) -> AuthFuture {
+    fn authenticate(
+        &self,
+        _: &str,
+        username: Option<&str>,
+        _: Option<&[u8]>,
+        _: &At,
+    ) -> AuthFuture {
         let username = username.unwrap_or_default().to_owned();
         Box::pin(async move {
             Ok(Grant {

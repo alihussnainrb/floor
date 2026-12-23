@@ -17,7 +17,7 @@ use floor_devices::control;
 use floor_devices::presence::{self, Change};
 use floor_identity::{IdentityState, keys};
 use floor_mqtt::{
-    AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Refused, Rule, Taking, WeakBroker,
+    At, AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Refused, Rule, Taking, WeakBroker,
 };
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -45,8 +45,10 @@ impl Authenticator for DeviceAuth {
         _client_id: &str,
         username: Option<&str>,
         password: Option<&[u8]>,
+        at: &At,
     ) -> AuthFuture {
         let identity = self.0.clone();
+        let at = at.clone();
         let username = username.map(str::to_owned);
         let password = password
             .and_then(|p| std::str::from_utf8(p).ok())
@@ -69,6 +71,14 @@ impl Authenticator for DeviceAuth {
             {
                 return Err(Refused::BadCredentials);
             }
+            // A project's own address is for its devices.
+            if at
+                .project
+                .as_deref()
+                .is_some_and(|p| claims["project"].as_str() != Some(p))
+            {
+                return Err(Refused::NotAuthorized);
+            }
             // A revoked or deleted device's token stays valid until it expires: ask the
             // registry, so it can't sign in again after being disconnected.
             let device_id = claims["device_id"]
@@ -80,14 +90,26 @@ impl Authenticator for DeviceAuth {
                 })
                 .and_then(|d| uuid::Uuid::parse_str(d).ok())
                 .ok_or(Refused::BadCredentials)?;
-            let status: Option<String> =
-                sqlx::query_scalar("SELECT status FROM devices.devices WHERE id = $1")
+            let device: Option<(String, Option<String>)> =
+                sqlx::query_as("SELECT status, mqtt_host FROM devices.devices WHERE id = $1")
                     .bind(device_id)
                     .fetch_optional(&identity.db)
                     .await
                     .map_err(|_| Refused::Unavailable)?;
-            if status.as_deref() != Some("active") {
+            let Some((_, was_at)) = device.filter(|(status, _)| status == "active") else {
                 return Err(Refused::NotAuthorized);
+            };
+            // Which addresses devices still use: written when it changes, seldom. Not worth
+            // refusing the device over.
+            if at.host != was_at
+                && let Err(e) =
+                    sqlx::query("UPDATE devices.devices SET mqtt_host = $2 WHERE id = $1")
+                        .bind(device_id)
+                        .bind(&at.host)
+                        .execute(&identity.db)
+                        .await
+            {
+                tracing::warn!(error = %e, "noting a device's MQTT address failed");
             }
             // Every rule must be readable: dropping one (a deny, say) would allow more.
             let rules: Vec<Rule> = claims["acl"]

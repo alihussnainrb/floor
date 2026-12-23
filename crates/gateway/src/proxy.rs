@@ -185,13 +185,14 @@ async fn route(
             "Paths with . or .. segments aren't accepted.",
         );
     }
-    let Some(route) = state.table().find(host, path) else {
+    let floors = floor_core::addresses::is_floors(req.method(), path, req.headers());
+    let Some(route) = state.table().route_for(host, path, floors) else {
         return text(
             StatusCode::NOT_FOUND,
             format!("Floor has no route for {host}{path}."),
         );
     };
-    log.entry.route_id = Some(route.id);
+    log.entry.route_id = (!route.id.is_nil()).then_some(route.id);
     log.entry.project = route.project.clone();
     if route.kind == RouteKind::Mqtt {
         return text(

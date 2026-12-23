@@ -70,8 +70,23 @@ pub trait Authenticator: Send + Sync + 'static {
         client_id: &str,
         username: Option<&str>,
         password: Option<&[u8]>,
+        at: &At,
     ) -> AuthFuture;
 }
+
+/// The address a client connected to, as far as it's known: the gateway passes on the name the
+/// client asked for. Nothing for plain MQTT.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct At {
+    pub host: Option<String>,
+    /// The address is this project's own: only its devices may sign in there.
+    pub project: Option<String>,
+}
+
+/// The type of the PROXY v2 field (among those left to applications) that names the project
+/// whose address was used. The hostname is in the standard one, [`PROXY_AUTHORITY`].
+pub const PROXY_PROJECT: u8 = 0xe0;
+pub const PROXY_AUTHORITY: u8 = 0x02;
 
 /// A message as published.
 #[derive(Debug, Clone)]
@@ -632,28 +647,27 @@ impl Broker {
             let me = self.clone();
             tokio::spawn(async move {
                 let mut tcp = tcp;
-                let peer = if me.inner.config.proxy_protocol
+                let (peer, at) = if me.inner.config.proxy_protocol
                     && peer.ip().is_loopback()
                     && session::has_proxy_v2(&tcp).await
                 {
                     match session::read_proxy_v2(&mut tcp).await {
-                        Ok(Some(addr)) => addr,
-                        Ok(None) => peer,
+                        Ok((addr, at)) => (addr.unwrap_or(peer), at),
                         Err(e) => {
                             tracing::debug!(%peer, error = %e, "bad PROXY header");
                             return;
                         }
                     }
                 } else {
-                    peer
+                    (peer, At::default())
                 };
-                me.serve_stream(tcp, Some(peer)).await;
+                me.serve_stream(tcp, Some(peer), at).await;
             });
         }
     }
 
     /// Serve one connection (TCP, TLS from the gateway, anything that reads and writes).
-    pub async fn serve_stream<S>(&self, stream: S, peer: Option<SocketAddr>)
+    pub async fn serve_stream<S>(&self, stream: S, peer: Option<SocketAddr>, at: At)
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -663,7 +677,7 @@ impl Broker {
         };
         self.inner.stats.connections.fetch_add(1, Ordering::Relaxed);
         metrics::gauge!("floor_mqtt_connections").increment(1.0);
-        if let Err(e) = session::run(self.clone(), stream, peer).await {
+        if let Err(e) = session::run(self.clone(), stream, peer, at).await {
             tracing::debug!(?peer, error = %e, "MQTT connection ended");
         }
         self.inner.stats.connections.fetch_sub(1, Ordering::Relaxed);

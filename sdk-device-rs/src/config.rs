@@ -12,6 +12,7 @@ pub struct Config {
     pub(crate) hardware_id: String,
     pub(crate) claim_code: Option<String>,
     pub(crate) certificate_chain: Option<String>,
+    pub(crate) root_certificates: Vec<String>,
     pub(crate) kind: Option<String>,
     pub(crate) firmware_version: Option<String>,
     pub(crate) subscribe: Vec<String>,
@@ -24,7 +25,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// `url` is the project's address (`https://sl.usefloor.dev`), or the public URL of a Floor you
+    /// `url` is the project's address (`https://sl.floor.example`), or the public URL of a Floor you
     /// run yourself. The device signs its assertions for `<url>/v1/devices/token`, so an address
     /// Floor doesn't know (an IP, a second name) is refused.
     pub fn new(
@@ -39,6 +40,7 @@ impl Config {
             hardware_id: hardware_id.into(),
             claim_code: None,
             certificate_chain: None,
+            root_certificates: Vec::new(),
             kind: None,
             firmware_version: None,
             subscribe: Vec::new(),
@@ -71,6 +73,13 @@ impl Config {
     /// its common name), for enrollment groups that trust the factory's CA.
     pub fn certificate_chain(mut self, pem: impl Into<String>) -> Self {
         self.certificate_chain = Some(pem.into());
+        self
+    }
+
+    /// Trust this CA too (PEM, one or more certificates), beside the public web's: for a Floor you
+    /// run yourself with a certificate of your own.
+    pub fn root_certificate(mut self, pem: impl Into<String>) -> Self {
+        self.root_certificates.push(pem.into());
         self
     }
 
@@ -242,7 +251,7 @@ pub(crate) enum Endpoint {
         host: String,
         port: u16,
     },
-    /// MQTT over WebSocket: the whole URL, e.g. `wss://sl.usefloor.dev:443/mqtt`.
+    /// MQTT over WebSocket: the whole URL, e.g. `wss://sl.floor.example:443/mqtt`.
     Ws {
         url: String,
         port: u16,
@@ -291,14 +300,14 @@ mod tests {
 
     #[test]
     fn mqtt_follows_floors_url() {
-        let c = Config::new("https://sl.usefloor.dev/", "sl", "GW-1");
-        assert_eq!(c.url, "https://sl.usefloor.dev");
-        assert_eq!(c.token_url(), "https://sl.usefloor.dev/v1/devices/token");
+        let c = Config::new("https://sl.floor.example/", "sl", "GW-1");
+        assert_eq!(c.url, "https://sl.floor.example");
+        assert_eq!(c.token_url(), "https://sl.floor.example/v1/devices/token");
         assert_eq!(c.prefix(), "sl/GW-1/");
         assert_eq!(
             c.mqtt_endpoint().unwrap(),
             Endpoint::Tls {
-                host: "sl.usefloor.dev".into(),
+                host: "sl.floor.example".into(),
                 port: 8883
             }
         );
@@ -321,11 +330,11 @@ mod tests {
         assert!(c.clone().mqtt("mqtts://x").mqtt_endpoint().is_ok());
         assert_eq!(
             c.clone()
-                .mqtt("wss://sl.usefloor.dev/mqtt")
+                .mqtt("wss://sl.floor.example/mqtt")
                 .mqtt_endpoint()
                 .unwrap(),
             Endpoint::Wss {
-                url: "wss://sl.usefloor.dev:443/mqtt".into(),
+                url: "wss://sl.floor.example:443/mqtt".into(),
                 port: 443
             }
         );
@@ -341,7 +350,7 @@ mod tests {
         );
         assert!(c.clone().mqtt("gopher://x").validate().is_err());
         assert!(
-            Config::new("sl.usefloor.dev", "sl", "GW-1")
+            Config::new("sl.floor.example", "sl", "GW-1")
                 .validate()
                 .is_err()
         );

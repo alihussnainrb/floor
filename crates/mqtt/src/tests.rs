@@ -14,8 +14,10 @@ impl Authenticator for TestAuth {
         _client_id: &str,
         username: Option<&str>,
         password: Option<&[u8]>,
+        at: &At,
     ) -> AuthFuture {
         let username = username.map(str::to_owned);
+        let at = at.project.clone();
         let ok = password == Some(b"ok".as_slice());
         Box::pin(async move {
             let username = username.ok_or(Refused::NotAuthorized)?;
@@ -24,6 +26,9 @@ impl Authenticator for TestAuth {
             }
             if !ok {
                 return Err(Refused::BadCredentials);
+            }
+            if at.is_some_and(|p| username.split(':').next() != Some(p.as_str())) {
+                return Err(Refused::NotAuthorized);
             }
             let topic = match username.split_once(':') {
                 Some((p, hw)) => format!("{p}/{hw}/#"),
@@ -398,6 +403,48 @@ async fn proxy_header_from_the_gateway_gives_the_device_address() {
     assert_eq!(ack, [0x20, 2, 0, 0], "CONNACK accepted");
     let addrs = heard.addresses.lock().unwrap().clone();
     assert_eq!(addrs, [Some("203.0.113.5:4242".parse().unwrap())]);
+}
+
+/// The gateway also says at whose address the device connected, and the authenticator hears it.
+#[tokio::test]
+async fn proxy_header_says_whose_address_it_is() {
+    use rumqttc::mqttbytes::v4::{Connect, Login};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (_b, port, _) = broker().await;
+    // The first bytes of the answer to `sl:GW-1` behind these fields; nothing when closed.
+    let ask = async |fields: &[u8]| {
+        let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let mut header = b"\r\n\r\n\0\r\nQUIT\n\x21\x11".to_vec();
+        header.extend_from_slice(&(12 + fields.len() as u16).to_be_bytes());
+        header.extend_from_slice(&[203, 0, 113, 5, 10, 0, 0, 1, 0x10, 0x92, 0x22, 0xb3]);
+        header.extend_from_slice(fields);
+        let mut connect = Connect::new("gw1");
+        connect.login = Some(Login::new("sl:GW-1", "ok"));
+        let mut buf = bytes::BytesMut::new();
+        connect.write(&mut buf).unwrap();
+        header.extend_from_slice(&buf);
+        tcp.write_all(&header).await.unwrap();
+        let mut ack = [0u8; 4];
+        match tokio::time::timeout(Duration::from_secs(5), tcp.read_exact(&mut ack))
+            .await
+            .unwrap()
+        {
+            Ok(_) => ack.to_vec(),
+            Err(_) => vec![],
+        }
+    };
+    let (accepted, refused) = ([0x20, 2, 0, 0], [0x20, 2, 0, 5]);
+    assert_eq!(ask(b"\x02\x00\x07sl.test\xe0\x00\x02sl").await, accepted);
+    assert_eq!(ask(b"\x02\x00\x07wt.test\xe0\x00\x02wt").await, refused);
+    // Floor's own address, and fields Floor doesn't know.
+    assert_eq!(ask(b"\x02\x00\x0afloor.test").await, accepted);
+    assert_eq!(ask(b"\x04\x00\x01x\xe0\x00\x02sl").await, accepted);
+    // Cut off: not taken for a connection at Floor's own address.
+    assert!(ask(b"\xe0\x00\x09wt").await.is_empty());
+    assert!(ask(b"\xe0\x00").await.is_empty());
 }
 
 /// Another token naming a device's client id gets a session of its own: it can't close the

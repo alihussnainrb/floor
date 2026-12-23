@@ -1132,11 +1132,24 @@ fn route(prefix: &str, publisher: &Publisher, p: &Publish, seen: &mut Seen) -> O
     }
 }
 
-/// TLS with the public web's roots, and a crypto provider of our own choosing: a program that
+/// TLS with the public web's roots and the config's own, and a crypto provider of our own choosing: a program that
 /// links two would otherwise panic at the first connection.
-pub(crate) fn tls_client() -> Result<Arc<rustls::ClientConfig>> {
+pub(crate) fn tls_client(own_roots: &[String]) -> Result<Arc<rustls::ClientConfig>> {
+    use rustls::pki_types::{CertificateDer, pem::PemObject};
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    for pem in own_roots {
+        let bad = |e: String| Error::Config(format!("root certificate: {e}"));
+        let mut any = false;
+        for cert in CertificateDer::pem_slice_iter(pem.as_bytes()) {
+            let cert = cert.map_err(|e| bad(e.to_string()))?;
+            roots.add(cert).map_err(|e| bad(e.to_string()))?;
+            any = true;
+        }
+        if !any {
+            return Err(bad("no certificate in the PEM".into()));
+        }
+    }
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))
@@ -1164,7 +1177,7 @@ fn mqtt_options(cfg: &Config, t: &Token) -> Result<MqttOptions> {
         Endpoint::Tcp { .. } => {}
         Endpoint::Tls { .. } => {
             o.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
-                tls_client()?,
+                tls_client(&cfg.root_certificates)?,
             )));
         }
         Endpoint::Ws { .. } => {
@@ -1172,7 +1185,7 @@ fn mqtt_options(cfg: &Config, t: &Token) -> Result<MqttOptions> {
         }
         Endpoint::Wss { .. } => {
             o.set_transport(Transport::wss_with_config(TlsConfiguration::Rustls(
-                tls_client()?,
+                tls_client(&cfg.root_certificates)?,
             )));
         }
     }
@@ -1374,5 +1387,17 @@ mod tests {
         let tls = mqtt_options(&cfg.mqtt("mqtts://floor.test"), &t).unwrap();
         assert_eq!(tls.broker_address(), ("floor.test".to_owned(), 8883));
         assert!(matches!(tls.transport(), Transport::Tls(_)));
+    }
+
+    #[test]
+    fn own_root_certificates() {
+        assert!(tls_client(&[]).is_ok());
+        for bad in ["", "not a certificate"] {
+            let refused = tls_client(&[bad.to_owned()]).unwrap_err();
+            assert!(
+                refused.to_string().contains("root certificate"),
+                "{refused}"
+            );
+        }
     }
 }

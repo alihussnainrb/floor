@@ -11,7 +11,8 @@ use floor::api::{
     DeviceClaim, DeviceClaimResponse, DeviceStatus, DeviceToken, DeviceTokenRequest,
     EnrollmentOutcome,
 };
-use floor_core::{Error, Result, projects};
+use floor_core::addresses::DEVICE_TOKEN;
+use floor_core::{Error, ProjectAddress, Result, projects};
 use floor_identity::{IdentityState, keys};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -451,7 +452,29 @@ pub async fn token_for(
     input: DeviceTokenRequest,
     backend: Option<ForBackend<'_>>,
 ) -> Result<DeviceToken> {
-    match checked(s, input, backend).await {
+    answered(checked(s, input, backend.map(Into::into)).await)
+}
+
+/// A device signing in at its project's own address: it must be one of that project's, and may
+/// have signed for the token URL there.
+pub async fn token_at(
+    s: &IdentityState,
+    input: DeviceTokenRequest,
+    at: &ProjectAddress,
+) -> Result<DeviceToken> {
+    let aud = unverified_claims(&input.assertion)
+        .and_then(|c| c["aud"].as_str().map(str::to_owned))
+        .filter(|aud| at.is_url(aud, DEVICE_TOKEN));
+    let through = Through {
+        project: &at.project,
+        audience: aud.as_deref(),
+        floors: true,
+    };
+    answered(checked(s, input, Some(through)).await)
+}
+
+fn answered(r: std::result::Result<DeviceToken, Fail>) -> Result<DeviceToken> {
+    match r {
         Ok(t) => Ok(t),
         Err(Fail::Refused(Refusal::Unauthorized)) => Err(Error::Unauthorized),
         Err(Fail::Refused(r)) => Err(Error::forbidden(r.message())),
@@ -465,23 +488,42 @@ pub async fn token_refusable(
     input: DeviceTokenRequest,
     backend: Option<ForBackend<'_>>,
 ) -> Result<std::result::Result<DeviceToken, Refusal>> {
-    match checked(s, input, backend).await {
+    match checked(s, input, backend.map(Into::into)).await {
         Ok(t) => Ok(Ok(t)),
         Err(Fail::Refused(r)) => Ok(Err(r)),
         Err(Fail::Other(e)) => Err(e),
     }
 }
 
+/// Where a request came through, when not Floor's own address: only `project`'s devices, whose
+/// assertion may be for `audience` too.
+struct Through<'a> {
+    project: &'a str,
+    audience: Option<&'a str>,
+    /// `audience` is Floor at the project's address, not the project's backend.
+    floors: bool,
+}
+
+impl<'a> From<ForBackend<'a>> for Through<'a> {
+    fn from(b: ForBackend<'a>) -> Self {
+        Self {
+            project: b.project,
+            audience: b.audience,
+            floors: false,
+        }
+    }
+}
+
 async fn checked(
     s: &IdentityState,
     input: DeviceTokenRequest,
-    backend: Option<ForBackend<'_>>,
+    through: Option<Through<'_>>,
 ) -> std::result::Result<DeviceToken, Fail> {
     // `iss` names the device ("<project>/<hardware_id>"); its stored key then proves the claim.
     let claims = unverified_claims(&input.assertion).ok_or(UNAUTHORIZED)?;
     let iss = claims["iss"].as_str().ok_or(UNAUTHORIZED)?;
     let (slug, hardware_id) = iss.split_once('/').ok_or(UNAUTHORIZED)?;
-    if backend.as_ref().is_some_and(|b| b.project != slug) {
+    if through.as_ref().is_some_and(|t| t.project != slug) {
         return Err(UNAUTHORIZED);
     }
 
@@ -501,12 +543,12 @@ async fn checked(
     let claims = keys::verify_es256(&input.assertion, &vk).map_err(|_| UNAUTHORIZED)?;
 
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let expected_aud = format!("{}/v1/devices/token", s.issuer);
+    let expected_aud = format!("{}{DEVICE_TOKEN}", s.issuer);
     let exp = claims["exp"].as_i64().ok_or(UNAUTHORIZED)?;
     let iat = claims["iat"].as_i64().unwrap_or(now);
     let aud = claims["aud"].as_str().unwrap_or_default();
-    let backend_aud = backend.as_ref().and_then(|b| b.audience);
-    if (aud != expected_aud && Some(aud) != backend_aud)
+    let other_aud = through.as_ref().and_then(|t| t.audience);
+    if (aud != expected_aud && Some(aud) != other_aud)
         || exp <= now
         || exp - now > MAX_ASSERTION_LIFETIME + 60
         || iat > now + 60
@@ -521,13 +563,18 @@ async fn checked(
         }
     }
     let firmware = short(input.firmware_version.as_deref(), 64, "firmware_version")?;
+    // Where the device knows Floor. A backend's address isn't Floor's: nothing to note.
+    let address = (aud == expected_aud || through.as_ref().is_some_and(|t| t.floors))
+        .then(|| aud.strip_suffix(DEVICE_TOKEN))
+        .flatten();
     sqlx::query(
         "UPDATE devices.devices SET last_token_at = now(), token_count = token_count + 1,
-                firmware_version = COALESCE($2, firmware_version)
+                firmware_version = COALESCE($2, firmware_version), address = $3
          WHERE id = $1",
     )
     .bind(device_id)
     .bind(firmware.as_deref())
+    .bind(address)
     .execute(&s.db)
     .await?;
 

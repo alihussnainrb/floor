@@ -576,6 +576,13 @@ pub struct Device {
     pub org_id: Option<Uuid>,
     #[serde(default)]
     pub org: Option<String>,
+    /// The URL it last signed in at: its project's address (`https://sl.floor.example`) or
+    /// Floor's. None for one that signs in through its product's backend.
+    #[serde(default)]
+    pub address: Option<String>,
+    /// The hostname it last connected to MQTT at.
+    #[serde(default)]
+    pub mqtt_host: Option<String>,
 }
 
 /// Puts a device in one of the project's Auth organizations (by id or slug), or takes it out.

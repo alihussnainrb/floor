@@ -48,12 +48,12 @@ floor devices revoke sac/GATE-07      # no new tokens; it's disconnected from MQ
 
 **First boot.** Make a P-256 key pair and keep the private key (NVS on an ESP32, a root-only file on Linux). Make a new one only on factory reset. The device also needs its **hardware id** (1 to 64 letters, digits, `.`, `_` or `-`; it becomes part of its topics), the **project** slug, and optionally its **claim code**.
 
-The firmware talks to your **project's address**, `https://<project>.usefloor.dev`: `sac.usefloor.dev` here. On a Floor you run yourself without project addresses, use its public URL.
+The firmware talks to your **project's address**. Copy yours from the project's settings in the console; the examples here use `sac.floor.example`. The address starts answering devices once the project has a claim code, a device type or an enrollment group, so make one of those before the first device calls; its certificate takes a minute or two. On a Floor you run yourself without project addresses, use its public URL.
 
 **Claim** once, and again after a factory reset:
 
 ```http
-POST https://sac.usefloor.dev/v1/devices/claim
+POST https://sac.floor.example/v1/devices/claim
 Content-Type: application/json
 
 {
@@ -77,12 +77,12 @@ Content-Type: application/json
 
 ```json
 header:  { "alg": "ES256", "typ": "JWT" }
-payload: { "iss": "sac/GATE-07", "aud": "https://sac.usefloor.dev/v1/devices/token",
+payload: { "iss": "sac/GATE-07", "aud": "https://sac.floor.example/v1/devices/token",
            "iat": <now>, "exp": <now + 120> }
 ```
 
 ```http
-POST https://sac.usefloor.dev/v1/devices/token
+POST https://sac.floor.example/v1/devices/token
 Content-Type: application/json
 
 { "assertion": "<jwt>", "firmware_version": "3.0.11" }
@@ -103,8 +103,8 @@ A `403` means the device is still waiting for approval or was revoked: retry eve
 
 **Connect to MQTT** with username `mqtt_username` and password `access_token`:
 
-- MQTT over TLS at `mqtts://sac.usefloor.dev:8883`;
-- or MQTT over WebSocket at `wss://sac.usefloor.dev/mqtt` (subprotocol `mqtt`), for devices that can only reach HTTPS.
+- MQTT over TLS at `mqtts://sac.floor.example:8883`;
+- or MQTT over WebSocket at `wss://sac.floor.example/mqtt` (subprotocol `mqtt`), for devices that can only reach HTTPS.
 
 The broker closes the connection when the token expires, so fetch a new token a few minutes before `expires_in` runs out and reconnect with it.
 

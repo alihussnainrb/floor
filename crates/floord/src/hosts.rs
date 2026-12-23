@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use floor::api::{ErrorBody, ErrorDetail};
-use floor_core::Error;
+use floor_core::{Error, addresses};
 use floor_identity::auth::{bearer, is_superusers};
 
 /// The admin panel's own address.
@@ -34,6 +34,51 @@ impl AdminHost {
             url: url.into(),
         }
     }
+}
+
+/// The hostnames that are Floor's own, whatever a project lists.
+#[derive(Clone)]
+pub struct OwnHosts {
+    db: sqlx::PgPool,
+    hosts: Arc<[String]>,
+}
+
+impl OwnHosts {
+    pub fn new<'a>(db: &sqlx::PgPool, urls: impl IntoIterator<Item = Option<&'a String>>) -> Self {
+        let hosts = urls.into_iter().flatten().map(|url| {
+            let rest = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+            let host = rest.split('/').next().unwrap_or(rest);
+            without_port(host).to_ascii_lowercase()
+        });
+        Self {
+            db: db.clone(),
+            hosts: hosts.collect(),
+        }
+    }
+}
+
+/// The layer that sees whose hostname a device calls: for what Floor itself answers there
+/// ([`addresses::is_floors`]) the request carries the [`floor_core::ProjectAddress`], and the
+/// handlers serve that project only.
+pub async fn at_project_address(
+    State(own): State<OwnHosts>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    if addresses::is_floors(req.method(), req.uri().path(), req.headers())
+        && let Some(host) = addresses::host_of(req.headers())
+        && !own.hosts.contains(&host)
+    {
+        match addresses::project_at(&own.db, &host).await {
+            Ok(Some(at)) => {
+                req.extensions_mut().insert(at);
+            }
+            Ok(None) => {}
+            // Not as if it were Floor's own address, which serves every project.
+            Err(e) => return e.into_response(),
+        }
+    }
+    next.run(req).await
 }
 
 fn without_port(host: &str) -> &str {
@@ -414,5 +459,42 @@ mod tests {
         let (s, b) = ask(&app, "floor.test", "/v1/users", superuser).await;
         assert_eq!(s, 410);
         assert!(b.contains("moved to /v1/admin/users"), "{b}");
+    }
+
+    /// Only what Floor answers itself, at a project's hostname that isn't Floor's own, is that
+    /// project's.
+    #[sqlx::test(migrator = "MIGRATOR")]
+    async fn a_projects_address_is_told_from_floors(db: PgPool) {
+        floor_core::projects::create(
+            &db,
+            floor::api::CreateProject {
+                slug: "gate".into(),
+                name: "Gate".into(),
+                hostnames: vec!["gate.example.com".into(), "floor.test".into()],
+            },
+        )
+        .await
+        .unwrap();
+        let (issuer, admin) = (
+            "https://Floor.test:8443".to_owned(),
+            "https://admin.floor.test/".to_owned(),
+        );
+        let own = OwnHosts::new(&db, [Some(&issuer), Some(&admin), None]);
+        let app = Router::new()
+            .fallback(
+                |at: Option<axum::Extension<floor_core::ProjectAddress>>| async move {
+                    at.map_or_else(|| "floor".to_owned(), |a| a.project.clone())
+                },
+            )
+            .layer(middleware::from_fn_with_state(own, at_project_address));
+        let whose =
+            async |host: &str, path: &str| send(&app, Method::POST, host, path, None, None).await.1;
+        let token = "/v1/devices/token";
+        assert_eq!(whose("gate.example.com", token).await, "gate");
+        assert_eq!(whose("Gate.example.com:8443", token).await, "gate");
+        assert_eq!(whose("gate.example.com", "/v1/projects").await, "floor");
+        for host in ["floor.test", "admin.floor.test", "127.0.0.1:8080"] {
+            assert_eq!(whose(host, token).await, "floor", "{host}");
+        }
     }
 }

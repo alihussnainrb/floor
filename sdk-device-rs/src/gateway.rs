@@ -21,7 +21,7 @@ use crate::{Claim, Config, Device, DeviceKey, Error, Event, Publisher, Result};
 ///
 /// let mut gw = Gateway::new("/var/lib/floor/keys");
 /// for node in ["SL-SW-0001", "SL-SW-0002"] {
-///     gw.add(Config::new("https://sl.usefloor.dev", "sl", node).kind("sl-switch")).await?;
+///     gw.add(Config::new("https://sl.floor.example", "sl", node).kind("sl-switch")).await?;
 /// }
 /// while let Some((node, event)) = gw.next().await {
 ///     match event {

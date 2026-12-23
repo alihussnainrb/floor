@@ -4,12 +4,14 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use axum::{Extension, Router};
+use floor_core::{ProjectAddress, addresses};
+use floor_mqtt::At;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -22,6 +24,7 @@ pub fn router(state: RealtimeState) -> Router {
 
 async fn upgrade(
     State(s): State<RealtimeState>,
+    project: Option<Extension<ProjectAddress>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
@@ -34,11 +37,15 @@ async fn upgrade(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<IpAddr>().ok())
         .map(|ip| SocketAddr::new(ip, 0));
+    let at = At {
+        host: addresses::host_of(&headers),
+        project: project.map(|Extension(p)| p.project),
+    };
     ws.protocols(["mqtt"])
         .max_message_size(1024 * 1024)
         .on_upgrade(move |socket| async move {
             let (ours, theirs) = tokio::io::duplex(64 * 1024);
-            let serving = tokio::spawn(async move { broker.serve_stream(theirs, peer).await });
+            let serving = tokio::spawn(async move { broker.serve_stream(theirs, peer, at).await });
             let (mut from_broker, mut to_broker) = tokio::io::split(ours);
             let (mut sink, mut stream) = socket.split();
             let up = async {

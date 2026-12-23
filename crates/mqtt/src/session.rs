@@ -22,7 +22,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc};
 
 use crate::topic::{self, Action};
-use crate::{Broker, Delivery, Grant, Message, Online, Refused};
+use crate::{At, Broker, Delivery, Grant, Message, Online, Refused};
 
 fn qos_of(n: u8) -> QoS {
     match n {
@@ -105,10 +105,11 @@ pub(crate) async fn has_proxy_v2(tcp: &tokio::net::TcpStream) -> bool {
     }
 }
 
-/// A PROXY protocol v2 header's source address (`None` for a LOCAL command).
+/// A PROXY protocol v2 header's source address (`None` for a LOCAL command), and the address the
+/// client connected to.
 pub(crate) async fn read_proxy_v2(
     tcp: &mut tokio::net::TcpStream,
-) -> anyhow::Result<Option<SocketAddr>> {
+) -> anyhow::Result<(Option<SocketAddr>, At)> {
     const SIG: [u8; 12] = PROXY_SIG;
     let mut head = [0u8; 16];
     tokio::time::timeout(Duration::from_secs(5), tcp.read_exact(&mut head)).await??;
@@ -122,9 +123,15 @@ pub(crate) async fn read_proxy_v2(
     let mut body = vec![0u8; len];
     tcp.read_exact(&mut body).await?;
     if head[12] & 0x0f == 0 {
-        return Ok(None); // LOCAL
+        return Ok((None, At::default())); // LOCAL
     }
-    Ok(match head[13] >> 4 {
+    let addresses = match head[13] >> 4 {
+        1 => 12,
+        2 => 36,
+        _ => return Ok((None, At::default())),
+    };
+    let at = proxy_fields(body.get(addresses..).unwrap_or_default())?;
+    let addr = match head[13] >> 4 {
         1 if body.len() >= 12 => Some(SocketAddr::from((
             [body[0], body[1], body[2], body[3]],
             u16::from_be_bytes([body[8], body[9]]),
@@ -138,7 +145,29 @@ pub(crate) async fn read_proxy_v2(
             )))
         }
         _ => None,
-    })
+    };
+    Ok((addr, at))
+}
+
+/// The fields after a PROXY v2 header's addresses: a type, two bytes of length, the value. One
+/// that can't be read ends the connection: skipping it could drop which project it was for.
+fn proxy_fields(mut rest: &[u8]) -> anyhow::Result<At> {
+    let mut at = At::default();
+    while !rest.is_empty() {
+        let (head, tail) = rest.split_at_checked(3).context("a cut-off PROXY field")?;
+        let len = usize::from(u16::from_be_bytes([head[1], head[2]]));
+        let (value, tail) = tail
+            .split_at_checked(len)
+            .context("a cut-off PROXY field")?;
+        let text = || std::str::from_utf8(value).map(str::to_owned);
+        match head[0] {
+            crate::PROXY_AUTHORITY => at.host = Some(text()?),
+            crate::PROXY_PROJECT => at.project = Some(text()?),
+            _ => {}
+        }
+        rest = tail;
+    }
+    Ok(at)
 }
 
 /// A token bucket for a client's publishes.
@@ -186,6 +215,7 @@ pub(crate) async fn run<S>(
     broker: Broker,
     stream: S,
     peer: Option<SocketAddr>,
+    at: At,
 ) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -261,7 +291,7 @@ where
     }
     let signed_in = tokio::time::timeout(
         cfg.connect_timeout,
-        inner.auth.authenticate(&client_id, username, password),
+        inner.auth.authenticate(&client_id, username, password, &at),
     )
     .await
     .unwrap_or(Err(Refused::Unavailable));

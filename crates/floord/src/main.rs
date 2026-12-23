@@ -487,6 +487,22 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
              deploys.trusted_projects if every project belongs to people you trust"
         );
     }
+    if let Some(domain) = projects_domain.clone() {
+        let db = db.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                match floor_devices::addresses::give(&db, &domain).await {
+                    Ok(given) if given.is_empty() => {}
+                    Ok(given) => {
+                        tracing::info!(addresses = ?given, "projects with devices have an address now")
+                    }
+                    Err(e) => tracing::warn!(error = %e, "giving projects their address failed"),
+                }
+            }
+        });
+    }
     let deploys = floor_deploys::DeploysState::new(
         db.clone(),
         secrets.clone(),
@@ -751,6 +767,7 @@ fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> 
             .map(|d| format!("*.{}", d.trim_start_matches("*.")))
             .chain(cfg.projects_domain()?.and_then(|d| d.wildcard()))
             .collect(),
+        projects_domain: cfg.projects_domain()?,
         server_hostname: floor_gateway::domains::hostname_of(&cfg.server.public_url),
         public_ips: g.public_ips.clone(),
     })

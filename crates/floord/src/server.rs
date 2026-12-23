@@ -77,6 +77,13 @@ pub struct AppParts {
 }
 
 pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
+    let own_hosts = crate::hosts::OwnHosts::new(
+        &parts.core.db,
+        [
+            Some(&parts.identity.issuer),
+            parts.settings.admin_url.as_ref(),
+        ],
+    );
     let db = parts.core.db.clone();
     let identity = parts.identity;
     let identity_root = identity.clone();
@@ -292,6 +299,11 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     let router = router.layer(middleware::from_fn_with_state(
         parts.deploys,
         floor_deploys::sites::serve,
+    ));
+    // Except what Floor itself answers on a project's hostname, for its devices.
+    let router = router.layer(middleware::from_fn_with_state(
+        own_hosts,
+        crate::hosts::at_project_address,
     ));
     // Before that, the admin panel's address and the app's are told apart.
     let router = match admin_host {

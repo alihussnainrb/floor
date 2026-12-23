@@ -10,8 +10,8 @@
  *
  *     floor_esp_key_load_or_create(&key, NULL);           // NVS "floor"/"key"
  *     floor_esp_time_sync("pool.ntp.org", 30000);         // the token needs a true clock
- *     floor_options_t o = { .url = "https://sl.usefloor.dev", .project = "sl", ... };
- *     floor_esp_init(&esp, &o, "mqtts://sl.usefloor.dev:8883");
+ *     floor_options_t o = { .url = "https://sl.floor.example", .project = "sl", ... };
+ *     floor_esp_init(&esp, &o, "mqtts://sl.floor.example:8883");
  *     o.signer = floor_mbedtls_signer(&key);
  *     floor_init(&dev, &o);
  *     floor_outbox_init(&dev, outbox, sizeof outbox);

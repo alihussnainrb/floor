@@ -424,12 +424,13 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     .unwrap();
     let echoed = mqtts(ports.mqtts, "mqtt.test", &chain).await.unwrap();
     // A PROXY v2 header first (on by default: 16 bytes and two IPv4 addresses with ports), so
-    // the broker learns the device's address, then the device's own bytes.
+    // the broker learns the device's address and the hostname it called, then the device's own
+    // bytes.
     assert!(
         echoed.starts_with(b"\r\n\r\n\0\r\nQUIT\n\x21\x11"),
         "{echoed:?}"
     );
-    assert_eq!(&echoed[28..], b"\x10\x0cMQTT-ish");
+    assert_eq!(&echoed[28..], b"\x02\x00\x09mqtt.test\x10\x0cMQTT-ish");
     let sl_chain: String =
         sqlx::query_scalar("SELECT chain_pem FROM gateway.certificates WHERE hostname = 'sl.test'")
             .fetch_one(&db)
@@ -553,8 +554,8 @@ async fn mqtts(addr: SocketAddr, sni: &str, chain: &str) -> anyhow::Result<Vec<u
         .connect(ServerName::try_from(sni.to_owned())?, tcp)
         .await?;
     tls.write_all(b"\x10\x0cMQTT-ish").await?;
-    // The PROXY header (28 bytes for IPv4) and the 10 echoed.
-    let mut buf = vec![0u8; 38];
+    // The PROXY header (28 bytes for IPv4, then the hostname's field) and the 10 echoed.
+    let mut buf = vec![0u8; 28 + 3 + sni.len() + 10];
     tokio::time::timeout(Duration::from_secs(3), tls.read_exact(&mut buf)).await??;
     Ok(buf)
 }
@@ -619,6 +620,111 @@ async fn a_port_taken_by_another_app_gets_nothing(db: PgPool) {
     // The connection stays open, so there's nothing to ask again.
     assert_eq!(get().await, (StatusCode::OK, "2 requests".into()));
     assert_eq!(asked.load(SeqCst), before);
+
+    stop.send(true).unwrap();
+    server.await.unwrap().unwrap();
+}
+
+/// A project that only has devices, with nothing deployed: its address has a certificate, and
+/// what Floor answers for devices gets there on both ports. Nothing else does.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_project_with_devices_and_no_deploy(db: PgPool) {
+    for slug in ["sl", "web"] {
+        floor_core::projects::create(
+            &db,
+            CreateProject {
+                slug: slug.into(),
+                name: slug.into(),
+                hostnames: vec![format!("{slug}.apps.test")],
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let ports = Ports {
+        http: free_port(),
+        https: free_port(),
+        mqtts: free_port(),
+    };
+    let mut config = GatewayConfig::off(upstream().await);
+    config.http = Some(ports.http);
+    config.https = Some(ports.https);
+    config.mqtts = Some(ports.mqtts);
+    config.server_hostname = Some("floor.test".into());
+    config.mqtt_upstream = Some(tcp_echo().await);
+    config.projects_domain =
+        Some(floor_core::ProjectsDomain::new("apps.test", &["floor.test"], false).unwrap());
+    let gw = GatewayState::new(db.clone(), SecretBox::from_base64(KEY).unwrap(), config).unwrap();
+    let app = api(db.clone(), gw.clone());
+    gw.spawn_workers();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let server = tokio::spawn(gw.clone().serve(stopped));
+
+    // No devices yet, so no certificate: Let's Encrypt limits how many a domain gets.
+    let certificates = async || {
+        let uri = "/v1/admin/domains/certificates";
+        let (_, list) = call(&app, Method::GET, uri, Value::Null).await;
+        let names = list.as_array().unwrap().iter();
+        names
+            .map(|c| c["hostname"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(certificates().await.is_empty());
+
+    // The first claim code is enough: the device itself can't call before there's a certificate.
+    sqlx::query(
+        "INSERT INTO devices.claim_codes (id, project_id, code_hash, hint, created_by)
+         SELECT gen_random_uuid(), id, '\\x00', 'K4…', 'test' FROM core.projects WHERE slug = 'sl'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    gw.reload().await.unwrap();
+    wait_for_certs(&app, 1).await;
+    assert_eq!(certificates().await, ["sl.apps.test"]);
+
+    let c = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .resolve("sl.apps.test", ports.https)
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("https://sl.apps.test:{}{path}", ports.https.port());
+    for path in ["/v1/devices/claim", "/v1/devices/token"] {
+        let r = c.post(url(path)).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{path}");
+        let got: Value = r.json().await.unwrap();
+        assert_eq!(got["path"], path);
+        assert!(got["host"].as_str().unwrap().starts_with("sl.apps.test"));
+    }
+    for path in ["/v1/devices", "/v1/projects", "/v1/admin/devices", "/"] {
+        let r = c.post(url(path)).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+
+    // MQTT over TLS: the broker hears which project's address it was.
+    let (_, detail) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/domains/certificates",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(detail[0]["status"], "active");
+    let chain: String = sqlx::query_scalar("SELECT chain_pem FROM gateway.certificates")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let echoed = mqtts(ports.mqtts, "sl.apps.test", &chain).await.unwrap();
+    let fields = b"\x02\x00\x0csl.apps.test\xe0\x00\x02sl";
+    assert!(
+        echoed[28..].starts_with(fields),
+        "{:?}",
+        String::from_utf8_lossy(&echoed)
+    );
+    // A project without devices isn't there.
+    assert!(mqtts(ports.mqtts, "web.apps.test", &chain).await.is_err());
 
     stop.send(true).unwrap();
     server.await.unwrap().unwrap();
