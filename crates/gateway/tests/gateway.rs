@@ -652,8 +652,9 @@ async fn a_project_with_devices_and_no_deploy(db: PgPool) {
     config.mqtts = Some(ports.mqtts);
     config.server_hostname = Some("floor.test".into());
     config.mqtt_upstream = Some(tcp_echo().await);
-    config.projects_domain =
-        Some(floor_core::ProjectsDomain::new("apps.test", &["floor.test"], false).unwrap());
+    config.projects_domain = Some(
+        floor_core::ProjectsDomain::new("apps.test", Some("floor.test"), None, false).unwrap(),
+    );
     let gw = GatewayState::new(db.clone(), SecretBox::from_base64(KEY).unwrap(), config).unwrap();
     let app = api(db.clone(), gw.clone());
     gw.spawn_workers();
