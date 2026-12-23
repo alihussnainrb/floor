@@ -4,7 +4,8 @@
 //!    `/.well-known/oauth-protected-resource/mcp` (RFC 9728), which names Floor as the
 //!    authorization server.
 //! 2. It reads `/.well-known/oauth-authorization-server` (RFC 8414) and registers itself at
-//!    `/oauth/register` (RFC 7591) as a platform client: public, PKCE, loopback or https redirect.
+//!    `/oauth/register` (RFC 7591) as a platform client: public, PKCE, going back to the person's
+//!    computer or to the tool's own callback page.
 //! 3. It opens `/oauth/authorize` in the browser, which lands on the console's allow page
 //!    (see [`crate::ai_tools`]): the person, signed in to the console, picks the projects, look
 //!    only or look and change, and for how long.
@@ -33,20 +34,70 @@ pub const TOKEN_DAYS: u32 = 30;
 
 /// Registrations accepted per hour, from anyone: registering is open to all (RFC 7591), so
 /// it's capped, and clients nobody signed in to are pruned after a day.
-const REGISTRATIONS_PER_HOUR: i64 = 30;
-/// … and per client address.
-const REGISTRATIONS_PER_ADDRESS: u32 = 5;
+const REGISTRATIONS_PER_HOUR: i64 = 120;
+/// … and per client address, in 15 minutes. Hosted tools (Claude, ChatGPT) register once per
+/// connection, all of their people from a few addresses.
+const REGISTRATIONS_PER_ADDRESS: u32 = 20;
+/// Redirect URIs one registration may list (VS Code and Cursor send every one they might use).
+const MAX_REDIRECTS: usize = 20;
 
 /// Where a self-registered AI tool may send the browser back to: its own machine (loopback,
-/// any port: Claude Code, Codex, Cursor), or one of these hosted tools' own OAuth callbacks
-/// (the page, not the whole site). Any other https address would let a stranger collect an
-/// operator's code.
-pub const AGENT_HTTPS_CALLBACKS: &[&str] = &[
+/// any port: Claude Code, Codex, Cursor), or one of these tools' own OAuth callbacks (the page,
+/// not the whole site). Any other address would let a stranger collect an operator's code.
+/// ChatGPT also has one per connection: see [`chatgpt_callback`].
+pub const AGENT_CALLBACKS: &[&str] = &[
     "https://claude.ai/api/mcp/auth_callback",
     "https://claude.com/api/mcp/auth_callback",
     "https://chatgpt.com/connector_platform_oauth_redirect",
     "https://chat.openai.com/connector_platform_oauth_redirect",
+    // VS Code's pages, which hand the code to the editor on the person's computer.
+    "https://vscode.dev/redirect",
+    "https://insiders.vscode.dev/redirect",
+    // Cursor: the app itself, and its agents on the web.
+    "cursor://anysphere.cursor-mcp/oauth/callback",
+    "https://www.cursor.com/agents/mcp/oauth/callback",
 ];
+
+/// ChatGPT's callback for one connection: `https://chatgpt.com/connector/oauth/{id}`.
+fn chatgpt_callback(uri: &str) -> bool {
+    uri.strip_prefix("https://chatgpt.com/connector/oauth/")
+        .is_some_and(|id| {
+            (1..=128).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
+
+/// A loopback address without its port: `http://127.0.0.1/callback` of
+/// `http://127.0.0.1:33418/callback`. None for any other address.
+fn loopback_without_port(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix("http://")?;
+    let (authority, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let host = ["localhost", "127.0.0.1", "[::1]"].into_iter().find(|h| {
+        authority.strip_prefix(h).is_some_and(|port| {
+            port.is_empty()
+                || port
+                    .strip_prefix(':')
+                    .is_some_and(|p| p.parse::<u16>().is_ok())
+        })
+    })?;
+    // `http://localhost` and `http://localhost/` are the same address.
+    let path = if path.is_empty() { "/" } else { path };
+    Some(format!("http://{host}{path}"))
+}
+
+/// Whether an AI tool that registered `registered` may be answered at `uri`: one of those
+/// exactly, or a loopback one on another port. Tools listen on whichever port is free that day
+/// (RFC 8252 §7.3).
+pub(crate) fn redirect_registered(registered: &[String], uri: &str) -> bool {
+    registered.iter().any(|r| r == uri)
+        || loopback_without_port(uri).is_some_and(|u| {
+            registered
+                .iter()
+                .any(|r| loopback_without_port(r).as_ref() == Some(&u))
+        })
+}
 
 /// Whether a self-registered client may use `uri`.
 pub(crate) fn agent_redirect_ok(uri: &str) -> bool {
@@ -73,7 +124,8 @@ pub(crate) fn agent_redirect_ok(uri: &str) -> bool {
     match scheme {
         "http" => matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]"),
         // Exactly the callback, without a query or fragment to smuggle anything past it.
-        "https" => AGENT_HTTPS_CALLBACKS.contains(&uri),
+        "https" => AGENT_CALLBACKS.contains(&uri) || chatgpt_callback(uri),
+        "cursor" => AGENT_CALLBACKS.contains(&uri),
         _ => false,
     }
 }
@@ -155,7 +207,6 @@ struct Registration {
     #[serde(default)]
     redirect_uris: Vec<String>,
     client_name: Option<String>,
-    token_endpoint_auth_method: Option<String>,
     #[serde(default)]
     grant_types: Vec<String>,
     #[serde(default)]
@@ -187,46 +238,37 @@ async fn register_inner(
     headers: &axum::http::HeaderMap,
     r: Registration,
 ) -> Result<Response> {
-    if r.redirect_uris.is_empty() || r.redirect_uris.len() > 5 {
+    if r.redirect_uris.is_empty() || r.redirect_uris.len() > MAX_REDIRECTS {
         return Ok(reg_error(
             "invalid_redirect_uri",
-            "give 1 to 5 redirect_uris",
+            format!("give 1 to {MAX_REDIRECTS} redirect_uris"),
         ));
     }
-    for uri in &r.redirect_uris {
-        if uri.len() > 500 {
-            return Ok(reg_error(
-                "invalid_redirect_uri",
-                "a redirect URI is at most 500 characters",
-            ));
-        }
-        if let Err(e) = validate::redirect_uri(uri, floor::api::ClientKind::Native) {
-            return Ok(reg_error("invalid_redirect_uri", e.to_string()));
-        }
-        if !agent_redirect_ok(uri) {
-            return Ok(reg_error(
-                "invalid_redirect_uri",
-                format!(
-                    "an AI tool goes back to this machine (http://127.0.0.1:<port>/…) or to one of {}",
-                    AGENT_HTTPS_CALLBACKS.join(", ")
-                ),
-            ));
-        }
-    }
-    if r.token_endpoint_auth_method
-        .as_deref()
-        .is_some_and(|m| m != "none")
-    {
-        return Ok(reg_error(
-            "invalid_client_metadata",
-            "AI tools are public clients: token_endpoint_auth_method is none (PKCE protects the code)",
-        ));
-    }
-    if r.grant_types
+    // Tools list every address any of their versions might use. Floor keeps those it allows and
+    // answers with them (RFC 7591 §3.2.1); a sign-in to one it left out is refused.
+    let redirect_uris: Vec<String> = r
+        .redirect_uris
         .iter()
-        .any(|g| !matches!(g.as_str(), "authorization_code" | "refresh_token"))
-        || r.response_types.iter().any(|t| t != "code")
-    {
+        .filter(|uri| {
+            uri.len() <= 500
+                && validate::redirect_uri(uri, floor::api::ClientKind::Native).is_ok()
+                && agent_redirect_ok(uri)
+        })
+        .cloned()
+        .collect();
+    if redirect_uris.is_empty() {
+        return Ok(reg_error(
+            "invalid_redirect_uri",
+            format!(
+                "an AI tool goes back to this machine (http://127.0.0.1:<port>/…) or to one of {}",
+                AGENT_CALLBACKS.join(", ")
+            ),
+        ));
+    }
+    // What Floor doesn't do is left out of the answer rather than refused: every AI tool is a
+    // public client (PKCE protects the code), and signs in with a code.
+    let asks = |list: &[String], what: &str| list.is_empty() || list.iter().any(|x| x == what);
+    if !asks(&r.grant_types, "authorization_code") || !asks(&r.response_types, "code") {
         return Ok(reg_error(
             "invalid_client_metadata",
             "only the authorization_code grant (response_type code) is offered",
@@ -275,7 +317,7 @@ async fn register_inner(
     .bind(id)
     .bind(&client_id)
     .bind(&name)
-    .bind(&r.redirect_uris)
+    .bind(&redirect_uris)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -283,7 +325,7 @@ async fn register_inner(
         "client_id": client_id,
         "client_name": name,
         "client_id_issued_at": time::OffsetDateTime::now_utc().unix_timestamp(),
-        "redirect_uris": r.redirect_uris,
+        "redirect_uris": redirect_uris,
         "grant_types": ["authorization_code"],
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
@@ -305,7 +347,7 @@ async fn register_inner(
 
 #[cfg(test)]
 mod tests {
-    use super::agent_redirect_ok;
+    use super::{agent_redirect_ok, redirect_registered};
 
     #[test]
     fn ai_tools_go_back_only_to_their_own_callbacks() {
@@ -315,6 +357,19 @@ mod tests {
         assert!(agent_redirect_ok(
             "https://chatgpt.com/connector_platform_oauth_redirect"
         ));
+        assert!(agent_redirect_ok(
+            "https://chatgpt.com/connector/oauth/aB3_x-9"
+        ));
+        assert!(agent_redirect_ok("https://vscode.dev/redirect"));
+        assert!(agent_redirect_ok(
+            "cursor://anysphere.cursor-mcp/oauth/callback"
+        ));
+        assert!(!agent_redirect_ok("https://chatgpt.com/connector/oauth/"));
+        assert!(!agent_redirect_ok(
+            "https://chatgpt.com/connector/oauth/a/../../x"
+        ));
+        assert!(!agent_redirect_ok("https://vscode.dev/redirect?url=x"));
+        assert!(!agent_redirect_ok("cursor://someone.else/oauth/callback"));
         // Another page on an allowed site, a query tacked on, another host: no.
         assert!(!agent_redirect_ok("https://claude.ai/some/page"));
         assert!(!agent_redirect_ok(
@@ -325,5 +380,36 @@ mod tests {
         ));
         assert!(!agent_redirect_ok("http://claude.ai/api/mcp/auth_callback"));
         assert!(!agent_redirect_ok("http://127.0.0.1@evil.example/"));
+    }
+
+    #[test]
+    fn a_loopback_redirect_may_change_its_port_only() {
+        let ours = |list: &[&str], uri| {
+            let list: Vec<String> = list.iter().map(|s| (*s).to_owned()).collect();
+            redirect_registered(&list, uri)
+        };
+        let local = ["http://localhost/callback", "http://127.0.0.1:33418/"];
+        assert!(ours(&local, "http://localhost:3118/callback"));
+        assert!(ours(&local, "http://localhost/callback"));
+        assert!(ours(&local, "http://127.0.0.1:5000/"));
+        assert!(ours(&local, "http://127.0.0.1:5000"));
+        // Another path, host or scheme, or something dressed up as a port.
+        for other in [
+            "http://localhost:3118/other",
+            "http://127.0.0.1:3118/callback",
+            "https://localhost:3118/callback",
+            "http://localhost:3118@evil.example/callback",
+            "http://localhost.evil.example/callback",
+            "http://localhost:99999/callback",
+        ] {
+            assert!(!ours(&local, other), "{other}");
+        }
+        // Only loopback: a hosted callback is matched as it is.
+        let hosted = ["https://claude.ai/api/mcp/auth_callback"];
+        assert!(ours(&hosted, hosted[0]));
+        assert!(!ours(
+            &hosted,
+            "https://claude.ai:8443/api/mcp/auth_callback"
+        ));
     }
 }

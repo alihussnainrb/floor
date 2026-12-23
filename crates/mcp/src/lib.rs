@@ -10,6 +10,7 @@
 //! clients find the sign-in.
 
 mod answer;
+mod api;
 pub mod assistant;
 
 use std::sync::Arc;
@@ -31,7 +32,7 @@ use rmcp::model::{
     PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
@@ -53,21 +54,27 @@ databases, caches, queues, deployments, devices, cameras, releases and messages.
 Start with list_projects: most tools take a project's slug, and read every project you can reach \
 when you leave it out. Read tools are safe to call; call_api with a method other than GET \
 changes things exactly like the console would, and is recorded in Floor's audit log under the \
-name of the person who connected you. Prefer the specific tools; use call_api for anything else \
-in Floor's /v1 API, nearly all of it under /v1/projects/{slug}/, and search_docs to learn how \
-something works or how to write code for Floor.";
+name of the person who connected you. Prefer the specific tools. For anything else, list_api finds the endpoint in Floor's /v1 API and \
+call_api calls it. database_tables and run_sql read a project's own database. search_docs says how \
+something works and how to write code for Floor. If a tool answers that the token is read-only, \
+the person can reconnect you with Look and change.";
 
 /// The MCP service for `/mcp`, with its own sign-in check in front.
 pub fn router(identity: IdentityState, api: Router, allowed_hosts: Vec<String>) -> Router {
     let api = Arc::new(api);
     let db = identity.db.clone();
-    let mut config = StreamableHttpServerConfig::default();
+    // Every request stands alone and is answered with plain JSON: the tools keep nothing between
+    // calls, so a restart (every deploy is one) or a proxy that drops an idle stream disconnects
+    // nobody. A session id from before is ignored.
+    let mut config = StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(false)
+        .with_json_response(true);
     if !allowed_hosts.is_empty() {
         config = config.with_allowed_hosts(allowed_hosts);
     }
     let service = StreamableHttpService::new(
         move || Ok(FloorMcp::new(api.clone(), db.clone())),
-        Arc::new(LocalSessionManager::default()),
+        Arc::new(NeverSessionManager::default()),
         config,
     );
     Router::new()
@@ -82,7 +89,6 @@ async fn signed_in(
     mut req: Request,
     next: Next,
 ) -> Response {
-    // The session's own requests (GET for the event stream, DELETE to end it) only read.
     // Any token may connect: each tool calls Floor's API with it, which checks its reach.
     match auth::operator(
         &identity,
@@ -270,6 +276,20 @@ pub struct AuditParam {
     /// `ok` or `refused` (status 400 and up); default both.
     pub result: Option<String>,
     pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SqlParam {
+    /// The project's slug.
+    pub project: String,
+    /// One statement that reads, e.g. `SELECT count(*) FROM orders WHERE paid`.
+    pub sql: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListApiParam {
+    /// Words an endpoint's line must all have, e.g. "cron" or "devices commands"; left out, all.
+    pub query: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -556,7 +576,11 @@ impl FloorMcp {
 
     #[tool(
         description = "Search Floor's docs (guides and the floor crate's reference): pages that match, with a snippet. Read one with read_doc.",
-        annotations(read_only_hint = true)
+        annotations(
+            title = "Search the docs",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn search_docs(
         &self,
@@ -569,7 +593,11 @@ impl FloorMcp {
 
     #[tool(
         description = "One page of Floor's docs as Markdown, by its path from search_docs (\"index\" for the home page).",
-        annotations(read_only_hint = true)
+        annotations(
+            title = "Read a docs page",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn read_doc(
         &self,
@@ -587,7 +615,7 @@ impl FloorMcp {
 
     #[tool(
         description = "Who you are signed in as, and what you may do.",
-        annotations(read_only_hint = true)
+        annotations(title = "Who am I", read_only_hint = true, open_world_hint = false)
     )]
     async fn whoami(
         &self,
@@ -598,7 +626,11 @@ impl FloorMcp {
 
     #[tool(
         description = "Every project you can reach (one per product): slug, name, hostnames.",
-        annotations(read_only_hint = true)
+        annotations(
+            title = "List projects",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_projects(
         &self,
@@ -609,7 +641,11 @@ impl FloorMcp {
 
     #[tool(
         description = "One project's details.",
-        annotations(read_only_hint = true)
+        annotations(
+            title = "Get a project",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_project(
         &self,
@@ -622,7 +658,11 @@ impl FloorMcp {
 
     #[tool(
         description = "Recent deployments (sites and apps; production and previews), newest first.",
-        annotations(read_only_hint = true)
+        annotations(
+            title = "List deployments",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_deployments(
         &self,
@@ -636,7 +676,11 @@ impl FloorMcp {
 
     #[tool(
         description = "One deployment with its events and build log: why it failed, what it serves.",
-        annotations(read_only_hint = true)
+        annotations(
+            title = "Get a deployment",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_deployment(
         &self,
@@ -653,7 +697,7 @@ impl FloorMcp {
 
     #[tool(
         description = "Search logs, newest first: what your apps print, their requests and triggers (time, level, source, message, fields). For Floor's super users, its own services' too.",
-        annotations(read_only_hint = true)
+        annotations(title = "Search logs", read_only_hint = true, open_world_hint = false)
     )]
     async fn search_logs(
         &self,
@@ -678,7 +722,11 @@ impl FloorMcp {
 
     #[tool(
         description = "Run a PromQL query against Floor's metrics (current value, or a range).",
-        annotations(read_only_hint = true)
+        annotations(
+            title = "Query metrics",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn query_metrics(
         &self,
@@ -697,7 +745,7 @@ impl FloorMcp {
 
     #[tool(
         description = "Alerts firing now and resolved in the last 24 hours, by rule (how many, and the first of each), and the alert rules.",
-        annotations(read_only_hint = true)
+        annotations(title = "Alerts", read_only_hint = true, open_world_hint = false)
     )]
     async fn alerts(
         &self,
@@ -717,7 +765,7 @@ impl FloorMcp {
     #[tool(
         description = "The audit log: who changed what, through the console, CLI, API or MCP, \
                        and package publishes. Newest first; the last 30 days unless `since` says.",
-        annotations(read_only_hint = true)
+        annotations(title = "Audit log", read_only_hint = true, open_world_hint = false)
     )]
     async fn audit_log(
         &self,
@@ -746,7 +794,11 @@ impl FloorMcp {
 
     #[tool(
         description = "Firmware and model releases, with their rollouts.",
-        annotations(read_only_hint = true)
+        annotations(
+            title = "List releases",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_releases(
         &self,
@@ -765,7 +817,7 @@ impl FloorMcp {
 
     #[tool(
         description = "Job queues: waiting, running, failed and dead jobs per queue.",
-        annotations(read_only_hint = true)
+        annotations(title = "Job queues", read_only_hint = true, open_world_hint = false)
     )]
     async fn queues(
         &self,
@@ -778,7 +830,7 @@ impl FloorMcp {
 
     #[tool(
         description = "A project's devices: how many match, by state and by firmware version, and the first of them (hardware id, name, type, state, firmware, organization, labels, last seen).",
-        annotations(read_only_hint = true)
+        annotations(title = "List devices", read_only_hint = true, open_world_hint = false)
     )]
     async fn list_devices(
         &self,
@@ -815,7 +867,7 @@ impl FloorMcp {
 
     #[tool(
         description = "One device: its state, firmware, last seen, health and labels, and its configuration (what Floor wants and what the device last reported). Commands it was sent: call_api GET /v1/projects/{slug}/devices/{hardware id}/commands.",
-        annotations(read_only_hint = true)
+        annotations(title = "Get a device", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_device(
         &self,
@@ -851,9 +903,78 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "Call any Floor API endpoint under /v1. GET only reads; other methods change \
+        description = "The tables of a project's own database, with their columns and about how many rows each has.",
+        annotations(
+            title = "Database tables",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn database_tables(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<ProjectParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/v1/projects/{}/sql/schema", enc(&p.project));
+        let reply = self
+            .send("database_tables", &parts, Method::GET, &path, None)
+            .await?;
+        Ok(result(reply.read(MAX_ANSWER, |tables| {
+            answer::tables(tables, MAX_ANSWER)
+        })))
+    }
+
+    #[tool(
+        description = "Read a project's own database with one SQL statement (Postgres), in a read-only transaction: up to 1,000 rows, 30 seconds. Needs a connection that may look and change. To change rows, use call_api POST /v1/projects/{slug}/sql/run with write: true, then commit it.",
+        annotations(
+            title = "Run SQL (read only)",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn run_sql(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<SqlParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/v1/projects/{}/sql/run", enc(&p.project));
+        let body = serde_json::json!({ "sql": p.sql, "write": false });
+        let reply = self
+            .send("run_sql", &parts, Method::POST, &path, Some(&body))
+            .await?;
+        // Postgres's own refusal comes in a 200: the model should see that it failed.
+        let refused = serde_json::from_slice::<floor::api::SqlResult>(&reply.body)
+            .is_ok_and(|r| r.error.is_some());
+        let mut answer = reply.read(MAX_ANSWER, |r| answer::sql(&r, MAX_ANSWER));
+        answer.ok &= !refused;
+        Ok(result(answer))
+    }
+
+    #[tool(
+        description = "Endpoints of Floor's API for call_api, one per line: method, path and what the JSON body holds. Give words to narrow it, e.g. \"rollout\".",
+        annotations(
+            title = "List API endpoints",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn list_api(
+        &self,
+        Parameters(p): Parameters<ListApiParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let text = api::find(p.query.as_deref().unwrap_or_default());
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+    }
+
+    #[tool(
+        description = "Call any Floor API endpoint under /v1; list_api finds them. GET only reads; other methods change \
                        Floor (as the console would) and are audited. A read-only token can only GET.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        annotations(
+            title = "Call Floor's API",
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn call_api(
         &self,

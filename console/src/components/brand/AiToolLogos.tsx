@@ -38,6 +38,7 @@ const MARKS: Record<AiBrand, { viewBox: string; body: string }> = {
 export function aiBrand(name: string, hosted?: string | null): AiBrand | null {
   if (hosted === 'Claude') return 'claude'
   if (hosted === 'ChatGPT') return 'openai'
+  if (hosted === 'Cursor') return 'cursor'
   const n = name.toLowerCase()
   if (n.includes('claude code') || n.includes('claude-code')) return 'claude-code'
   if (n.includes('codex')) return 'codex'

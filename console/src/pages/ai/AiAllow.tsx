@@ -66,6 +66,29 @@ export function AiAllow() {
   )
 }
 
+/**
+ * A super user's browser at an AI tool's sign-in: tools connect to an account in a team. Signing
+ * out here leads to the console's sign-in and back to this request.
+ */
+export function AiAllowNeedsAccount() {
+  const { signOut } = useAuth()
+  return (
+    <main className="flex min-h-screen flex-col items-center justify-center px-4 py-10">
+      <div className="flex w-full max-w-[520px] flex-col items-center gap-4 rounded-xl border border-border bg-card p-7 text-center">
+        <FloorMark size={56} tile />
+        <h1 className="m-0 text-[22px] leading-tight font-medium text-heading">Sign in with your team's account</h1>
+        <p className="m-0 max-w-[400px] text-[15px] text-subtle">
+          You're signed in as a super user, and AI tools connect to an account in a team. Sign in with yours to go on connecting this one. That signs
+          you out of the admin panel in this browser.
+        </p>
+        <Button size="lg" onClick={signOut}>
+          Use my team's account
+        </Button>
+      </div>
+    </main>
+  )
+}
+
 function Form({ r, id, onAnswer }: { r: AiToolRequest; id: string; onAnswer: (a: 'allowed' | 'cancelled') => void }) {
   const { signOut } = useAuth()
   const [all, setAll] = useState(r.projects.length !== 1)
@@ -77,6 +100,8 @@ function Form({ r, id, onAnswer }: { r: AiToolRequest; id: string; onAnswer: (a:
   const [error, setError] = useState<string | null>(null)
   const brand = aiBrand(r.client_name, r.hosted)
   const loopback = !r.hosted
+  // VS Code's page and Cursor's own link pass the answer to the app on this computer.
+  const through = loopback && !['localhost', '127.0.0.1', '[::1]'].includes(r.return_host.replace(/:\d+$/, ''))
   const everything = r.team ? `All of ${r.team}'s projects` : 'Every project on this Floor'
   const ready = all || picked.length > 0
 
@@ -201,7 +226,7 @@ function Form({ r, id, onAnswer }: { r: AiToolRequest; id: string; onAnswer: (a:
         {loopback ? (
           <>
             <span className="font-medium text-heading">
-              Floor sends the answer to <span className="font-mono">{r.return_host}</span> on this computer.
+              Floor sends the answer to <span className="font-mono">{r.return_host}</span> {through ? 'and on to the app on this computer.' : 'on this computer.'}
             </span>{' '}
             Only allow this if you started it from {r.client_name} just now.
           </>
