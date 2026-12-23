@@ -834,3 +834,121 @@ async fn an_invitation_takes_an_address_back_from_a_stranger(db: PgPool) {
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "their session ended");
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_change_to_what_a_role_may_do_can_be_undone(db: PgPool) {
+    let t = setup(db.clone()).await;
+    let (status, s) = t
+        .admin(Method::PUT, "/settings", settings(json!({ "on": true })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    for key in ["gates:open", "visits:read"] {
+        let (status, p) = t
+            .admin(Method::POST, "/permissions", json!({ "key": key }))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{p}");
+    }
+    let (status, r) = t
+        .admin(
+            Method::POST,
+            "/roles",
+            json!({ "key": "guard", "name": "Guard", "permissions": ["gates:open"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{r}");
+    let guard = async || {
+        let (_, v) = t.admin(Method::GET, "/roles", Value::Null).await;
+        v["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == json!("guard"))
+            .map(|r| r["permissions"].clone())
+            .unwrap()
+    };
+    let changes = async || {
+        let (status, v) = t.admin(Method::GET, "/role-changes", Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        v.as_array().unwrap().clone()
+    };
+    let undo = async |c: &Value| {
+        let path = format!("/role-changes/{}/undo", c["id"].as_str().unwrap());
+        t.admin(Method::POST, &path, Value::Null).await
+    };
+    // Making a role takes nothing from anyone; nor does saving it as it is.
+    let save = async |perms: Value| {
+        let (status, v) = t
+            .admin(
+                Method::PATCH,
+                "/roles/guard",
+                json!({ "permissions": perms }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+    };
+    save(json!(["gates:open"])).await;
+    assert!(changes().await.is_empty());
+
+    // Someone who holds it, then the wrong tick.
+    let session = t.sign_up("bilal@example.com", "Bilal").await;
+    let (status, org) = t
+        .app(
+            Method::POST,
+            "/orgs",
+            Some(&access(&session)),
+            json!({ "name": "Gate Co" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{org}");
+    sqlx::query(
+        "INSERT INTO auth.users (id, project_id, email, name, created_by)
+         SELECT gen_random_uuid(), project_id, 'sana@example.com', 'Sana', created_by FROM auth.users",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO auth.memberships (org_id, user_id, project_id, role, joined_by)
+         SELECT o.id, u.id, u.project_id, 'guard', m.joined_by
+           FROM auth.orgs o, auth.users u, auth.memberships m WHERE u.name = 'Sana'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    save(json!(["visits:read"])).await;
+    let c = changes().await;
+    assert_eq!(c.len(), 1);
+    assert_eq!(
+        c[0]["roles"],
+        json!([{ "role": "guard", "gained": ["visits:read"], "lost": ["gates:open"], "people": 1 }])
+    );
+    assert!(!c[0]["actor"].as_str().unwrap().is_empty());
+
+    // What came after it stays.
+    save(json!(["visits:read", "sys:members:read"])).await;
+    let (status, v) = undo(&c[0]).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(guard().await, json!(["gates:open", "sys:members:read"]));
+    let (status, _) = undo(&c[0]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "once is enough");
+    // Undoing the undo does it again.
+    let c = changes().await;
+    assert_eq!(c.len(), 3);
+    assert_eq!(c[0]["undo_of"], c[2]["id"]);
+    assert_eq!(c[2]["undone"], json!(true));
+    let (status, _) = undo(&c[0]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(guard().await, json!(["sys:members:read", "visits:read"]));
+
+    // A deleted permission comes back, to the roles that had it.
+    let (status, _) = t
+        .admin(Method::DELETE, "/permissions/visits:read", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(guard().await, json!(["sys:members:read"]));
+    let c = changes().await;
+    assert_eq!(c[0]["permission"], json!("visits:read"));
+    let (status, v) = undo(&c[0]).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(guard().await, json!(["sys:members:read", "visits:read"]));
+}

@@ -29,7 +29,8 @@ import {
 import { useScopedProject } from '@/lib/scope'
 
 import { ProjectRolesCard, SingleOrgRoles } from './ProjectRoles'
-import { nounOf, splitPermission, SYSTEM_PERMISSIONS } from './orgs-words'
+import { ReviewRoles, RoleChangesCard } from './RoleChanges'
+import { diffOf, nounOf, splitPermission, SYSTEM_PERMISSIONS } from './orgs-words'
 
 const MAX_ROLES = 20
 
@@ -343,6 +344,7 @@ export function AuthRoles() {
   const [deleting, setDeleting] = useState<AuthRole | null>(null)
   const [dropFeature, setDropFeature] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
   if (loading || !project) return <PageSkeleton />
   if (settings.isLoadingError) return <LoadErrorPage title="Roles and permissions" error={settings.error} what="the settings" />
   if (settings.data && !settings.data.orgs.on) return <SingleOrgRoles project={project} settings={settings.data} />
@@ -384,6 +386,20 @@ export function AuthRoles() {
       () => toast.success(`${role.name} is the default role`),
       (e: unknown) => toast.error('That didn’t work', errorMessage(e)),
     )
+
+  const save = async () => {
+    setSaving(true)
+    try {
+      for (const x of changedRoles) await update.mutateAsync({ key: x.key, body: { permissions: draft[x.key] } })
+      setDraft({})
+      setReviewing(false)
+      toast.success(changedRoles.length === 1 ? `${changedRoles[0].name} is saved` : 'Roles are saved')
+    } catch (e) {
+      toast.error('That didn’t work', errorMessage(e))
+    } finally {
+      setSaving(false)
+    }
+  }
 
   // The first column stays in view when the roles run past the pane.
   const rowHead = 'sticky left-0 z-10 min-w-[136px] bg-card px-4 py-2.5 text-left font-normal @min-[560px]/pane:pl-7'
@@ -437,7 +453,7 @@ export function AuthRoles() {
               <div className="flex flex-col gap-0.5">
                 <h2 className="m-0 text-[15px] font-medium text-heading">Permissions</h2>
                 <span className="text-[13px] text-muted-foreground">
-                  Tick what each role may do. Changes reach each person with their next token, no redeploy.
+                  Tick what each role may do. A change reaches people within a minute, no redeploy.
                 </span>
               </div>
               <span className="text-[13px] text-faint tabular-nums">
@@ -539,6 +555,8 @@ export function AuthRoles() {
             </p>
           </Card>
 
+          <RoleChangesCard slug={slug} roles={r.roles} />
+
           <ProjectRolesCard
             project={project}
             title="Roles across the whole app"
@@ -548,8 +566,8 @@ export function AuthRoles() {
           {changes > 0 ? (
             <Card className="sticky bottom-3 flex-row flex-wrap items-center gap-3 px-4 py-2.5 shadow-lg">
               <ClockIcon className="size-4 text-faint" aria-hidden="true" />
-              <span className="flex-1 text-[13px] text-muted-foreground">
-                {changes === 1 ? '1 unsaved change' : `${changes} unsaved changes`} to {changedRoles.map((x) => x.name).join(', ')}. Members get them at their next refresh.
+              <span className="flex-[1_1_200px] text-[13px] text-muted-foreground">
+                {changes === 1 ? '1 unsaved change' : `${changes} unsaved changes`} to {changedRoles.map((x) => x.name).join(', ')}. You’ll see who it affects first.
               </span>
               <Button variant="secondary" size="sm" onClick={() => setDraft({})}>
                 Discard
@@ -557,20 +575,9 @@ export function AuthRoles() {
               <Button
                 size="sm"
                 disabled={saving}
-                onClick={async () => {
-                  setSaving(true)
-                  try {
-                    for (const x of changedRoles) await update.mutateAsync({ key: x.key, body: { permissions: draft[x.key] } })
-                    setDraft({})
-                    toast.success(changedRoles.length === 1 ? `${changedRoles[0].name} is saved` : 'Roles are saved')
-                  } catch (e) {
-                    toast.error('That didn’t work', errorMessage(e))
-                  } finally {
-                    setSaving(false)
-                  }
-                }}
+                onClick={() => setReviewing(true)}
               >
-                Save
+                Review and save
               </Button>
             </Card>
           ) : null}
@@ -617,6 +624,14 @@ if cx.can("${firstKey}") {
         </aside>
       </div>
 
+      <ReviewRoles
+        open={reviewing && changes > 0}
+        onOpenChange={setReviewing}
+        roles={r.roles}
+        diffs={changedRoles.map((x) => diffOf(x, draft[x.key]))}
+        saving={saving}
+        onSave={() => void save()}
+      />
       <NewRoleDialog slug={slug} roles={r} open={making} onOpenChange={setMaking} onMade={() => undefined} />
       {editing ? <DetailsDialog slug={slug} role={editing} onClose={() => setEditing(null)} /> : null}
       <NewFeatureDialog slug={slug} open={feature} onOpenChange={setFeature} onMade={() => undefined} />
@@ -638,7 +653,7 @@ if cx.can("${firstKey}") {
         open={!!dropFeature}
         onOpenChange={(o) => (o ? null : setDropFeature(null))}
         title={`Delete ${dropFeature ?? ''}?`}
-        description={`Its permissions (${(features.get(dropFeature ?? '') ?? []).map((a) => a.key).join(', ')}) leave every role. A backend that checks them will refuse.`}
+        description={`Its permissions (${(features.get(dropFeature ?? '') ?? []).map((a) => a.key).join(', ')}) leave every role. A backend that checks them will refuse. You can undo it in Recent changes.`}
         confirmLabel="Delete"
         destructive
         onConfirm={async () => {

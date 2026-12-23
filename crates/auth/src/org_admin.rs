@@ -9,6 +9,7 @@
 //! GET    orgs/{org}/invitations        ?all=true for every status; POST, DELETE invitations/{id}
 //! GET    orgs/{org}/domains            POST, PATCH, DELETE domains/{id} (verified by the operator)
 //! GET    roles                         roles and permissions; POST a role; PATCH, DELETE roles/{key}
+//! GET    role-changes                  what changed in what roles may do; POST {id}/undo
 //! POST   permissions                   a `feature:action` permission; DELETE permissions/{key}
 //! GET    users/{id}/memberships        a person's organizations
 //! ```
@@ -21,9 +22,9 @@ use axum::routing::{delete, get, patch, post};
 use axum::{Extension, Json, Router};
 use floor::api::{
     AddAuthMember, AddAuthOrgDomain, AuthMember, AuthMembership, AuthOrg, AuthOrgDomain,
-    AuthOrgInvitation, AuthOrgStats, AuthOrgs, AuthPermission, AuthRole, AuthRoles, CreateAuthOrg,
-    CreateAuthPermission, InviteAuthMember, InvitedAuthMember, SaveAuthRole, UpdateAuthMember,
-    UpdateAuthOrg, UpdateAuthOrgDomain,
+    AuthOrgInvitation, AuthOrgStats, AuthOrgs, AuthPermission, AuthRole, AuthRoleChange, AuthRoles,
+    CreateAuthOrg, CreateAuthPermission, InviteAuthMember, InvitedAuthMember, SaveAuthRole,
+    UpdateAuthMember, UpdateAuthOrg, UpdateAuthOrgDomain,
 };
 use floor_core::{Error, Result};
 use floor_identity::Principal;
@@ -69,6 +70,11 @@ pub fn routes() -> Router<AuthState> {
         .route(
             "/projects/{slug}/auth/roles/{key}",
             patch(update_role).delete(delete_role),
+        )
+        .route("/projects/{slug}/auth/role-changes", get(role_changes))
+        .route(
+            "/projects/{slug}/auth/role-changes/{id}/undo",
+            post(undo_role_change),
         )
         .route("/projects/{slug}/auth/permissions", post(create_permission))
         .route(
@@ -340,6 +346,7 @@ async fn roles(State(s): State<AuthState>, Path(slug): Path<String>) -> Result<J
 async fn create_role(
     State(s): State<AuthState>,
     Path(slug): Path<String>,
+    Extension(who): Extension<Principal>,
     Json(r): Json<SaveAuthRole>,
 ) -> Result<(StatusCode, Json<AuthRole>)> {
     let p = crate::project(&s.db, &slug).await?;
@@ -347,19 +354,20 @@ async fn create_role(
     let key = r.key.clone();
     Ok((
         StatusCode::CREATED,
-        Json(orgs::save_role(&s.db, p.id, &key, r, true, &settings.orgs).await?),
+        Json(orgs::save_role(&s.db, p.id, &key, r, true, &settings.orgs, &who.actor()).await?),
     ))
 }
 
 async fn update_role(
     State(s): State<AuthState>,
     Path((slug, key)): Path<(String, String)>,
+    Extension(who): Extension<Principal>,
     Json(r): Json<SaveAuthRole>,
 ) -> Result<Json<AuthRole>> {
     let p = crate::project(&s.db, &slug).await?;
     let settings = crate::settings::get(&s.db, p.id).await?;
     Ok(Json(
-        orgs::save_role(&s.db, p.id, &key, r, false, &settings.orgs).await?,
+        orgs::save_role(&s.db, p.id, &key, r, false, &settings.orgs, &who.actor()).await?,
     ))
 }
 
@@ -385,11 +393,31 @@ async fn create_permission(
     ))
 }
 
+async fn role_changes(
+    State(s): State<AuthState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<AuthRoleChange>>> {
+    let p = crate::project(&s.db, &slug).await?;
+    Ok(Json(orgs::role_changes(&s.db, p.id).await?))
+}
+
+async fn undo_role_change(
+    State(s): State<AuthState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
+) -> Result<Json<AuthRoles>> {
+    let p = crate::project(&s.db, &slug).await?;
+    let settings = crate::settings::get(&s.db, p.id).await?;
+    orgs::undo_role_change(&s.db, p.id, id, &settings.orgs, &who.actor()).await?;
+    Ok(Json(orgs::roles(&s.db, p.id, &settings.orgs).await?))
+}
+
 async fn delete_permission(
     State(s): State<AuthState>,
     Path((slug, key)): Path<(String, String)>,
+    Extension(who): Extension<Principal>,
 ) -> Result<StatusCode> {
     let p = crate::project(&s.db, &slug).await?;
-    orgs::delete_permission(&s.db, p.id, &key).await?;
+    orgs::delete_permission(&s.db, p.id, &key, &who.actor()).await?;
     Ok(StatusCode::NO_CONTENT)
 }

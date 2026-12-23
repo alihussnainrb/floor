@@ -3460,6 +3460,25 @@ export interface AuthRole {
   orgs: number
 }
 
+/** What a change gave one role and took from it, and how many held it then. */
+export interface AuthRoleDiff {
+  role: string
+  gained: string[]
+  lost: string[]
+  people: number
+}
+
+export interface AuthRoleChange {
+  id: string
+  at: string
+  actor: string
+  roles: AuthRoleDiff[]
+  /** The permission it deleted, or brought back. */
+  permission: string | null
+  undo_of: string | null
+  undone: boolean
+}
+
 export interface AuthPermission {
   key: string
   name: string
@@ -3650,6 +3669,8 @@ export const authApi = {
   createRole: (slug: string, body: SaveAuthRole) => request<AuthRole>('POST', `${authBase(slug)}/roles`, body),
   updateRole: (slug: string, key: string, body: SaveAuthRole) =>
     request<AuthRole>('PATCH', `${authBase(slug)}/roles/${enc(key)}`, body),
+  roleChanges: (slug: string) => request<AuthRoleChange[]>('GET', `${authBase(slug)}/role-changes`),
+  undoRoleChange: (slug: string, id: string) => request<AuthRoles>('POST', `${authBase(slug)}/role-changes/${enc(id)}/undo`),
   deleteRole: (slug: string, key: string) => request<void>('DELETE', `${authBase(slug)}/roles/${enc(key)}`),
   createPermission: (slug: string, body: { key: string; name?: string; description?: string }) =>
     request<AuthPermission>('POST', `${authBase(slug)}/permissions`, body),

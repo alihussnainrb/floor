@@ -917,6 +917,16 @@ impl FloorServices {
                 org = slug;
             }
         }
+        // What their organization role allows is read now, not from the token: taking a
+        // permission away, or giving it back, reaches people without waiting for their next one.
+        let org_permissions = match text("org_role") {
+            Some(role) if kind == "user" => {
+                floor_auth::orgs::role_permissions(&self.db, who.project_id, &role)
+                    .await
+                    .map_err(msg)?
+            }
+            _ => Vec::new(),
+        };
         Ok(User {
             sub: text("sub").ok_or_else(unauthorized)?,
             kind: kind.into(),
@@ -939,14 +949,7 @@ impl FloorServices {
             expires_at,
             org_id,
             org_role: text("org_role"),
-            org_permissions: claims["org_permissions"]
-                .as_array()
-                .map(|r| {
-                    r.iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            org_permissions,
             email_verified: claims["email_verified"].as_bool().unwrap_or_default(),
         })
     }

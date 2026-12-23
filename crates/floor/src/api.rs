@@ -5552,6 +5552,35 @@ pub struct CreateAuthPermission {
     pub description: String,
 }
 
+/// What a change gave one role and took from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthRoleDiff {
+    pub role: String,
+    pub gained: Vec<String>,
+    pub lost: Vec<String>,
+    /// Members who held the role then.
+    pub people: i64,
+}
+
+/// A change to what roles may do (`GET …/auth/role-changes`, newest first), which
+/// `POST …/auth/role-changes/{id}/undo` takes back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthRoleChange {
+    pub id: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub actor: String,
+    pub roles: Vec<AuthRoleDiff>,
+    /// The permission it deleted, or brought back.
+    #[serde(default)]
+    pub permission: Option<String>,
+    /// It undid this earlier change.
+    #[serde(default)]
+    pub undo_of: Option<Uuid>,
+    /// Undone since.
+    pub undone: bool,
+}
+
 /// The roles and permissions, for drawing a role picker (`GET /auth/v1/{project}/roles`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthRoles {

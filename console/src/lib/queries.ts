@@ -1667,6 +1667,14 @@ export function useUpdateAuthRole(slug: string) {
   return useDataMutation(authKey(slug), (v: { key: string; body: SaveAuthRole }) => authApi.updateRole(slug, v.key, v.body))
 }
 
+export function useAuthRoleChanges(slug: string) {
+  return useQuery({ queryKey: [...authKey(slug), 'role-changes'], queryFn: () => authApi.roleChanges(slug), enabled: !!slug })
+}
+
+export function useUndoAuthRoleChange(slug: string) {
+  return useDataMutation(authKey(slug), (id: string) => authApi.undoRoleChange(slug, id))
+}
+
 export function useDeleteAuthRole(slug: string) {
   return useDataMutation(authKey(slug), (key: string) => authApi.deleteRole(slug, key))
 }

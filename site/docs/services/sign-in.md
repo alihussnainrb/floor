@@ -122,6 +122,8 @@ See [`cx.grant`](/docs/reference/cx#cxgrant). If the app has many customers, **o
 
 This is for apps with many customers; skip it if one organization uses yours. Turn organizations on in **Auth › Roles and permissions** by choosing "Many customers" (or in **Auth › Organizations**), and call them what your product does (organization, team, workspace or company). People can belong to many, with one role in each. In **Auth › Roles and permissions** the project defines its roles (`admin` and `member` to start) and `feature:action` permissions such as `gates:open`, and gives each role a set. Floor's own `sys:…` permissions decide who may invite, change roles, rename the organization or verify its domains.
 
+A change in the console reaches your backend within a minute, without a deploy. So the console shows who loses what before it saves, and keeps each change under **Recent changes**, where you can undo it.
+
 From the app:
 
 ```ts

@@ -107,6 +107,14 @@ start) and `feature:action` permissions, and gives each role a set. Floor's own 
 | `sys:domains:read` | See its domains |
 | `sys:domains:manage` | Add, verify and remove domains |
 
+**Changes to what a role may do** are kept (`auth.role_changes`): who, when, what each role gained
+and lost, and how many people held it. `GET …/auth/role-changes` lists them, and
+`POST …/auth/role-changes/{id}/undo` takes one back, keeping what came after it; a deleted
+permission is made again for the roles that had it. The console asks before it saves, naming who
+loses what. A Floor backend reads what the caller's organization role allows from Floor, not from
+the token, so a change or an undo reaches it within a minute. The browser, and a server that checks
+tokens itself, see it with the next token.
+
 The last member who can manage members can't lose that role or leave (409); an operator can.
 The project-wide `role` stays as it was, beside the organization roles.
 
