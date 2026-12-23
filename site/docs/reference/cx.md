@@ -113,6 +113,23 @@ if body.remark.is_some() {
 }
 ```
 
+### `cx.limit`
+
+```rust
+pub async fn limit(&self, permission: &str) -> Result<Limit>
+```
+
+Which records the caller may use `permission` on, for a role with a limit (`user(own)`). A 403 when none. A route with `can` takes a `Limit` argument instead; this is for a WebSocket, a `signed_in` route or a second permission.
+
+| `Limit` | |
+|---|---|
+| `check(&record)?` | a 403 unless the record, a `Limited`, is inside it |
+| `allows(&record)` | the same as a `bool` |
+| `all()` | whether it's every record |
+| `keys("own")` | the caller's keys in one limit, for a query |
+
+See [Limits](/docs/build/realtime-and-permissions#limits-only-their-own-records).
+
 ### `cx.project`
 
 ```rust

@@ -66,6 +66,16 @@ pub struct Request {
 pub trait FromRequest: Sized {
     fn from_request(req: &Request) -> Result<Self>;
 
+    /// The same with the caller at hand, for what depends on who is asking.
+    #[doc(hidden)]
+    fn from_call(_cx: &Cx, req: &Request) -> Result<Self> {
+        Self::from_request(req)
+    }
+
+    /// It's the caller's [`crate::Limit`].
+    #[doc(hidden)]
+    const LIMIT: bool = false;
+
     /// What the client sends for it.
     fn input(_reg: &mut Registry) -> Input {
         Input::Other
@@ -375,6 +385,10 @@ pub trait Handler<T>: Clone + Send + Sync + Sized + 'static {
     fn call(self, cx: Cx, req: Request) -> BoxFuture<Response>;
     /// What it takes and answers, for the client.
     fn describe(reg: &mut Registry) -> (Vec<Input>, Output);
+    /// Whether it takes a [`crate::Limit`].
+    fn takes_limit() -> bool {
+        false
+    }
 }
 
 macro_rules! handler {
@@ -389,7 +403,7 @@ macro_rules! handler {
         {
             fn call(self, cx: Cx, req: Request) -> BoxFuture<Response> {
                 Box::pin(async move {
-                    $(let $a = match $a::from_request(&req) {
+                    $(let $a = match $a::from_call(&cx, &req) {
                         Ok(v) => v,
                         Err(e) => return e.into_response(),
                     };)*
@@ -399,6 +413,10 @@ macro_rules! handler {
 
             fn describe(reg: &mut Registry) -> (Vec<Input>, Output) {
                 (vec![$($a::input(reg)),*], R::output(reg))
+            }
+
+            fn takes_limit() -> bool {
+                false $(|| $a::LIMIT)*
             }
         }
     };
