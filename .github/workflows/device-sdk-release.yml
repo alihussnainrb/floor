@@ -5,7 +5,8 @@ name: device-sdk-release
 # from its zip, and attach everything with SHA256SUMS to the tag's release.
 #
 # Release: set the version in sdk-device-rs/Cargo.toml (and Cargo.lock), sdk-c/idf_component.yml,
-# sdk-c/CMakeLists.txt and sdk-arduino/library.properties, merge, wait for the deploy (devices may
+# sdk-c/CMakeLists.txt and sdk-arduino/library.properties, write the release's notes in
+# docs/releases/device-sdk-<version>.md, merge, wait for the deploy (devices may
 # use what the new floord takes), then
 #   git tag device-sdk-v0.3.0 && git push origin device-sdk-v0.3.0
 # By hand (Actions › device-sdk-release › Run workflow): give the tag. If it doesn't exist yet,
@@ -52,6 +53,7 @@ jobs:
             echo "::error::The SDKs are $version, so the tag must be device-sdk-v$version, not '$TAG'"
             exit 1
           fi
+          test -f "docs/releases/device-sdk-$version.md" || { echo "::error::No notes in docs/releases/device-sdk-$version.md"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
@@ -98,6 +100,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.package.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
           name: device-sdks
@@ -112,5 +117,5 @@ jobs:
             case "$VERSION" in *-*) pre=(--prerelease) ;; esac
             gh release create "$TAG" dist/* "${pre[@]}" --target "$SHA" --latest=false \
               --title "Device SDKs $VERSION" \
-              --notes "Floor's device SDKs, $VERSION: Rust for Linux devices and gateways, C and ESP-IDF, and Arduino for the ESP32. How to install each one: https://github.com/$GH_REPO/blob/$TAG/docs/devices.md#install"
+              --notes-file "docs/releases/device-sdk-$VERSION.md"
           fi
