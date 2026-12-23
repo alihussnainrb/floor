@@ -86,7 +86,7 @@ async function call<T>(
   method: string,
   path: string,
   kind: Kind,
-  o: CallOptions & { body?: unknown; raw?: Blob | ArrayBuffer | string; query?: object },
+  o: CallOptions & { body?: unknown; raw?: Blob | ArrayBuffer | string | FormData; query?: object },
 ): Promise<T> {
   let url = (clientOptions.baseUrl ?? '') + path
   if (o.query) {
@@ -187,8 +187,8 @@ export const permissions = {
 
 export type Permission = keyof typeof permissions
 
-/** Whether a user's roles allow `permission`, as the backend decides it. */
-export function can(user: { roles?: readonly string[] } | null | undefined, permission: Permission): boolean {
+/** Whether a user's roles, or their token's `org_permissions`, allow `permission`, as the backend decides it. */
+export function can(user: { roles?: readonly string[]; org_permissions?: readonly string[] } | null | undefined, permission: Permission): boolean {
   const allowed: readonly string[] = permissions[permission]
-  return !!user?.roles?.some((r) => allowed.includes(r))
+  return !!user?.roles?.some((r) => allowed.includes(r)) || !!user?.org_permissions?.includes(permission)
 }

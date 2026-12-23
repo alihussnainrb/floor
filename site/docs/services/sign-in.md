@@ -7,6 +7,17 @@ This page gives SAC its own users and sign-in, then shows how the backend sees t
 
 **Each project has its own users.** A SAC user is SAC's alone: another product's users, and Floor's operators, are apart. The product draws its own sign-in pages in its own design; Floor Auth keeps the accounts, passwords, codes and sessions, and signs the tokens the backend checks.
 
+## One organization, or many customers
+
+Decide this first, because it decides which roles you use:
+
+| Who uses the app | Roles | Whose data |
+|---|---|---|
+| **One organization:** a site, a school, a company | Each person has one role in the project (step 1). Leave organizations off | Everyone works on the same data |
+| **Many customers:** each with its own people | Turn on [organizations](#organizations-roles-and-permissions). People have a role in each one they belong to | Filter every query by `cx.org()` |
+
+Most apps are the first kind, and SAC is one until it sells to a second site. In both, `permissions.rs` in your code says what each project role may do. You can turn organizations on later: the project's roles keep working beside them.
+
 ## 1. Define the project's roles
 
 ```bash
@@ -14,7 +25,7 @@ floor roles set sac "admin=Runs the site and its lanes" "guard=Works the gates" 
 floor roles list sac
 ```
 
-`roles set` replaces the whole list; removing a role removes it from everyone who holds it. A user holds one role in the project, or none.
+`roles set` replaces the whole list. The console has the same list in **Auth › Roles and permissions**. When you take out a role that people hold, or that new sign-ups get, say which one they get instead: `floor roles set sac admin guard --move resident=guard`. Without that, nothing changes and Floor says how many people hold it. A user holds one role in the project, or none.
 
 ## 2. Turn on the ways people sign in
 
@@ -105,11 +116,11 @@ cx.disable_person("imran@example.com").await?;          // can't sign in at all
 
 Someone who already signed up with the email but never confirmed it gets a link too, and their role once they confirm: anyone can type somebody else's email.
 
-See [`cx.grant`](/docs/reference/cx#cxgrant). **Organizations** group the users from one customer (a residency, a company). A token carries the organization's slug, and a backend keeps each customer's rows apart with it (`cx.org()`, below).
+See [`cx.grant`](/docs/reference/cx#cxgrant). If the app has many customers, **organizations** group each one's users. A token carries the organization's slug, and a backend keeps each customer's rows apart with it (`cx.org()`, below).
 
 ### Organizations, roles and permissions
 
-Turn organizations on in **Auth › Organizations**, and call them what your product does (organization, team, workspace or company). People can belong to many, with one role in each. In **Auth › Roles and permissions** the project defines its roles (`admin` and `member` to start) and `feature:action` permissions such as `gates:open`, and gives each role a set. Floor's own `sys:…` permissions decide who may invite, change roles, rename the organization or verify its domains.
+This is for apps with many customers; skip it if one organization uses yours. Turn organizations on in **Auth › Roles and permissions** by choosing "Many customers" (or in **Auth › Organizations**), and call them what your product does (organization, team, workspace or company). People can belong to many, with one role in each. In **Auth › Roles and permissions** the project defines its roles (`admin` and `member` to start) and `feature:action` permissions such as `gates:open`, and gives each role a set. Floor's own `sys:…` permissions decide who may invite, change roles, rename the organization or verify its domains.
 
 From the app:
 
@@ -185,7 +196,7 @@ pub async fn get(cx: Cx) -> Result<Json<Me>> {
 | `can("gates:open")` | whether the caller's roles allow it, or their role in the active organization does |
 | `require("gates:open")` | a 403 unless they do |
 
-Scope every query to the caller's organization, so one customer never sees another's visits:
+If the app has many customers, scope every query to the caller's organization, so one customer never sees another's visits. An app for one organization doesn't: its people aren't in an organization, and `cx.org()` would answer 403.
 
 ```rust
 let visits: Vec<Visit> = sqlx::query_as("select … from visits where organization = $1 order by id desc limit 50")

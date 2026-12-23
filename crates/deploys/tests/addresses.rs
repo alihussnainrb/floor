@@ -173,7 +173,7 @@ async fn a_target_without_a_hostname_answers_at_the_projects_own(db: PgPool) {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn on_floors_domain_a_first_deploy_needs_no_hostname(db: PgPool) {
-    let domain = ProjectsDomain::new("floor-apps.test", &["floor.test"], false).unwrap();
+    let domain = ProjectsDomain::new("floor-apps.test", Some("floor.test"), None, false).unwrap();
     let s = deploys(&db, Some(domain.clone()));
     let ok = |a: &str| Ok(a.to_owned());
 
@@ -226,7 +226,7 @@ async fn on_floors_domain_a_first_deploy_needs_no_hostname(db: PgPool) {
 /// requests to that is told so.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn a_deploy_hears_what_floor_answers_itself(db: PgPool) {
-    let domain = ProjectsDomain::new("floor-apps.test", &["floor.test"], false).unwrap();
+    let domain = ProjectsDomain::new("floor-apps.test", Some("floor.test"), None, false).unwrap();
     let s = deploys(&db, Some(domain));
     project(&db, "gate", &["gate.floor-apps.test", "gate.example.com"]).await;
     let told = async |at: &str| -> Option<String> {

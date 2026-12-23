@@ -74,6 +74,9 @@ Codes, links and invites go through Floor's messages, in the project's name. Ema
 
 ## Organizations
 
+For apps with many customers. An app one organization uses leaves them off: each person has one
+project role, `permissions.rs` says what it may do, and Auth › Roles and permissions shows only that.
+
 People belong to many organizations, with one role in each, as with Clerk's organizations
 (`crates/auth/src/orgs.rs`, `migrations/20261211000001_auth_orgs.sql`). There is one level:
 no teams inside an organization. A project turns them on in `settings.orgs` and picks what its

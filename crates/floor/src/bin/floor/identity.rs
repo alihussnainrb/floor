@@ -3,8 +3,8 @@
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use floor::api::{
-    CreateInvite, CreateOrg, CreateUser, Invited, Link, Me, Org, ProjectRole, RoleDef, SetPassword,
-    SetRoleDefs, SetRoles, UpdateUser, User, UserStatus,
+    CreateInvite, CreateOrg, CreateUser, Invited, Link, Me, Org, ProjectRole, RoleDef, RoleInUse,
+    SetPassword, SetRoleDefs, SetRoles, UpdateUser, User, UserStatus,
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -77,12 +77,15 @@ pub enum OrgsCmd {
 pub enum RolesCmd {
     /// List the roles a project defines.
     List { project: String },
-    /// Replace a project's roles. Each as role or role=description. Removing a role removes it
-    /// from every user who holds it.
+    /// Replace a project's roles. Each as role or role=description. Leaving out a
+    /// role that users hold needs --move, the role they get instead.
     Set {
         project: String,
         #[arg(required = true, value_parser = parse_role_def)]
         roles: Vec<RoleDef>,
+        /// For a role this list leaves out: old=new.
+        #[arg(long = "move", value_parser = parse_role_move)]
+        moves: Vec<(String, String)>,
     },
 }
 
@@ -121,6 +124,13 @@ fn parse_role_def(s: &str) -> Result<RoleDef, String> {
         role: role.to_owned(),
         description: description.to_owned(),
     })
+}
+
+fn parse_role_move(s: &str) -> Result<(String, String), String> {
+    match s.split_once('=') {
+        Some((old, new)) if !old.is_empty() && !new.is_empty() => Ok((old.into(), new.into())),
+        _ => Err(format!("expected old=new, got {s:?}")),
+    }
 }
 
 /// Accept a user ID or an email address.
@@ -353,17 +363,24 @@ pub async fn orgs(client: &Client, cmd: OrgsCmd, json: bool) -> anyhow::Result<(
 }
 
 pub async fn roles(client: &Client, cmd: RolesCmd, json: bool) -> anyhow::Result<()> {
-    let (project, list): (String, Vec<RoleDef>) = match cmd {
+    let (project, list): (String, Vec<RoleInUse>) = match cmd {
         RolesCmd::List { project } => {
             let list = client.get(&format!("/v1/projects/{project}/roles")).await?;
             (project, list)
         }
-        RolesCmd::Set { project, roles } => {
+        RolesCmd::Set {
+            project,
+            roles,
+            moves,
+        } => {
             let list = client
                 .call(
                     Method::PUT,
                     &format!("/v1/projects/{project}/roles"),
-                    &SetRoleDefs { roles },
+                    &SetRoleDefs {
+                        roles,
+                        replace: moves.into_iter().collect(),
+                    },
                 )
                 .await?;
             (project, list)
@@ -378,11 +395,11 @@ pub async fn roles(client: &Client, cmd: RolesCmd, json: bool) -> anyhow::Result
         );
         return Ok(());
     }
-    let rows: Vec<[String; 2]> = list
+    let rows: Vec<[String; 3]> = list
         .iter()
-        .map(|r| [r.role.clone(), r.description.clone()])
+        .map(|r| [r.role.clone(), r.users.to_string(), r.description.clone()])
         .collect();
-    print_table(["ROLE", "DESCRIPTION"], &rows);
+    print_table(["ROLE", "USERS", "DESCRIPTION"], &rows);
     Ok(())
 }
 

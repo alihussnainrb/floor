@@ -51,6 +51,7 @@ import {
   type UpdateWebhook,
   type ProjectRole,
   type RoleDef,
+  type SetRoleDefs,
   type UpdateProject,
   type UpdateUser,
 } from '@/lib/api'
@@ -320,10 +321,11 @@ export function useAllRoleDefs() {
 export function useSetRoleDefs(slug: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (roles: RoleDef[]) => api.setRoleDefs(slug, roles),
+    mutationFn: (body: SetRoleDefs) => api.setRoleDefs(slug, body),
     onSuccess: (roles) => {
       qc.setQueryData(keys.roleDefs(slug), roles)
-      // Removing a role also removes it from users.
+      // A removed role's people hold another now, and so may new sign-ups.
+      void qc.invalidateQueries({ queryKey: authKey(slug) })
       return qc.invalidateQueries({ queryKey: keys.users })
     },
   })

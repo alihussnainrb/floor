@@ -831,7 +831,8 @@ async fn projects_with_devices_get_an_address(db: PgPool) {
         .await
         .unwrap();
     }
-    let domain = ProjectsDomain::new("usefloor.test", &["app.usefloor.test"], true).unwrap();
+    let domain =
+        ProjectsDomain::new("usefloor.test", Some("app.usefloor.test"), None, true).unwrap();
     let give = async || floor_core::addresses::give(&db, &domain).await.unwrap();
     assert!(give().await.is_empty(), "nobody has devices yet");
     // `app` is Floor's own name, and `wt`'s address is someone else's: they stay without.
@@ -851,7 +852,8 @@ async fn projects_with_devices_get_an_address(db: PgPool) {
 
     // Floor moves to another domain: devices keep the address they have, and it's still known as
     // one Floor gave, also once the project's hostnames are edited.
-    let next = ProjectsDomain::new("floor-apps.test", &["app.usefloor.test"], false).unwrap();
+    let next =
+        ProjectsDomain::new("floor-apps.test", Some("app.usefloor.test"), None, false).unwrap();
     let given = floor_core::addresses::give(&db, &next).await.unwrap();
     assert_eq!(given, ["sl.floor-apps.test", "wt.floor-apps.test"]);
     let change = floor::api::UpdateProject {
