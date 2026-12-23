@@ -104,22 +104,24 @@ To turn it on:
 ### Sharing Floor's domain
 
 While every project on this Floor belongs to people you trust, `trusted_projects = true` lets
-projects use the domain Floor itself is under: `gate.example.com` beside a Floor at
-`app.example.com`.
+projects use the domain Floor itself is under (`gate.example.com` beside a Floor at
+`app.example.com`), or Floor's own hostname (`gate.app.example.com`).
 
 ```toml
 [deploys]
-projects_domain = "example.com"
+projects_domain = "example.com"      # or "app.example.com", server.public_url's hostname
 trusted_projects = true
 ```
 
-- **DNS:** point `*.example.com` at the server. Names with a record of their own (`www`, the
+- **DNS:** point `*.example.com` (or `*.app.example.com`) at the server. Names with a record of their own (`www`, the
   website) keep it. DNS access for floord can wait: without `[gateway.acme.dns]` each address gets
   its own certificate, and Let's Encrypt gives a domain 50 new ones a week.
-- **What stays Floor's:** its own hostnames and anything under them, the names on them (no project
-  gets the address `app.example.com`), the names that pass for Floor's, and its sign-in cookie,
-  which no other hostname can set. floord refuses to start when `[sign_in] passkey_rp_id` is a
-  domain projects share.
+- **What stays Floor's:** the addresses it answers at (no project gets `app.example.com`, nor the
+  one stored files are at, `files.app.example.com`), `admin_url`'s hostname and anything under it,
+  the names that pass for Floor's, and its sign-in cookie, which no other hostname can set.
+- **Passkeys:** floord refuses to start when `[sign_in] passkey_rp_id` is a domain above Floor's
+  hostname that projects share. Under Floor's own hostname a project's page can ask the browser
+  for people's Floor passkeys, but Floor refuses the answer: it takes one only from its own pages.
 - **What doesn't:** a project's page can still set cookies for `example.com`, and browsers treat
   its requests to Floor as coming from the same site. So before strangers sign up, give projects a
   domain of their own and take `trusted_projects` out. Hostnames that projects already have keep

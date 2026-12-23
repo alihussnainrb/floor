@@ -7,11 +7,11 @@ Two small files at the crate's root describe a backend to the outside: `permissi
 
 ## Roles come from Floor
 
-A user's roles are their roles in the project, set in Floor: the project defines them, and each user holds some. Floor puts them in the user's access token, and the backend reads them from there.
+A user's roles are their roles in the project, set in Floor: the project defines them, and each user holds one. Floor puts them in the user's access token, and the backend reads them from there.
 
 ```bash
 floor roles set sac admin guard "resident=Lives on site"
-floor invite --email guard@example.com --name "Gate 3 guard" --org acme-towers --role sac:guard
+floor invite --email guard@example.com --name "Gate 3 guard" --role sac:guard
 ```
 
 See [Sign-in](/docs/services/sign-in) for users, organizations and service clients.
@@ -29,7 +29,7 @@ floor::permissions! {
 }
 ```
 
-That defines `visits:read`, `visits:remark`, `visits:reopen`, `gates:open`, `vehicles:read` and `vehicles:write`, and which roles have each. A role not listed doesn't have it.
+That defines `visits:read`, `visits:remark`, `visits:reopen`, `gates:open`, `vehicles:read` and `vehicles:write`, and which roles have each. A role not listed doesn't have it. Name roles with `_`, not `-`: `group_admin` can be written here, `group-admin` can't.
 
 ## On a route: `can`
 
@@ -69,7 +69,11 @@ pub async fn post(cx: Cx, Path(id): Path<i64>, Json(r): Json<Remark>) -> Result<
 
 ## Organizations
 
-Permissions say what a role may do; they don't say whose data. A project's users come from many organizations, one per customer, so filter by the caller's organization in every query:
+Permissions say what a role may do; they don't say whose data.
+
+**If one organization uses the app,** there is nothing to do here. Leave organizations off and don't call `cx.org()`.
+
+**If the app has many customers,** each is an organization, so filter by the caller's in every query:
 
 ```rust
 .bind(cx.org()?)   // 403 when the caller isn't in an organization
@@ -112,7 +116,7 @@ let listeners = cx.publish(Lanes, &LaneCard { lane: e.lane_id, plate: e.plate, a
 
 Any signed-in user of the project can listen on any of its `app:` channels, through Floor's realtime hub. Permissions and organizations don't filter them. So publish only what every user of the project may see.
 
-Putting the organization in the name keeps each customer's dashboard to its own messages:
+With many customers, putting the organization in the name keeps each customer's dashboard to its own messages:
 
 ```rust
 cx.publish_to(&format!("lanes.{org}"), &card).await?;

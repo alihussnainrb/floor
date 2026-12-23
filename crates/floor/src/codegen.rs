@@ -403,10 +403,10 @@ pub fn typescript(app: &App) -> String {
     }
     out.push_str(
         "} as const\n\nexport type Permission = keyof typeof permissions\n\n\
-         /** Whether a user's roles allow `permission`, as the backend decides it. */\n\
-         export function can(user: { roles?: readonly string[] } | null | undefined, permission: Permission): boolean {\n  \
+         /** Whether a user's roles, or their token's `org_permissions`, allow `permission`, as the backend decides it. */\n\
+         export function can(user: { roles?: readonly string[]; org_permissions?: readonly string[] } | null | undefined, permission: Permission): boolean {\n  \
          const allowed: readonly string[] = permissions[permission]\n  \
-         return !!user?.roles?.some((r) => allowed.includes(r))\n}\n",
+         return !!user?.roles?.some((r) => allowed.includes(r)) || !!user?.org_permissions?.includes(permission)\n}\n",
     );
     out
 }

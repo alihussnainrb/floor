@@ -6,7 +6,7 @@ import { Link } from 'react-router'
 import { CopyBlock } from '@/components/CopyBlock'
 import { ClientsCard } from '@/components/identity/ClientsCard'
 import { InviteDialog } from '@/components/identity/InviteDialog'
-import { LoadError, LoadErrorCard } from '@/components/layout/LoadError'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailSection } from '@/components/layout/Rail'
 import { Badge } from '@/components/ui/badge'
@@ -14,10 +14,9 @@ import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { PageSkeleton, SkeletonRows } from '@/components/ui/skeleton'
 import { paths } from '@/lib/paths'
-import { useProjectRoles, useSuperAdmin, useTeam, useUsers } from '@/lib/queries'
+import { useSuperAdmin, useTeam, useUsers } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn, initials, whenIn } from '@/lib/utils'
-import { ProjectRoles } from '@/pages/identity/RolesTab'
 
 /** One person's row: who they are, what they are here, and when they last signed in. */
 function Person({ name, you, sub, badges, seen, to }: { name: string; you?: boolean; sub: string; badges: React.ReactNode; seen: string; to?: string }) {
@@ -141,7 +140,6 @@ function TeamCard() {
 export function Access() {
   const { project, loading } = useScopedProject()
   const superAdmin = useSuperAdmin()
-  const roles = useProjectRoles(project?.slug ?? '')
   const [inviting, setInviting] = useState(false)
   if (loading || !project || superAdmin === undefined) return <PageSkeleton />
 
@@ -153,21 +151,12 @@ export function Access() {
         description={
           superAdmin
             ? `Who can use ${project.name}, and the apps that sign them in.`
-            : `Who works on ${project.name}, their roles, and the apps they open with their Floor account.`
+            : `Who works on ${project.name}, and the apps they open with their Floor account.`
         }
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           {superAdmin ? <PeopleCard slug={project.slug} onInvite={() => setInviting(true)} /> : <TeamCard />}
-          {roles.isLoadingError ? (
-            <LoadErrorCard error={roles.error} what="the roles" />
-          ) : roles.isPending ? (
-            <Card aria-label="Roles">
-              <SkeletonRows rows={2} />
-            </Card>
-          ) : (
-            <ProjectRoles project={project} saved={roles.data} titled />
-          )}
           <ClientsCard slug={project.slug} host={project.hostnames[0]} />
         </div>
         <aside aria-label="About access" className="rail">
@@ -179,7 +168,7 @@ export function Access() {
             </p>
           </RailSection>
           <RailSection title="Your users’ roles" link={{ to: paths.authRoles(project.slug), label: 'Roles' }}>
-            <p className="m-0 text-muted-foreground">The roles and permissions inside your product&apos;s organizations live in Auth.</p>
+            <p className="m-0 text-muted-foreground">The roles people hold in your app, and what each may do, live in Auth.</p>
           </RailSection>
           <RailSection title="Keys for servers" link={{ to: paths.authKeys(project.slug), label: 'Keys and URLs' }}>
             <p className="m-0 text-muted-foreground">A server or a script that calls Floor&apos;s API has a key of its own, in Auth.</p>
