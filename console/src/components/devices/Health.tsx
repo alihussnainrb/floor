@@ -1,3 +1,5 @@
+import { fieldLabel, guessField } from '@/components/devices/typeText'
+import { Stat, Stats } from '@/components/ui/stats'
 import type { ConnectionHistory, Device } from '@/lib/api'
 import { formatDuration, formatTime, secondsSince } from '@/lib/utils'
 
@@ -9,6 +11,12 @@ function signalNote(dbm: number) {
   if (dbm >= -70) return 'Good'
   if (dbm >= -85) return 'Fair'
   return 'Weak'
+}
+
+/** `238 MB`, `140 KB`: what a board or a Linux box has free. */
+function memory(bytes: number) {
+  if (bytes >= 1024 ** 3) return { value: (bytes / 1024 ** 3).toFixed(1), unit: 'GB' }
+  return bytes >= 1024 ** 2 ? { value: String(Math.round(bytes / 1024 ** 2)), unit: 'MB' } : { value: String(Math.round(bytes / 1024)), unit: 'KB' }
 }
 
 /** Known health fields get friendly tiles; anything else numeric or short is shown as is. */
@@ -28,27 +36,35 @@ function tiles(health: Record<string, unknown>, registered: string | null): Tile
   if (rssi !== null) out.push({ label: 'Signal', value: String(rssi).replace('-', '−'), unit: 'dBm', note: signalNote(rssi), tone: rssi >= -70 ? 'good' : rssi < -85 ? 'bad' : undefined })
   const uptime = pick('uptime_s', 'uptime')
   if (uptime !== null) out.push({ label: 'Uptime', value: formatDuration(uptime), note: `Since ${formatTime(new Date(Date.now() - uptime * 1000).toISOString())}` })
-  const heap = pick('free_heap_kb', 'free_memory_kb', 'heap_free_kb')
-  if (heap !== null) out.push({ label: 'Free memory', value: String(heap), unit: 'KB' })
-  const temp = pick('temp_c', 'board_temp_c', 'temperature_c')
+  const heapKb = pick('free_heap_kb', 'free_memory_kb', 'heap_free_kb', 'free_mem_kb')
+  const heapB = heapKb === null ? pick('free_heap', 'free_memory', 'free_heap_bytes', 'free_memory_bytes', 'heap_free') : null
+  const free = heapKb !== null ? heapKb * 1024 : heapB
+  if (free !== null) {
+    const totalKb = pick('total_heap_kb', 'total_memory_kb', 'heap_total_kb')
+    const total = totalKb !== null ? totalKb * 1024 : pick('total_heap', 'total_memory', 'total_memory_bytes')
+    out.push({ label: 'Free memory', ...memory(free), note: total !== null ? `Of ${memory(total).value} ${memory(total).unit}` : undefined })
+  }
+  const temp = pick('temp_c', 'board_temp_c', 'temperature_c', 'cpu_temp_c')
   if (temp !== null) out.push({ label: 'Board temp', value: String(temp), unit: '°C', note: temp >= 70 ? 'Too hot' : 'Normal', tone: temp >= 70 ? 'bad' : undefined })
-  // Firmware: the version Floor has on record (what releases target) leads. A health report that
-  // says something else is shown under it, not as a second, contradicting value.
+  const cpu = pick('cpu_pct', 'cpu_percent', 'cpu_load_pct', 'cpu')
+  if (cpu !== null) out.push({ label: 'CPU', value: String(Math.round(cpu)), unit: '%', note: cpu >= 90 ? 'Working hard' : undefined, tone: cpu >= 90 ? 'bad' : undefined })
+  const battery = pick('battery_pct', 'battery')
+  if (battery !== null) out.push({ label: 'Battery', value: String(Math.round(battery)), unit: '%', note: battery < 20 ? 'Low' : undefined, tone: battery < 20 ? 'bad' : undefined })
+  // Firmware shows in the page's details, as Floor has it on record (what releases target). Only a
+  // health report that says something else is worth a tile.
   const fwKey = ['firmware', 'firmware_version', 'fw', 'fw_version'].find((k) => typeof health[k] === 'string')
   if (fwKey) used.add(fwKey)
   const reported = fwKey ? String(health[fwKey]) : null
-  if (registered || reported) {
-    out.push({
-      label: 'Firmware',
-      value: registered ?? reported ?? '',
-      note: registered && reported && reported !== registered ? `Its health report says ${reported}` : undefined,
-    })
+  if (reported && reported !== registered) {
+    out.push({ label: 'Firmware', value: reported, note: registered ? `Floor has ${registered} on record` : undefined, tone: registered ? 'bad' : undefined })
   }
   for (const [k, v] of Object.entries(health)) {
-    if (used.has(k) || out.length >= 8) continue
-    if (num(v) !== null || (typeof v === 'string' && v.length <= 24)) {
-      out.push({ label: k.replace(/_/g, ' '), value: String(v) })
-    }
+    if (used.has(k) || out.length >= 6) continue
+    if (num(v) !== null) {
+      const g = guessField(k)
+      out.push({ label: g.label, value: (v as number).toLocaleString('en-GB'), unit: g.unit })
+    } else if (typeof v === 'boolean') out.push({ label: fieldLabel(k), value: v ? 'Yes' : 'No' })
+    else if (typeof v === 'string' && v.length <= 24) out.push({ label: fieldLabel(k), value: v })
   }
   return out
 }
@@ -67,20 +83,11 @@ export function HealthTiles({ device }: { device: Device }) {
   }
   const list = tiles(device.health, device.firmware_version)
   return (
-    <section aria-label="Health" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
+    <Stats label="Health">
       {list.map((t) => (
-        <div key={t.label} className="flex min-w-0 flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
-          <div className="text-[12.5px] text-muted-foreground first-letter:uppercase">{t.label}</div>
-          <div className="truncate text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">
-            {t.value}
-            {t.unit ? <span className="ml-1 text-[13px] font-normal tracking-normal text-faint">{t.unit}</span> : null}
-          </div>
-          {t.note ? (
-            <div className={`truncate text-[12.5px] ${t.tone === 'good' ? 'text-success' : t.tone === 'bad' ? 'text-destructive' : 'text-faint'}`}>{t.note}</div>
-          ) : null}
-        </div>
+        <Stat key={t.label} label={t.label} value={t.value} unit={t.unit} foot={t.note} footTone={t.tone === 'good' ? 'success' : t.tone === 'bad' ? 'danger' : 'muted'} />
       ))}
-    </section>
+    </Stats>
   )
 }
 

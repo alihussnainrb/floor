@@ -57,6 +57,10 @@ fn app_with(db: PgPool, outbox: Arc<Outbox>, github: Option<String>, passkeys: b
         .with_sign_in(config)
         .with_mailer(outbox);
     let v1 = floor_core::http::router(CoreState { db, secrets })
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -107,7 +111,7 @@ async fn seed(app: &Router, db: &PgPool, email: &str, console: bool) -> String {
     let r = call(
         app,
         Method::POST,
-        "/users",
+        "/admin/users",
         Some(ADMIN),
         json!({ "email": email, "name": "Ayesha Khan", "password": PASSWORD }),
     )

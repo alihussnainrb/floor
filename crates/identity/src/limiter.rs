@@ -90,7 +90,7 @@ impl LoginLimiter {
 
 /// Super admins: what is throttled right now, and resetting it (a locked-out person is let
 /// back in without a restart).
-pub fn operator_router(state: IdentityState) -> Router {
+pub fn admin_router(state: IdentityState) -> Router {
     Router::new()
         .route("/limits", get(list))
         .route("/limits/reset", post(reset))

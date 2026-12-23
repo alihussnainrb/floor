@@ -6,7 +6,8 @@
 listen = "127.0.0.1:8080"
 public_url = "https://FLOOR_HOST"
 # The admin panel's own hostname, if it has one (install.sh adds it with FLOOR_ADMIN_HOST):
-# the console's /admin pages then live there. Unset: they stay on public_url.
+# the console's /admin pages, the admin API and super users' tokens then live there. Unset: they
+# stay on public_url.
 # admin_url = "https://admin.example.com"
 console_dir = "/usr/share/floor/console"
 
@@ -45,6 +46,13 @@ listen = "unix:/run/floor/link.sock"
 
 [deploys]
 scheme = "https"
+# Give every project an address, <project>.<domain>, so its first deploy needs no hostname of
+# its own. A domain apart from Floor's own, with *.<domain> pointing here, and
+# [gateway.acme.dns] for its certificate: docs/deploys.md, Project addresses.
+# projects_domain = "floor-apps.example"
+# While every project belongs to people you trust, it may be the domain Floor itself is under
+# (example.com for a Floor at app.example.com):
+# trusted_projects = true
 # Previews need a wildcard certificate (DNS-01 with a Cloudflare token): see docs/deploys.md.
 # preview_domain = "preview.inlights.ai"
 

@@ -3,7 +3,9 @@ import type * as React from 'react'
 import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailRow } from '@/components/layout/Rail'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Card } from '@/components/ui/card'
@@ -12,6 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { type AuthRole, type AuthRoles as Roles, errorMessage } from '@/lib/api'
 import {
   useAuthRoles,
@@ -289,20 +292,21 @@ function RoleHead({
   onDelete: () => void
 }) {
   return (
-    <th scope="col" className="px-3 py-3 text-center align-bottom font-normal">
+    <th scope="col" className="px-1 py-3 text-center align-bottom font-normal @min-[560px]/pane:px-3">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
             className="mx-auto flex cursor-pointer flex-col items-center gap-0.5 rounded-lg border-0 bg-transparent px-2 py-1 hover:bg-active"
             aria-label={`${role.name} role`}
+            title={`${role.key} in tokens`}
           >
             <span className="flex items-center gap-1.5 text-[14px] font-medium text-heading">
               {role.name}
               <ChevronDownIcon className="size-3.5 text-faint" aria-hidden="true" />
             </span>
             <span className="font-mono text-[12px] text-faint tabular-nums">
-              {role.key} · {role.members}
+              {role.members.toLocaleString('en-GB')} <span className="max-md:sr-only">{role.members === 1 ? 'person' : 'people'}</span>
             </span>
           </button>
         </DropdownMenuTrigger>
@@ -317,15 +321,6 @@ function RoleHead({
         </DropdownMenuContent>
       </DropdownMenu>
     </th>
-  )
-}
-
-function RailRow({ k, children }: { k: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-baseline gap-3">
-      <dt className="w-[112px] shrink-0 text-muted-foreground">{k}</dt>
-      <dd className="m-0 min-w-0 text-ink">{children}</dd>
-    </div>
   )
 }
 
@@ -347,9 +342,9 @@ export function AuthRoles() {
   const [deleting, setDeleting] = useState<AuthRole | null>(null)
   const [dropFeature, setDropFeature] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
-  if (roles.error) return <p className="text-destructive">{errorMessage(roles.error)}</p>
-  if (!roles.data) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project) return <PageSkeleton />
+  if (roles.isLoadingError) return <LoadErrorPage title="Roles and permissions" error={roles.error} what="the roles" />
+  if (!roles.data) return <PageSkeleton />
   const r = roles.data
   const noun = nounOf(settings.data?.orgs)
   const permsOf = (role: AuthRole) => draft[role.key] ?? role.permissions
@@ -387,8 +382,10 @@ export function AuthRoles() {
       (e: unknown) => toast.error('That didn’t work', errorMessage(e)),
     )
 
+  // The first column stays in view when the roles run past the pane.
+  const rowHead = 'sticky left-0 z-10 min-w-[136px] bg-card px-4 py-2.5 text-left font-normal @min-[560px]/pane:pl-7'
   const cell = (role: AuthRole, p: string, label: string, locked = false) => (
-    <td key={role.key} className="px-3 py-2.5 text-center">
+    <td key={role.key} className="px-1 py-2.5 text-center @min-[560px]/pane:px-3">
       <Checkbox
         aria-label={`${role.name}: ${label}`}
         checked={locked || has(role, p)}
@@ -399,7 +396,7 @@ export function AuthRoles() {
   )
   const groupRow = (title: React.ReactNode, menu?: React.ReactNode) => (
     <tr className="bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))]">
-      <th scope="rowgroup" colSpan={cols + 1} className="border-y border-divider px-5 py-2 text-left font-normal">
+      <th scope="rowgroup" colSpan={cols + 1} className="border-y border-divider px-4 py-2 text-left font-normal">
         <div className="flex items-center justify-between gap-3">
           {title}
           {menu}
@@ -433,7 +430,7 @@ export function AuthRoles() {
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           <Card className="gap-0 overflow-hidden p-0">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-divider px-5 py-3.5">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-divider px-4 py-3.5">
               <div className="flex flex-col gap-0.5">
                 <h2 className="m-0 text-[15px] font-medium text-heading">Permissions</h2>
                 <span className="text-[13px] text-muted-foreground">
@@ -444,11 +441,11 @@ export function AuthRoles() {
                 {features.size} {features.size === 1 ? 'feature' : 'features'} · {actionCount} {actionCount === 1 ? 'action' : 'actions'} · {cols} of {MAX_ROLES} roles
               </span>
             </div>
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full border-collapse text-[14px]">
                 <thead>
                   <tr>
-                    <th scope="col" className="px-5 py-3 text-left align-bottom text-[12.5px] font-normal text-muted-foreground">
+                    <th scope="col" className="sticky left-0 z-10 bg-card px-4 py-3 text-left align-bottom text-[12.5px] font-normal text-muted-foreground">
                       Permission
                     </th>
                     {r.roles.map((x) => (
@@ -467,7 +464,7 @@ export function AuthRoles() {
                 {features.size === 0 ? (
                   <tbody>
                     <tr>
-                      <td colSpan={cols + 1} className="border-t border-divider px-5 py-4 text-[13.5px] text-subtle">
+                      <td colSpan={cols + 1} className="border-t border-divider px-4 py-4 text-[13.5px] text-subtle">
                         No features yet. Add one for each part of {project.name}, like devices with read and command.
                       </td>
                     </tr>
@@ -501,8 +498,9 @@ export function AuthRoles() {
                       )}
                       {actions.map((a) => (
                         <tr key={a.key} className="border-divider [&:not(:last-child)]:border-b">
-                          <th scope="row" className="px-5 py-2.5 pl-7 text-left font-mono text-[13px] font-normal text-ink">
-                            {a.key}
+                          <th scope="row" className={`${rowHead} font-mono text-[13px] text-ink`} title={a.key}>
+                            <span className="@max-[560px]/pane:sr-only">{f}:</span>
+                            {a.action}
                           </th>
                           {r.roles.map((x) => cell(x, a.key, a.key))}
                         </tr>
@@ -519,10 +517,10 @@ export function AuthRoles() {
                   )}
                   {SYSTEM_PERMISSIONS.map((p) => (
                     <tr key={p.key} className="border-divider [&:not(:last-child)]:border-b">
-                      <th scope="row" className="px-5 py-2.5 pl-7 text-left font-normal">
+                      <th scope="row" className={rowHead}>
                         <span className="flex flex-col">
                           <span className="text-[13.5px] text-ink">{p.title}</span>
-                          <span className="font-mono text-[12px] text-faint">{p.key}</span>
+                          <span className="font-mono text-[12px] text-faint @max-[560px]/pane:hidden">{p.key}</span>
                         </span>
                       </th>
                       {r.roles.map((x) =>
@@ -533,7 +531,7 @@ export function AuthRoles() {
                 </tbody>
               </table>
             </div>
-            <p className="m-0 border-t border-divider px-5 py-2.5 text-[12.5px] text-faint">
+            <p className="m-0 border-t border-divider px-4 py-2.5 text-[12.5px] text-faint">
               The creator role always sees and manages members and may delete the {noun.one}, so someone can always run it.
             </p>
           </Card>
@@ -569,13 +567,13 @@ export function AuthRoles() {
           ) : null}
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Who gets which role</h3>
             <dl className="m-0 flex flex-col gap-2.5">
-              <RailRow k="Creator role">{creatorName}</RailRow>
-              <RailRow k="Default role">{defaultName}</RailRow>
-              <RailRow k="In tokens as">
+              <RailRow label="Creator role">{creatorName}</RailRow>
+              <RailRow label="Default role">{defaultName}</RailRow>
+              <RailRow label="In tokens as">
                 <code className="font-mono text-[13px]">org_role</code>
               </RailRow>
             </dl>

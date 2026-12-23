@@ -30,13 +30,12 @@ impl From<KindArg> for ClientKind {
 
 #[derive(Subcommand)]
 pub enum ClientsCmd {
-    List {
-        project: String,
-    },
+    /// The project's sign-in clients (OIDC) and service clients.
+    List { project: String },
     /// Register an app. Service clients get a secret, printed once.
     Create {
         project: String,
-        /// Global client ID, e.g. sl-dashboard.
+        /// Global client ID, e.g. gates-dashboard.
         client_id: String,
         #[arg(long)]
         name: String,
@@ -50,10 +49,8 @@ pub enum ClientsCmd {
         post_logout_redirect_uris: Vec<String>,
     },
     /// Replace a service client's secret. The old one stops working immediately.
-    RotateSecret {
-        project: String,
-        client_id: String,
-    },
+    RotateSecret { project: String, client_id: String },
+    /// Delete a client: the app or service can't sign anyone in, or get tokens, any more.
     Delete {
         project: String,
         client_id: String,

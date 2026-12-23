@@ -1,7 +1,9 @@
 import type * as React from 'react'
 import { Link } from 'react-router'
 
+import { TryAgain } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { ApiError, errorMessage } from '@/lib/api'
 
 /**
@@ -24,7 +26,7 @@ export function DetailState({
     return (
       <>
         {crumb}
-        <p className="m-0 text-muted-foreground">Loading {what}…</p>
+        <PageSkeleton />
       </>
     )
   }
@@ -38,9 +40,12 @@ export function DetailState({
         <p className="m-0 text-subtle" role={notFound ? undefined : 'alert'}>
           {notFound ? 'It may have been deleted, or the link is wrong.' : errorMessage(error)}
         </p>
-        <Button variant="secondary" asChild>
-          <Link to={back.to}>{back.label}</Link>
-        </Button>
+        <div className="mt-1 flex flex-wrap gap-2">
+          {notFound ? null : <TryAgain />}
+          <Button variant="secondary" asChild>
+            <Link to={back.to}>{back.label}</Link>
+          </Button>
+        </div>
       </div>
     </>
   )

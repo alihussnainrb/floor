@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { NewCronDialog, QueueJobsDialog } from '@/components/data/JobDialogs'
 import { projectColor } from '@/components/ProjectAvatar'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
@@ -21,6 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { type CronEntry, errorMessage, type QueueStats } from '@/lib/api'
 import { describeCron } from '@/lib/cron'
 import { ProjectFiles } from '@/pages/data/FilesPage'
@@ -43,17 +45,17 @@ function QueuesCard() {
 
   return (
     <Card aria-labelledby="ds-queues" className="min-w-0 overflow-hidden">
-      <div className="px-5 pt-4 pb-1.5">
+      <div className="px-4 pt-4 pb-1.5">
         <h2 id="ds-queues" className="m-0 text-base font-medium text-heading">
           Queues
         </h2>
       </div>
-      {queues.error ? (
-        <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(queues.error)}</p>
+      {queues.isLoadingError ? (
+        <LoadError error={queues.error} what="the queues" />
       ) : queues.isPending ? (
-        <p className="m-0 px-5 pb-5 text-muted-foreground">Loading queues…</p>
+        <SkeletonRows />
       ) : list.length === 0 ? (
-        <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
+        <p className="m-0 px-4 pb-5 text-[14px] text-subtle">
           No jobs yet. Products add them with{' '}
           <span className="font-mono break-all">POST /v1/projects/{scoped ?? '<project>'}/queues/&lt;queue&gt;/jobs</span>{' '}
           and their workers claim them; schedules below add them on time.
@@ -140,13 +142,19 @@ function CronCard() {
     put.mutate({
       slug: c.project,
       name: c.name,
-      body: { schedule: c.schedule, timezone: c.timezone, queue: c.queue, payload: c.payload, enabled: !c.enabled },
+      body: {
+        schedule: c.schedule,
+        timezone: c.follows_project ? undefined : c.timezone,
+        queue: c.queue,
+        payload: c.payload,
+        enabled: !c.enabled,
+      },
     })
   }
 
   return (
     <Card aria-labelledby="ds-cron" className="min-w-0 overflow-hidden">
-      <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-1.5">
+      <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-1.5">
         <h2 id="ds-cron" className="m-0 text-base font-medium text-heading">
           {scoped ? 'Schedules' : "Floor's own jobs"}
         </h2>
@@ -158,16 +166,16 @@ function CronCard() {
         ) : null}
       </div>
       {error ? (
-        <p className="m-0 px-5 pb-2 text-[14px] text-destructive" role="alert">
+        <p className="m-0 px-4 pb-2 text-[14px] text-destructive" role="alert">
           {errorMessage(error)}
         </p>
       ) : null}
-      {cron.error ? (
-        <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(cron.error)}</p>
+      {cron.isLoadingError ? (
+        <LoadError error={cron.error} what="the schedules" />
       ) : !data ? (
-        <p className="m-0 px-5 pb-5 text-muted-foreground">Loading schedules…</p>
+        <SkeletonRows />
       ) : scoped && entries.length === 0 ? (
-        <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
+        <p className="m-0 px-4 pb-5 text-[14px] text-subtle">
           No schedules yet. A schedule puts a job on one of this project&apos;s queues at set times.
         </p>
       ) : (

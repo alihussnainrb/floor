@@ -37,10 +37,29 @@ pub struct ReleasesState {
     pub(crate) ticking: Arc<tokio::sync::Mutex<()>>,
     /// Where offers go instead of the broker (tests).
     publisher: Option<Publisher>,
+    /// Who hears what rollouts do by themselves.
+    listener: Option<Listener>,
 }
 
 /// (topic, payload, retain).
 pub type Publisher = Arc<dyn Fn(String, Vec<u8>, bool) + Send + Sync>;
+
+/// Something a rollout did by itself while nobody may have been looking: it paused on failures,
+/// or it finished.
+#[derive(Debug, Clone)]
+pub struct RolloutNews {
+    pub project: String,
+    /// `release.paused` or `release.completed`, as webhooks name it.
+    pub kind: &'static str,
+    /// Who started the rollout, as [`floor_identity::Principal::actor`] writes it.
+    pub started_by: String,
+    /// `release`, `target`, `kind`, `version`, `installed`, `failed`, `total`, and `reason` when
+    /// it paused.
+    pub data: serde_json::Value,
+}
+
+pub type Listener =
+    Arc<dyn Fn(RolloutNews) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 impl ReleasesState {
     pub fn new(
@@ -63,6 +82,7 @@ impl ReleasesState {
             ticking: Arc::default(),
             verifying: Arc::default(),
             publisher: None,
+            listener: None,
         };
         // Devices' progress reports reach us through floord's MQTT bridge.
         let me = s.clone();
@@ -80,6 +100,12 @@ impl ReleasesState {
     /// Send device messages to `publisher` instead of the MQTT broker (tests).
     pub fn with_publisher(mut self, publisher: Publisher) -> Self {
         self.publisher = Some(publisher);
+        self
+    }
+
+    /// Tell `listener` when a rollout pauses itself or completes.
+    pub fn with_listener(mut self, listener: Listener) -> Self {
+        self.listener = Some(listener);
         self
     }
 

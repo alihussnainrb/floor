@@ -25,6 +25,10 @@ fn app(db: PgPool) -> Router {
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
     let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN), secrets.clone(), ISSUER);
     let v1 = floor_core::http::router(CoreState { db, secrets })
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -172,7 +176,7 @@ async fn web_client_code_flow_with_pkce_refresh_and_sso(db: PgPool) {
             &app,
             json_req(
                 Method::POST,
-                "/v1/users",
+                "/v1/admin/users",
                 Some(ADMIN),
                 json!({ "email": email, "name": "Test User", "password": "a long test password", "roles": roles }),
             ),
@@ -334,7 +338,8 @@ async fn web_client_code_flow_with_pkce_refresh_and_sso(db: PgPool) {
     assert_eq!(r.json["email"], "nadia@lahore.example.pk");
     assert_eq!(r.json["roles"], json!(["viewer"]));
 
-    // Refresh rotates; replaying the old token kills the whole family.
+    // Refresh rotates; replaying the old token kills the whole family, after the few seconds
+    // in which it's another tab or a lost answer.
     let refresh_with = |token: &str| {
         form_req(
             "/oauth/token",
@@ -351,12 +356,82 @@ async fn web_client_code_flow_with_pkce_refresh_and_sso(db: PgPool) {
     let newer = r.json["refresh_token"].as_str().unwrap().to_owned();
     assert_ne!(newer, refresh);
     let r = send(&app, refresh_with(&refresh)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert_eq!(r.json["refresh_token"], newer, "the same next token");
+    assert_eq!(
+        jwt_claims(r.json["access_token"].as_str().unwrap())["email"],
+        "nadia@lahore.example.pk"
+    );
+    sqlx::query(
+        "UPDATE identity.refresh_tokens SET used_at = used_at - interval '31 seconds'
+          WHERE used_at IS NOT NULL",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let r = send(&app, refresh_with(&refresh)).await;
     assert_eq!(r.json["error"], "invalid_grant");
     let r = send(&app, refresh_with(&newer)).await;
     assert_eq!(
         r.json["error"], "invalid_grant",
         "family revoked after reuse"
     );
+
+    // Two refreshes with one token at the same moment get the same next one. Once that's used
+    // too, the first token coming back is a copy, however soon.
+    let sign_in = async || {
+        let r = send(&app, get(&authorize_url(""), Some(&cookie))).await;
+        let code = query_param(r.location(), "code").unwrap();
+        let r = send(
+            &app,
+            form_req(
+                "/oauth/token",
+                None,
+                &[
+                    ("grant_type", "authorization_code"),
+                    ("code", &code),
+                    ("redirect_uri", REDIRECT),
+                    ("client_id", "sl-dashboard"),
+                    ("code_verifier", VERIFIER),
+                ],
+            ),
+        )
+        .await;
+        r.json["refresh_token"].as_str().unwrap().to_owned()
+    };
+    let first = sign_in().await;
+    let (a, b) = tokio::join!(
+        send(&app, refresh_with(&first)),
+        send(&app, refresh_with(&first))
+    );
+    assert_eq!((a.status, b.status), (StatusCode::OK, StatusCode::OK));
+    let second = a.json["refresh_token"].as_str().unwrap().to_owned();
+    assert_eq!(b.json["refresh_token"], second);
+    let r = send(&app, refresh_with(&second)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let third = r.json["refresh_token"].as_str().unwrap().to_owned();
+    let r = send(&app, refresh_with(&first)).await;
+    assert_eq!(r.json["error"], "invalid_grant");
+    let r = send(&app, refresh_with(&third)).await;
+    assert_eq!(r.json["error"], "invalid_grant", "the family is revoked");
+
+    // A revoked sign-in gets no grace.
+    let first = sign_in().await;
+    let r = send(&app, refresh_with(&first)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let next = r.json["refresh_token"].as_str().unwrap().to_owned();
+    let r = send(
+        &app,
+        form_req(
+            "/oauth/revoke",
+            None,
+            &[("token", &next), ("client_id", "sl-dashboard")],
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let r = send(&app, refresh_with(&first)).await;
+    assert_eq!(r.json["error"], "invalid_grant");
 
     // Logout clears the cookie and goes back to the app; the next authorize needs a sign-in.
     let r = send(

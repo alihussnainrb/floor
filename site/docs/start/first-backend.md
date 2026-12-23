@@ -3,7 +3,14 @@ title: "Build your first backend"
 description: "Make a small gate backend with a table, two routes and a test, run it against Floor, and deploy it."
 ---
 
-At the end of this guide you have a backend that registers vehicles for a gate: a migration, a `POST` and a `GET` route guarded by permissions, a test, and a running copy connected to Floor. You need the CLI, Cargo and Postgres set up as in [Install](/docs/start/install), and a project on Floor with a development environment. Here the project is `gate` and its environment `gate-dev` (`floor projects add-env gate dev` makes it; see [Environments](/docs/ship/environments)).
+At the end of this guide you have a backend that registers vehicles for a gate: a migration, a `POST` and a `GET` route guarded by permissions, a test, and a running copy connected to Floor. You need the CLI, Cargo and Postgres set up as in [Install](/docs/start/install), and a project on Floor with a development environment:
+
+```bash
+floor projects create gate
+floor projects add-env gate dev
+```
+
+That makes the project `gate` and its environment `gate-dev`, with a database, devices and secrets of its own (see [Environments](/docs/ship/environments)). No two projects on a Floor share a name: if `gate` is taken, pick another, such as `acme-gate`, and use it wherever this guide says `gate` for the project.
 
 ## 1. Make the crate
 
@@ -18,7 +25,6 @@ cd gate
 making gate:
   gate/Cargo.toml
   gate/floor.toml
-  gate/.cargo/config.toml
   gate/build.rs
   gate/src/lib.rs
   gate/src/main.rs
@@ -46,7 +52,7 @@ floor dev --project gate-dev
 
 ```text
 floor dev: gate for gate-dev
-  link      wss://usefloor.dev/v1/link
+  link      wss://app.usefloor.dev/v1/link
   http      http://127.0.0.1:3000
   database  127.0.0.1:5432/gate_dev
 
@@ -214,24 +220,34 @@ test admins_register_vehicles_and_guards_read_them ... ok
 
 ## 7. Deploy it
 
-`floor.toml` says where the backend is served:
+`floor.toml` says how the backend is served:
 
 ```toml
 project = "gate"
 
 [backend]
-mount = "gate.example.com/api"
+mount = "/api"
 health = "/api/health"
 memory_mb = 128
+cpu = 0.5
 ```
 
-Set `mount` to one of the project's hostnames and the path the backend serves under, and make sure the project has a database (`floor db create gate`). Then:
+`mount = "/api"` is that path on the project's own address. `floor projects show gate` prints the address under `hostnames`. (If it has none, the Floor you use doesn't give projects one: add a hostname of your own to the project first.)
+
+The backend has migrations, so the project needs a database. Make it once, then deploy:
 
 ```bash
+floor db create gate
 floor deploy
 ```
 
-`floor deploy` builds the backend on your machine (`cargo build --release --locked`) and ships it as a release. Floor runs the migrations against the project's database, starts the new version, waits for `/api/health`, and switches traffic to it. Deploys from GitHub are set up once per repo; see [Deploy](/docs/ship/deploy).
+`floor deploy` builds the backend on your machine (`cargo build --release --locked`) and ships it as a release. Floor runs the migrations against the project's database, starts the new version, waits for `/api/health`, and switches traffic to it. The last line is where it answers:
+
+```text
+api 01a29da1-…: https://gate.<Floor's domain for projects>/api
+```
+
+Open that address with `/health` at the end, and it says `ok`. The next `floor deploy` replaces this version with no gap: the old one serves until the new one answers. Deploys from GitHub are set up once per repo; see [Deploy](/docs/ship/deploy).
 
 ## Next
 

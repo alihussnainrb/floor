@@ -22,6 +22,10 @@ fn app(db: PgPool) -> Router {
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
     let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN), secrets.clone(), ISSUER);
     let v1 = floor_core::http::router(CoreState { db, secrets })
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         // Stands in for the deploys module's: a build's variables, secret ones too.
         .route(
@@ -111,7 +115,7 @@ async fn seed(app: &Router, db: &PgPool) -> String {
     let r = call(
         app,
         Method::POST,
-        "/v1/orgs",
+        "/v1/admin/orgs",
         Some(ADMIN),
         json!({ "slug": "yarrel", "name": "Yarrel" }),
     )
@@ -124,7 +128,7 @@ async fn seed(app: &Router, db: &PgPool) -> String {
         let r = call(
             app,
             Method::POST,
-            "/v1/users",
+            "/v1/admin/users",
             Some(ADMIN),
             json!({ "email": email, "name": "Someone", "org": org, "password": PASSWORD }),
         )
@@ -193,7 +197,7 @@ async fn access_tokens_read_write_and_revoke(db: PgPool) {
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
     // Organisations and what roles grant change only from a session, like accounts.
     let org = json!({ "slug": "cta", "name": "CTA" });
-    let r = call(&app, Method::POST, "/v1/orgs", Some(&write), org).await;
+    let r = call(&app, Method::POST, "/v1/admin/orgs", Some(&write), org).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
     let r = call(
         &app,
@@ -277,7 +281,7 @@ async fn access_tokens_reach_only_their_areas_and_projects(db: PgPool) {
     assert_eq!(r.json["token"]["areas"], json!({ "packages": "write" }));
     assert_eq!(r.json["token"]["scope"], "write");
     let publish = r.json["secret"].as_str().unwrap().to_owned();
-    for path in ["/v1/users", "/v1/projects", "/v1/projects/cta"] {
+    for path in ["/v1/admin/users", "/v1/projects", "/v1/projects/cta"] {
         let r = call(&app, Method::GET, path, Some(&publish), Value::Null).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{path}: {}", r.json);
         assert!(r.json.to_string().contains("packages"), "{}", r.json);
@@ -545,7 +549,7 @@ async fn ai_tools_register_and_sign_in_customers_only(db: PgPool) {
     let r = call(
         &app,
         Method::POST,
-        "/v1/orgs",
+        "/v1/admin/orgs",
         Some(&token),
         json!({ "slug": "x", "name": "X" }),
     )

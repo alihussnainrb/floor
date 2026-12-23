@@ -138,7 +138,7 @@ Metrics, on floord's metrics port:
 - `floor_mqtt_auth_failures_total`.
 
 The console's Metrics tab charts the messages. `floor realtime status` shows the bridge, and
-device presence is in the console and `GET /v1/devices/{id}`.
+device presence is in the console and `GET /v1/admin/devices/{id}`.
 
 ## Memory
 

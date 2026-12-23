@@ -88,8 +88,9 @@ PUT {floor}/v1/projects/sl/cron/schedules.sweep
 
 - `schedule` is five-field cron (`minute hour day month weekday`): `*/5 * * * *`,
   `15 2 * * *` (daily 02:15), `0 8 * * MON-FRI`, or `@hourly` / `@daily`.
-- It is read in `timezone` (IANA name, default `Asia/Karachi`), so `15 2 * * *` means 02:15
-  Pakistan time.
+- It is read in `timezone` (an IANA name), so `15 2 * * *` means 02:15 in Pakistan here. Left
+  out, that's the project's own zone (`PATCH /v1/projects/sl {"timezone": "Europe/Berlin"}`,
+  UTC until it's set), and the schedule moves when that changes: `follows_project` is `true`.
 - Each run's job has `source: "cron:<name>"`. One job per scheduled time, even with several
   floord instances. If floord was down at a scheduled time, that run happens once when it comes
   back; older misses are skipped.

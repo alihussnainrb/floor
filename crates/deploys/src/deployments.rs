@@ -5,7 +5,7 @@
 
 use floor::api::{
     CreateDeployment, DeployEnvironment, DeployEvent, DeployKind, DeployStatus, DeployTargetSpec,
-    Deployment, DeploymentDetail,
+    Deployment, DeploymentDetail, Project,
 };
 use floor_core::{Error, Result, projects};
 use floor_identity::Principal;
@@ -265,6 +265,108 @@ fn check_spec(t: &DeployTargetSpec) -> Result<DeployKind> {
     Ok(kind)
 }
 
+/// Where a target answers, as `host` or `host/path`. floor.toml gives a hostname of the project's
+/// (`gates.example.com/api`), or none (`/api`, or nothing for a whole hostname), which is the
+/// project's own address.
+async fn address(
+    s: &DeploysState,
+    project: &Project,
+    target: &DeployTargetSpec,
+    kind: DeployKind,
+) -> Result<String> {
+    let given = target.hostname.as_deref().unwrap_or_default();
+    let given = given.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (host, prefix) = routing::split_mount(&given)?;
+    if kind == DeployKind::Site && prefix != "/" {
+        return Err(Error::invalid(format!(
+            "site {}: a site serves a whole hostname; mount apps under a path",
+            target.name
+        )));
+    }
+    let slug = &project.slug;
+    let host = if host.is_empty() {
+        own_host(s, project, target).await?
+    } else {
+        named_host(s, project, host)
+    };
+    if !project.hostnames.contains(&host) {
+        match &s.config.projects_domain {
+            // One from before Floor had a domain gets its address now.
+            Some(d) if d.address(slug) == host => {
+                projects::claim_address(&s.db, project, d).await?;
+            }
+            _ => {
+                let has = match project.hostnames.as_slice() {
+                    [] => "none".to_owned(),
+                    has => has.join(", "),
+                };
+                return Err(Error::invalid(format!(
+                    "{host} isn't one of {slug}'s hostnames ({has}); add it to the project first"
+                )));
+            }
+        }
+    }
+    Ok(if prefix == "/" {
+        host
+    } else {
+        format!("{host}{prefix}")
+    })
+}
+
+/// The hostname floor.toml names. It names production's: an environment serves the same target at
+/// its own (`staging.sac.example` for `sac.example`, and `sac-staging.<domain>` for
+/// `sac.<domain>` on Floor's), unless floor.toml already names one of its own.
+fn named_host(s: &DeploysState, project: &Project, host: &str) -> String {
+    let Some(parent) = &project.parent else {
+        return host.to_owned();
+    };
+    if project.hostnames.iter().any(|h| h == host) {
+        return host.to_owned();
+    }
+    match &s.config.projects_domain {
+        Some(d) if d.address(parent) == host => d.address(&project.slug),
+        _ => format!("{}.{host}", project.environment),
+    }
+}
+
+/// The hostname of a target that names none: where it serves already, else the project's address
+/// on Floor's domain, else the only hostname the project has.
+async fn own_host(
+    s: &DeploysState,
+    project: &Project,
+    target: &DeployTargetSpec,
+) -> Result<String> {
+    let has = &project.hostnames;
+    let serves: Option<String> = sqlx::query_scalar(
+        "SELECT split_part(hostname, '/', 1) FROM deploys.targets
+          WHERE project_id = $1 AND name = $2 AND hostname IS NOT NULL",
+    )
+    .bind(project.id)
+    .bind(&target.name)
+    .fetch_optional(&s.db)
+    .await?;
+    if let Some(h) = serves.filter(|h| has.contains(h)) {
+        return Ok(h);
+    }
+    let (slug, name) = (&project.slug, &target.name);
+    if let Some(d) = &s.config.projects_domain {
+        let on_floors = d.address(slug);
+        if has.contains(&on_floors) || (has.is_empty() && d.check_slug(slug).is_ok()) {
+            return Ok(on_floors);
+        }
+    }
+    match has.as_slice() {
+        [only] => Ok(only.clone()),
+        [] => Err(Error::invalid(format!(
+            "{slug} has no hostname for {name} to answer at; add one to the project first"
+        ))),
+        several => Err(Error::invalid(format!(
+            "{slug} has several hostnames ({}): say in floor.toml which one {name} answers at",
+            several.join(", ")
+        ))),
+    }
+}
+
 /// Announce a deployment. CI uploads what it built next.
 pub async fn create(
     s: &DeploysState,
@@ -302,60 +404,13 @@ pub async fn create(
     }
     let project = projects::get(&s.db, slug).await?;
     let project_id = project.id;
-    let mut hostname = input
-        .target
-        .hostname
-        .as_deref()
-        .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
-        .filter(|h| !h.is_empty());
-    // A mount: `host/api`. The hostname part is the project's; the path goes to the route.
-    let mount = match hostname.as_deref() {
-        Some(h) => {
-            let (host, prefix) = routing::split_mount(h)?;
-            if kind == DeployKind::Site && prefix != "/" {
-                return Err(Error::invalid(format!(
-                    "site {}: a site serves a whole hostname; mount apps under a path",
-                    input.target.name
-                )));
-            }
-            Some((host.to_owned(), prefix))
-        }
-        None => None,
+    // Functions may only handle events, and need no address for that.
+    let given = input.target.hostname.as_deref().unwrap_or_default().trim();
+    let hostname = if input.target.functions && given.is_empty() {
+        None
+    } else {
+        Some(address(s, &project, &input.target, kind).await?)
     };
-    // floor.toml names production's address; an environment serves the same target at its own
-    // (`staging.sac.example` for `sac.example`), unless floor.toml already names one of its own.
-    if let Some((host, prefix)) = &mount {
-        let host = if project.parent.is_some() && !project.hostnames.iter().any(|x| x == host) {
-            format!("{}.{host}", project.environment)
-        } else {
-            host.clone()
-        };
-        hostname = Some(if prefix == "/" {
-            host
-        } else {
-            format!("{host}{prefix}")
-        });
-    }
-    if let Some(addr) = &hostname {
-        let h = routing::split_mount(addr)?.0;
-        let owner: Option<Uuid> =
-            sqlx::query_scalar("SELECT project_id FROM core.project_hostnames WHERE hostname = $1")
-                .bind(h)
-                .fetch_optional(&s.db)
-                .await?;
-        if owner != Some(project_id) {
-            return Err(Error::invalid(format!(
-                "{h} isn't one of {slug}'s hostnames; add it to the project first"
-            )));
-        }
-    } else if env == "production" && !input.target.functions {
-        // (Functions may only handle events, and need no address for that.)
-        return Err(Error::invalid(format!(
-            "{} {}: say its production hostname",
-            kind_str(kind),
-            input.target.name
-        )));
-    }
     if kind == DeployKind::App && !input.target.functions {
         quotas::check(
             &s.db,
@@ -532,7 +587,6 @@ impl Plan {
             project_id: self.project_id,
             target: self.target_id,
             environment: &self.environment,
-            pr: self.pr,
             hostname,
             settings: &self.settings,
         }

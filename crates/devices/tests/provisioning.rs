@@ -25,6 +25,10 @@ fn app(db: PgPool) -> Router {
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
     let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN), secrets.clone(), ISSUER);
     floor_core::http::router(CoreState { db, secrets })
+        .nest(
+            "/admin",
+            floor_devices::http::admin_router(identity.clone()),
+        )
         .merge(floor_devices::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -316,7 +320,7 @@ async fn groups_admit_and_quarantine_holds_the_rest(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        &format!("/devices/{}/admit", id_of(december.hw)),
+        &format!("/admin/devices/{}/admit", id_of(december.hw)),
         true,
         json!({ "group_id": group_id }),
     )
@@ -326,7 +330,7 @@ async fn groups_admit_and_quarantine_holds_the_rest(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        &format!("/devices/{}/reject", id_of(szl.hw)),
+        &format!("/admin/devices/{}/reject", id_of(szl.hw)),
         true,
         json!({ "reason": "A supplier's test unit" }),
     )
@@ -346,7 +350,7 @@ async fn groups_admit_and_quarantine_holds_the_rest(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        &format!("/devices/{}/reject", id_of(december.hw)),
+        &format!("/admin/devices/{}/reject", id_of(december.hw)),
         true,
         Value::Null,
     )

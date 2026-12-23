@@ -152,15 +152,22 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
     let realtime = floor_realtime::RealtimeState::new(identity.clone());
     let sent: Sent = Arc::default();
     let sink = sent.clone();
+    let news: Arc<Mutex<Vec<floor_releases::RolloutNews>>> = Arc::default();
+    let heard = news.clone();
     let rel = ReleasesState::new(db.clone(), secrets, Some(data), realtime)
         .unwrap()
         .with_publisher(Arc::new(move |t, p, r| {
             sink.lock().unwrap().push((t, p, r))
+        }))
+        .with_listener(Arc::new(move |n| {
+            heard.lock().unwrap().push(n);
+            Box::pin(async {})
         }));
     let project_api = floor_releases::http::project_router(rel.clone()).layer(
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
-    let v1 = floor_releases::http::operator_router(rel.clone())
+    let v1 = Router::new()
+        .nest("/admin", floor_releases::http::admin_router(rel.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity,
             require_operator,
@@ -364,6 +371,19 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
     .await
     .unwrap();
     assert_eq!(fw, "3.0.11");
+    // The device's own page: what it installed, not every release for its type.
+    let (status, ups) = call(
+        &app,
+        Method::GET,
+        &p(&format!("/devices/{first_hw}/updates")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ups}");
+    assert_eq!(ups[0]["version"], "3.0.11");
+    assert_eq!(ups[0]["state"], "installed");
+    let (status, _) = call(&app, Method::GET, &p("/devices/none/updates"), Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     rel.tick().await.unwrap();
     rel.tick().await.unwrap();
     let (_, d) = call(
@@ -425,6 +445,23 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
         "{timeline:?}"
     );
 
+    {
+        let news = news.lock().unwrap();
+        let paused: Vec<_> = news.iter().filter(|n| n.kind == "release.paused").collect();
+        assert_eq!(paused.len(), 1, "{news:?}");
+        assert_eq!(paused[0].project, slug);
+        assert_eq!(paused[0].started_by, "admin token");
+        assert_eq!(paused[0].data["failed"], 2);
+        assert_eq!(paused[0].data["target"], "sl-gateway");
+        assert!(
+            paused[0].data["reason"]
+                .as_str()
+                .unwrap()
+                .contains("2 of 4"),
+            "{paused:?}"
+        );
+    }
+
     // Resuming accepts those two; the last device then stays silent past install_minutes.
     let (status, resumed) = call(
         &app,
@@ -480,7 +517,7 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT, "aborted is final");
 
     // Lists, keys, cleanup.
-    let (_, all) = call(&app, Method::GET, "/v1/releases", Value::Null).await;
+    let (_, all) = call(&app, Method::GET, "/v1/admin/releases", Value::Null).await;
     assert!(
         all.as_array()
             .unwrap()

@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{WebhooksState, deliver, endpoints};
 
 /// Operator routes across projects; floord wraps them in `require_operator`.
-pub fn operator_router(state: WebhooksState) -> Router {
+pub fn admin_router(state: WebhooksState) -> Router {
     Router::new()
         .route("/webhooks", get(all_endpoints))
         .route("/webhooks/deliveries", get(all_deliveries))
@@ -54,7 +54,20 @@ pub fn project_router(state: WebhooksState) -> Router {
 struct LogParams {
     status: Option<String>,
     project: Option<String>,
+    endpoint: Option<Uuid>,
+    before: Option<Uuid>,
     limit: Option<i64>,
+}
+
+impl LogParams {
+    fn filter(&self) -> deliver::Filter<'_> {
+        deliver::Filter {
+            status: self.status.as_deref(),
+            endpoint: self.endpoint,
+            before: self.before,
+            limit: self.limit,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -76,7 +89,7 @@ async fn all_deliveries(
     Query(q): Query<LogParams>,
 ) -> Result<Json<Vec<WebhookDelivery>>> {
     Ok(Json(
-        deliver::list(&s, q.project.as_deref(), q.status.as_deref(), q.limit).await?,
+        deliver::list(&s, q.project.as_deref(), q.filter()).await?,
     ))
 }
 
@@ -160,9 +173,7 @@ async fn deliveries(
     Query(q): Query<LogParams>,
 ) -> Result<Json<Vec<WebhookDelivery>>> {
     floor_core::projects::id_for_slug(&s.db, &slug).await?;
-    Ok(Json(
-        deliver::list(&s, Some(&slug), q.status.as_deref(), q.limit).await?,
-    ))
+    Ok(Json(deliver::list(&s, Some(&slug), q.filter()).await?))
 }
 
 async fn delivery(

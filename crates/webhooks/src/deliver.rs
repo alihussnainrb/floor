@@ -431,14 +431,24 @@ macro_rules! select_log {
     };
 }
 
-/// Newest first; `status` is pending, delivered, retrying or failed.
+/// Which deliveries the log shows.
+#[derive(Debug, Default)]
+pub struct Filter<'a> {
+    /// pending, delivered, retrying or failed.
+    pub status: Option<&'a str>,
+    pub endpoint: Option<Uuid>,
+    /// The last delivery of the page before.
+    pub before: Option<Uuid>,
+    pub limit: Option<i64>,
+}
+
+/// The delivery log, newest first.
 pub async fn list(
     s: &WebhooksState,
     slug: Option<&str>,
-    status: Option<&str>,
-    limit: Option<i64>,
+    filter: Filter<'_>,
 ) -> Result<Vec<WebhookDelivery>> {
-    if let Some(st) = status
+    if let Some(st) = filter.status
         && !matches!(st, "pending" | "delivered" | "retrying" | "failed")
     {
         return Err(Error::invalid(
@@ -450,11 +460,16 @@ pub async fn list(
         "WHERE ($1::text IS NULL OR p.slug = $1)
            AND ($2::text IS NULL OR d.status = $2
                 OR ($2 = 'pending' AND d.status = 'delivering'))
-         ORDER BY d.created_at DESC LIMIT $3"
+           AND ($3::uuid IS NULL OR d.endpoint_id = $3)
+           AND ($4::uuid IS NULL OR (d.created_at, d.id) <
+                (SELECT b.created_at, b.id FROM webhooks.deliveries b WHERE b.id = $4))
+         ORDER BY d.created_at DESC, d.id DESC LIMIT $5"
     ))
     .bind(slug)
-    .bind(status)
-    .bind(limit.unwrap_or(100).clamp(1, 500))
+    .bind(filter.status)
+    .bind(filter.endpoint)
+    .bind(filter.before)
+    .bind(filter.limit.unwrap_or(100).clamp(1, 500))
     .fetch_all(&s.db)
     .await?;
     Ok(rows.into_iter().map(Into::into).collect())

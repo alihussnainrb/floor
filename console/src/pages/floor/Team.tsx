@@ -4,6 +4,7 @@ import type * as React from 'react'
 
 import { useConfirm } from '@/components/Confirm'
 import { CopyBlock } from '@/components/CopyBlock'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -26,9 +27,10 @@ import {
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { errorMessage, type TeamInvited, type TeamMember, type TeamRole } from '@/lib/api'
 import { useInviteToTeam, useRemoveFromTeam, useResendTeamInvite, useSetTeamRole, useTeam } from '@/lib/queries'
-import { formatWhen, initials } from '@/lib/utils'
+import { initials, whenIn } from '@/lib/utils'
 
 const ROLES: { value: TeamRole; label: string; blurb: string }[] = [
   { value: 'developer', label: 'Developer', blurb: 'Works on all the team’s projects.' },
@@ -63,14 +65,14 @@ export function Team() {
         }
       />
       <Card aria-labelledby="team-people" className="overflow-hidden">
-        <h2 id="team-people" className="m-0 px-5 py-4 text-base font-medium text-heading">
+        <h2 id="team-people" className="m-0 px-4 py-4 text-base font-medium text-heading">
           People
           {team.data ? <span className="ml-2 font-normal text-muted-foreground">{team.data.members.length}</span> : null}
         </h2>
-        {team.error ? (
-          <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(team.error)}</p>
+        {team.isLoadingError ? (
+          <LoadError error={team.error} what="your team" />
         ) : !team.data ? (
-          <p className="m-0 px-5 pb-5 text-muted-foreground">Loading your team…</p>
+          <SkeletonRows />
         ) : (
           <ul className="m-0 flex list-none flex-col p-0">
             {team.data.members.map((m) => (
@@ -117,7 +119,7 @@ function MemberRow({ m, you, owner }: { m: TeamMember; you: boolean; owner: bool
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-x-[18px] gap-y-2 border-t border-divider px-5 py-3.5">
+    <li className="flex flex-wrap items-center gap-x-[18px] gap-y-2 border-t border-divider px-4 py-3.5">
       <span
         aria-hidden="true"
         className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-[13px] font-medium text-heading"
@@ -134,9 +136,9 @@ function MemberRow({ m, you, owner }: { m: TeamMember; you: boolean; owner: bool
       </span>
       <span className="flex-[1_1_160px] text-[14px] text-muted-foreground">
         {m.status === 'invited'
-          ? `Invited ${formatWhen(m.created_at)}`
+          ? `Invited ${whenIn(m.created_at)}`
           : m.last_sign_in_at
-            ? `Signed in ${formatWhen(m.last_sign_in_at)}`
+            ? `Signed in ${whenIn(m.last_sign_in_at)}`
             : 'Hasn’t signed in yet'}
       </span>
       <span className="flex items-center gap-1.5">

@@ -98,7 +98,7 @@ export function BackupsCard() {
   const wal = s?.archiving
 
   return (
-    <Card aria-labelledby="db-backup" className="flex-[1_1_360px] gap-2.5 px-5 py-4">
+    <Card aria-labelledby="db-backup" className="flex-[1_1_360px] gap-2.5 px-4 py-4">
       <h2 id="db-backup" className="m-0 text-base font-medium text-heading">
         Backups
       </h2>

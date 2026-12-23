@@ -47,7 +47,7 @@ pub struct BuildArgs {
 
 #[derive(Args)]
 pub struct DeployArgs {
-    /// A `.floor` file to ship as it is (`floor deploy sac-1.5.0+3f2c1ab.floor`); else the
+    /// A `.floor` file to ship as it is (`floor deploy gates-1.5.0+3f2c1ab.floor`); else the
     /// targets to build from floor.toml (default: all of them).
     #[command(flatten)]
     pub build: BuildArgs,
@@ -71,7 +71,7 @@ pub struct BuildEnvArgs {
 #[serde(deny_unknown_fields)]
 struct Manifest {
     project: String,
-    /// The release's version (`sac-<version>+<commit>.floor`); else the backend crate's.
+    /// The release's version (`gates-<version>+<commit>.floor`); else the backend crate's.
     version: Option<String>,
     #[serde(default)]
     sites: Vec<SiteSpec>,
@@ -107,9 +107,10 @@ struct AppSpec {
     build: Option<String>,
     /// The built app (a binary, or a bundle with its runtime), relative to floor.toml.
     dir: PathBuf,
-    /// Run in that folder with `sh -c`, e.g. `./sac-api`.
+    /// Run in that folder with `sh -c`, e.g. `./gates-api`.
     run: String,
-    /// `sac.example.com`, or `sac.example.com/api` to mount it under a path.
+    /// `gates.example.com`, or `gates.example.com/api` to mount it under a path. `/api` alone, or
+    /// nothing, is the project's own address.
     hostname: Option<String>,
     health: Option<String>,
     memory_mb: Option<i32>,
@@ -128,7 +129,9 @@ struct AppSpec {
 struct BackendSpec {
     #[serde(default = "api")]
     name: String,
-    /// Where it answers: `access-control.example.com/api` (the dashboard keeps the rest).
+    /// Where it answers: the path, on the project's own address (`/api`, the default, leaves the
+    /// rest to a dashboard), or on one of its hostnames (`access-control.example.com/api`).
+    #[serde(default = "api_path")]
     mount: String,
     /// Default `cargo build --release --locked`.
     build: Option<String>,
@@ -150,7 +153,8 @@ struct BackendSpec {
 struct FunctionsSpec {
     #[serde(default = "api")]
     name: String,
-    /// Where it answers: `access-control.example.com/api`. Without one it only handles events.
+    /// Where its routes answer: the path, on the project's own address (`/api`, the default), or
+    /// on one of its hostnames (`access-control.example.com/api`). With no routes, nowhere.
     mount: Option<String>,
     /// Default `bun install --frozen-lockfile && bun run build`.
     build: Option<String>,
@@ -170,15 +174,19 @@ struct FunctionsSpec {
 
 /// What of the functions in `dir` a release needs: the manifest, the folder its entry is in, the
 /// migrations and whatever floor.toml names, put together in `stage`.
-fn stage_functions(dir: &Path, f: &FunctionsSpec, stage: &Path) -> anyhow::Result<()> {
+///
+/// Returns where they answer, if they do.
+fn stage_functions(dir: &Path, f: &FunctionsSpec, stage: &Path) -> anyhow::Result<Option<String>> {
     const MANIFEST: &str = ".floor/manifest.json";
     #[derive(Deserialize)]
-    struct Entry {
+    struct Built {
         entry: PathBuf,
+        #[serde(default)]
+        routes: Vec<serde::de::IgnoredAny>,
     }
     let json = std::fs::read(dir.join(MANIFEST))
         .with_context(|| format!("reading {MANIFEST} (built with `floor-functions build`?)"))?;
-    let Entry { entry } = serde_json::from_slice(&json).context(MANIFEST)?;
+    let Built { entry, routes } = serde_json::from_slice(&json).context(MANIFEST)?;
     // `dist/server.js` may load what's next to it.
     let built = match entry.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
@@ -197,7 +205,8 @@ fn stage_functions(dir: &Path, f: &FunctionsSpec, stage: &Path) -> anyhow::Resul
         }
         copy(&dir.join(&p), &stage.join(&p))?;
     }
-    Ok(())
+    let usual = || (!routes.is_empty()).then(api_path);
+    Ok(f.mount.clone().or_else(usual))
 }
 
 /// Copies a file, or a folder and everything in it.
@@ -219,6 +228,10 @@ fn copy(from: &Path, to: &Path) -> anyhow::Result<()> {
 
 fn api() -> String {
     "api".into()
+}
+
+fn api_path() -> String {
+    "/api".into()
 }
 
 /// What's being deployed, from GitHub Actions' environment or git.
@@ -623,7 +636,8 @@ async fn build_release(
             )?;
         }
         let stage = work.join(format!("functions-{}", f.name));
-        stage_functions(dir, f, &stage).with_context(|| format!("functions {}", f.name))?;
+        let mount =
+            stage_functions(dir, f, &stage).with_context(|| format!("functions {}", f.name))?;
         let file = work.join(format!("app-{}.tar.gz", f.name));
         std::fs::write(&file, pack(&stage)?)?;
         b.add(
@@ -631,7 +645,7 @@ async fn build_release(
                 name: f.name.clone(),
                 kind: Some(DeployKind::App),
                 functions: true,
-                hostname: f.mount.clone(),
+                hostname: mount,
                 memory_mb: f.memory_mb,
                 cpu: f.cpu,
                 idle_secs: f.idle.map(|d| d.as_secs()),
@@ -840,34 +854,17 @@ pub enum DeploymentsCmd {
         target: Option<String>,
     },
     /// One deployment and its log.
-    Show {
-        project: String,
-        id: uuid::Uuid,
-    },
+    Show { project: String, id: uuid::Uuid },
     /// Copy a ready preview to production.
-    Promote {
-        project: String,
-        id: uuid::Uuid,
-    },
+    Promote { project: String, id: uuid::Uuid },
     /// Serve an earlier ready deployment again.
-    Rollback {
-        project: String,
-        id: uuid::Uuid,
-    },
+    Rollback { project: String, id: uuid::Uuid },
     /// Remove a pull request's previews (CI does this when the PR closes).
-    RemovePreview {
-        project: String,
-        pr: i32,
-    },
+    RemovePreview { project: String, pr: i32 },
     /// Stop serving a target everywhere (its history stays).
-    Retire {
-        project: String,
-        target: String,
-    },
+    Retire { project: String, target: String },
     /// GitHub repositories that deploy to a project.
-    Repos {
-        project: Option<String>,
-    },
+    Repos { project: Option<String> },
     /// Let a repository's GitHub Actions deploy to a project.
     Link {
         project: String,
@@ -875,18 +872,16 @@ pub enum DeploymentsCmd {
         #[arg(long, default_value = "main")]
         branch: String,
     },
-    Unlink {
-        project: String,
-        repository: String,
-    },
+    /// Stop a repository from deploying this project. What it deployed keeps running.
+    Unlink { project: String, repository: String },
     /// Variables apps get, per environment.
-    Vars {
-        project: String,
-    },
+    Vars { project: String },
+    /// Set a variable; apps get it on their next deploy. Without a value it's asked for (or read
+    /// from stdin), which keeps a secret out of shell history.
     SetVar {
         project: String,
         name: String,
-        value: String,
+        value: Option<String>,
         /// production, preview or all.
         #[arg(long, default_value = "all")]
         env: String,
@@ -894,6 +889,7 @@ pub enum DeploymentsCmd {
         #[arg(long)]
         secret: bool,
     },
+    /// Remove a variable; apps lose it on their next deploy.
     RmVar {
         project: String,
         name: String,
@@ -971,14 +967,14 @@ fn env_name(e: DeployEnvironment, pr: Option<i32>) -> String {
 pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         DeploymentsCmd::List { project, target } => {
-            let mut path = match &project {
-                Some(p) => format!("/v1/projects/{p}/deployments?limit=50"),
-                None => "/v1/deployments?limit=50".into(),
-            };
+            let mut of = "deployments?limit=50".to_owned();
             if let Some(t) = &target {
-                path.push_str(&format!("&target={t}"));
+                of.push_str(&format!("&target={t}"));
             }
-            let list: Vec<Deployment> = client.get(&path).await?;
+            let mut list: Vec<Deployment> = client
+                .rows(project.as_deref(), &format!("/v1/admin/{of}"), &of)
+                .await?;
+            list.sort_by_key(|d| std::cmp::Reverse(d.created_at));
             if json {
                 return print_json(&list);
             }
@@ -1077,11 +1073,9 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
             println!("{target} stopped in {} environment(s)", r["stopped"]);
         }
         DeploymentsCmd::Repos { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/repos"),
-                None => "/v1/repos".into(),
-            };
-            let list: Vec<LinkedRepo> = client.get(&path).await?;
+            let list: Vec<LinkedRepo> = client
+                .rows(project.as_deref(), "/v1/admin/repos", "repos")
+                .await?;
             if json {
                 return print_json(&list);
             }
@@ -1156,6 +1150,16 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
             env,
             secret,
         } => {
+            let value = match value {
+                Some(value) => value,
+                None => {
+                    let typed = crate::read_secret(&format!("Value of {name}: "))?;
+                    if typed.is_empty() {
+                        bail!("no value given for {name}");
+                    }
+                    typed
+                }
+            };
             let v: DeployVariable = client
                 .call(
                     Method::PUT,
@@ -1222,7 +1226,8 @@ mod tests {
         write("node_modules/hono/index.js", "");
         let spec = |text: &str| toml::from_str::<FunctionsSpec>(text).unwrap();
         let stage = dir.join("stage");
-        stage_functions(&dir, &spec(r#"include = ["templates"]"#), &stage).unwrap();
+        let at = stage_functions(&dir, &spec(r#"include = ["templates"]"#), &stage).unwrap();
+        assert_eq!(at, None);
         let mut files = Vec::new();
         let mut folders = vec![stage.clone()];
         while let Some(f) = folders.pop() {
@@ -1249,6 +1254,16 @@ mod tests {
         );
         let out = stage_functions(&dir, &spec(r#"include = ["../other"]"#), &stage);
         assert!(out.unwrap_err().to_string().contains("../other"));
+
+        // With routes they answer somewhere: under /api, as a backend does, or where it says.
+        write(
+            ".floor/manifest.json",
+            r#"{ "entry": "dist/server.js", "routes": [{ "method": "GET", "path": "/api/a" }] }"#,
+        );
+        let at = |text: &str| stage_functions(&dir, &spec(text), &stage).unwrap();
+        assert_eq!(at("").as_deref(), Some("/api"));
+        let own = r#"mount = "gate.example.com/v2""#;
+        assert_eq!(at(own).as_deref(), Some("gate.example.com/v2"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

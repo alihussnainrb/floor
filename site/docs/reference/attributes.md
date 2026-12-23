@@ -149,8 +149,8 @@ interval is in `ms`, `s`, `m` or `h`, 100 ms or more. The handler is `async fn(C
 ```
 
 A schedule: five fields (minute hour day month weekday), or `@hourly`, `@daily`, `@midnight`,
-`@weekly`, `@monthly`, `@yearly`, `@annually`. It is read in Asia/Karachi unless `tz` names
-another zone. The handler is `async fn(Cx) -> Result<()>`.
+`@weekly`, `@monthly`, `@yearly`, `@annually`. It is read in the project's time zone unless `tz`
+names another. The handler is `async fn(Cx) -> Result<()>`.
 
 Floor keeps the schedule as the project's cron entry `floor.<name>` while a version that has it
 is live. Each run is a job on the queue `floor.cron.<name>`, taken one at a time, so a run that

@@ -1,6 +1,7 @@
 import { CheckIcon, CopyIcon, EllipsisIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
+import { Navigate } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { MessagingHeader } from '@/components/messaging/shared'
@@ -13,18 +14,22 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Field, Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type DnsRecord, type EmailDomain, type EmailSender, errorMessage } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import {
   useAddEmailDomain,
   useAddEmailSender,
   useAddSuppression,
   useCheckEmailDomain,
   useEmail,
+  useFloorTeam,
   useProjects,
   useRemoveEmailDomain,
   useRemoveEmailSender,
   useRemoveSuppression,
+  useSuperAdmin,
   useSuppressions,
 } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
@@ -98,7 +103,7 @@ function RecordsPanel({ d, enforce }: { d: EmailDomain; enforce: boolean }) {
   return (
     <section
       aria-labelledby="em-fix"
-      className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card px-5 py-4"
+      className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card px-4 py-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 id="em-fix" className="m-0 text-[15px] font-medium break-all text-heading">
@@ -309,7 +314,20 @@ function SuppressionsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   )
 }
 
+/**
+ * Domains and senders on Floor's own relay, which Floor's team looks after. A customer's email goes
+ * through a provider of theirs, or Floor's built-in sender: both are on Providers.
+ */
 export function EmailTab() {
+  const superAdmin = useSuperAdmin()
+  const floorTeam = useFloorTeam()
+  const slug = useProjectSlug()
+  if (superAdmin === undefined) return <PageSkeleton />
+  if (slug && !floorTeam) return <Navigate to={paths.providers(slug)} replace />
+  return <EmailRelay />
+}
+
+function EmailRelay() {
   const email = useEmail()
   // On a project's page, only its own domains and senders (not the platform's).
   const scoped = useProjectSlug()
@@ -398,7 +416,7 @@ export function EmailTab() {
 
           {domains.length ? (
             <Card aria-labelledby="em-domains" className="gap-0 overflow-hidden p-0">
-              <div className="border-b border-divider px-5 py-3.5">
+              <div className="border-b border-divider px-4 py-3.5">
                 <h2 id="em-domains" className="m-0 text-[15px] font-medium text-heading">
                   Domains
                 </h2>
@@ -469,7 +487,7 @@ export function EmailTab() {
           {o && domains.length ? (
             <div className="flex flex-col gap-5">
               {selected ? <RecordsPanel key={selected.id} d={selected} enforce={o.enforce_dns} /> : null}
-              <section aria-labelledby="em-senders" className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card px-5 py-4">
+              <section aria-labelledby="em-senders" className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card px-4 py-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex flex-col gap-0.5">
                     <h2 id="em-senders" className="m-0 text-[15px] font-medium text-heading">
@@ -509,7 +527,7 @@ export function EmailTab() {
           ) : null}
         </div>
         {o && scoped ? (
-          <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+          <aside className="rail">
             <section className="flex flex-col gap-3">
               <h3 className="m-0 text-[12px] font-medium text-faint">Across Floor</h3>
               <dl className="m-0 flex flex-col gap-2.5">

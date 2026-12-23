@@ -7,11 +7,15 @@ use axum::{Extension, Json, Router};
 use floor::api::{CreateEnvironment, CreateProject, Project, PutSecret, SecretInfo, UpdateProject};
 
 use crate::error::{Error, Result};
-use crate::{AuditNote, CoreState, TeamScope, projects, secrets};
+use crate::{AuditNote, CoreState, ProjectsDomain, TeamScope, projects, secrets};
 
-/// Customers can't point hostnames at their projects yet: nothing proves a name is theirs.
-fn customer_hostnames(hostnames: &[String]) -> Result<()> {
-    if hostnames.is_empty() {
+/// Customers can't point hostnames at their projects yet: nothing proves a name is theirs. They
+/// may keep or drop what the project has (`theirs`), its address on Floor's domain included.
+fn customer_hostnames(hostnames: &[String], theirs: &[String]) -> Result<()> {
+    if hostnames
+        .iter()
+        .all(|h| theirs.iter().any(|t| t.eq_ignore_ascii_case(h.trim())))
+    {
         Ok(())
     } else {
         Err(Error::forbidden(
@@ -62,11 +66,12 @@ async fn list_projects(
 async fn create_project(
     State(s): State<CoreState>,
     team: Option<Extension<TeamScope>>,
-    Json(body): Json<CreateProject>,
+    domain: Option<Extension<ProjectsDomain>>,
+    Json(mut body): Json<CreateProject>,
 ) -> Result<(StatusCode, Extension<AuditNote>, Json<Project>)> {
     let org = match team {
         Some(Extension(TeamScope { org_id: Some(org) })) => {
-            customer_hostnames(&body.hostnames)?;
+            customer_hostnames(&body.hostnames, &[])?;
             if let Some(cap) = crate::meter::project_cap(org) {
                 let have: i64 = sqlx::query_scalar(
                     "SELECT count(*) FROM core.projects WHERE org_id = $1 AND parent_id IS NULL",
@@ -89,6 +94,17 @@ async fn create_project(
         }
         None => None,
     };
+    if let Some(Extension(d)) = &domain
+        && body.hostnames.is_empty()
+    {
+        crate::validate::slug(&body.slug)?;
+        match d.check_slug(&body.slug) {
+            Ok(()) => body.hostnames = vec![d.address(&body.slug)],
+            // A super admin may take a name kept for Floor, but not its address.
+            Err(_) if team.is_none() => {}
+            Err(e) => return Err(e),
+        }
+    }
     let project = projects::create_for(&s.db, body, org).await?;
     let note = AuditNote::project(&project.slug);
     Ok((StatusCode::CREATED, Extension(note), Json(project)))
@@ -97,15 +113,17 @@ async fn create_project(
 async fn create_environment(
     State(s): State<CoreState>,
     team: Option<Extension<TeamScope>>,
+    domain: Option<Extension<ProjectsDomain>>,
     Path(slug): Path<String>,
     Json(input): Json<CreateEnvironment>,
 ) -> Result<(StatusCode, Extension<AuditNote>, Json<Project>)> {
     if team.is_some()
         && let Some(h) = &input.hostnames
     {
-        customer_hostnames(h)?;
+        customer_hostnames(h, &[])?;
     }
-    let p = projects::create_environment(&s.db, &slug, input).await?;
+    let domain = domain.map(|Extension(d)| d);
+    let p = projects::create_environment(&s.db, &slug, input, domain.as_ref()).await?;
     let note = AuditNote::target(&p.slug);
     Ok((StatusCode::CREATED, Extension(note), Json(p)))
 }
@@ -120,13 +138,21 @@ async fn get_project(
 async fn update_project(
     State(s): State<CoreState>,
     team: Option<Extension<TeamScope>>,
+    domain: Option<Extension<ProjectsDomain>>,
     Path(slug): Path<String>,
     Json(body): Json<UpdateProject>,
 ) -> Result<Json<Project>> {
     if team.is_some()
         && let Some(h) = &body.hostnames
     {
-        customer_hostnames(h)?;
+        let mut theirs = projects::get(&s.db, &slug).await?.hostnames;
+        // Its address on Floor's domain is its own to take back.
+        if let Some(Extension(d)) = &domain
+            && d.check_slug(&slug).is_ok()
+        {
+            theirs.push(d.address(&slug));
+        }
+        customer_hostnames(h, &theirs)?;
     }
     Ok(Json(projects::update(&s.db, &slug, body).await?))
 }

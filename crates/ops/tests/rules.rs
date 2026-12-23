@@ -128,7 +128,9 @@ async fn rules_fire_clear_and_replay(db: PgPool) {
         SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap(),
         "http://floor.test",
     );
-    let app = floor_ops::http::operator_router(ops.clone())
+    let app = Router::new()
+        .nest("/admin", floor_ops::http::admin_router(ops.clone()))
+        .merge(floor_ops::http::operator_router(ops.clone()))
         .merge(floor_devices::iot::operator_router(IotState {
             db: db.clone(),
             telemetry: telemetry.clone(),
@@ -221,7 +223,7 @@ async fn rules_fire_clear_and_replay(db: PgPool) {
     .unwrap();
     assert_eq!((state.as_str(), summary.as_str()), ("firing", "{{title}}"));
     // Device alerts show with the others, but their rule isn't a metrics rule.
-    let (_, o) = call(&app, Method::GET, "/alerts", json!(null)).await;
+    let (_, o) = call(&app, Method::GET, "/admin/alerts", json!(null)).await;
     assert_eq!(o["active"][0]["summary"], "Pole 2210 lamp drawing 4 W");
     assert!(
         o["rules"]
@@ -372,7 +374,9 @@ async fn a_geofence_rule_fires_once_a_truck_stays_out(db: PgPool) {
         SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap(),
         "http://floor.test",
     );
-    let app = floor_ops::http::operator_router(ops.clone())
+    let app = Router::new()
+        .nest("/admin", floor_ops::http::admin_router(ops.clone()))
+        .merge(floor_ops::http::operator_router(ops.clone()))
         .merge(floor_devices::iot::operator_router(IotState {
             db: db.clone(),
             telemetry: telemetry.clone(),

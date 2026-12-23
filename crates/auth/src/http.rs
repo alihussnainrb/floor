@@ -68,7 +68,13 @@ pub(crate) async fn open(
         .or_else(|| q.apikey.clone());
     let key = crate::admin::publishable_key(&s.db, &project).await?;
     if given.as_deref() != Some(key.as_str()) {
-        return Err(Error::Unauthorized);
+        let wrong = match given {
+            None => "send the project's publishable key in the apikey header",
+            Some(_) => "this isn't the project's publishable key",
+        };
+        return Err(Error::WrongKey(format!(
+            "{wrong}: it's on Auth › Keys and URLs in Floor's console"
+        )));
     }
     // As the gateway saw it: the start of `X-Forwarded-For` is whatever the client wrote.
     let ip = floor_identity::http::client_address(headers);

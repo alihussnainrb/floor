@@ -6,8 +6,8 @@ use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use floor::api::{
-    AddSigningKey, CreateRelease, CreatedRelease, PauseRollout, Release, ReleaseDetail, Rollout,
-    SigningKey, StartRollout,
+    AddSigningKey, CreateRelease, CreatedRelease, DeviceUpdate, PauseRollout, Release,
+    ReleaseDetail, Rollout, SigningKey, StartRollout,
 };
 use floor_core::Result;
 use floor_identity::Principal;
@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::{ReleasesState, keys, releases, rollout};
 
-pub fn operator_router(state: ReleasesState) -> Router {
+pub fn admin_router(state: ReleasesState) -> Router {
     Router::new().route("/releases", get(all)).with_state(state)
 }
 
@@ -35,6 +35,7 @@ pub fn project_router(state: ReleasesState) -> Router {
             "/projects/{slug}/releases/{id}/rollout/advance",
             post(advance),
         )
+        .route("/projects/{slug}/devices/{hw}/updates", get(device_updates))
         .route(
             "/projects/{slug}/signing-keys",
             get(keys_list).post(keys_add),
@@ -72,6 +73,13 @@ async fn detail(
     Path((slug, id)): Path<(String, Uuid)>,
 ) -> Result<Json<ReleaseDetail>> {
     Ok(Json(releases::detail(&s, &slug, id).await?))
+}
+
+async fn device_updates(
+    State(s): State<ReleasesState>,
+    Path((slug, hw)): Path<(String, String)>,
+) -> Result<Json<Vec<DeviceUpdate>>> {
+    Ok(Json(releases::for_device(&s, &slug, &hw).await?))
 }
 
 async fn remove(

@@ -5,6 +5,7 @@ import type * as React from 'react'
 import { Link } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { envName } from '@/components/layout/ScopeSwitcher'
 import { Badge } from '@/components/ui/badge'
@@ -14,7 +15,9 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/input'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { api, type Deployment, errorMessage, type LinkedRepo, type Project } from '@/lib/api'
+import { environmentAddresses } from '@/lib/hosts'
 import { paths } from '@/lib/paths'
 import { useCreateEnvironment, useDeleteProject, useEnvironmentDeploys, useLinkRepo } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
@@ -122,7 +125,7 @@ function AddDialog({ root, repo, open, onOpenChange }: { root: Project; repo: Li
             <span className="text-[14px] font-medium text-heading">What it gets of its own</span>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2">
               {[
-                ['Addresses', root.hostnames.length ? root.hostnames.map((h) => `${n || 'staging'}.${h}`).join(', ') : 'Add them in its settings'],
+                ['Addresses', environmentAddresses(root, n || 'staging').join(', ') || 'Add them in its settings'],
                 ['A database', `${root.slug}-${n || 'staging'}, made when it needs one`],
                 ['Devices and their topics', `${root.slug}-${n || 'staging'}/…`],
                 ['Files, key-value, queues, secrets, sign-in', 'Set up separately'],
@@ -226,12 +229,15 @@ function Item({ k, children }: { k: string; children: React.ReactNode }) {
 
 function EnvCard({
   env,
+  known,
   repo,
   live,
   onBranch,
   onDelete,
 }: {
   env: Project
+  /** Its repository and deploys have loaded: until then, don't say it has none. */
+  known: boolean
   repo: LinkedRepo | undefined
   live: Deployment | undefined
   onBranch: () => void
@@ -240,13 +246,13 @@ function EnvCard({
   const prod = env.environment === 'production'
   return (
     <Card aria-labelledby={`env-${env.slug}`} className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
         <span className="flex flex-wrap items-center gap-2.5">
           <span aria-hidden="true" className="size-2 rounded-full" style={{ background: live ? 'var(--success)' : 'var(--faint)' }} />
           <h2 id={`env-${env.slug}`} className="m-0 text-[15px] font-medium text-heading">
             {envName(env.environment)}
           </h2>
-          {!live ? <Badge tone="neutral">Nothing deployed yet</Badge> : null}
+          {known && !live ? <Badge tone="neutral">Nothing deployed yet</Badge> : null}
         </span>
         <span className="flex flex-wrap items-center gap-1">
           {!prod ? (
@@ -263,7 +269,7 @@ function EnvCard({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={onBranch}>{repo ? 'Change branch' : 'Link a branch'}</DropdownMenuItem>
+              <DropdownMenuItem disabled={!known} onSelect={onBranch}>{repo ? 'Change branch' : 'Link a branch'}</DropdownMenuItem>
               {onDelete ? (
                 <DropdownMenuItem tone="danger" onSelect={onDelete}>
                   Delete the environment
@@ -273,13 +279,15 @@ function EnvCard({
           </DropdownMenu>
         </span>
       </div>
-      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-x-6 gap-y-4 px-5 py-4">
+      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-x-6 gap-y-4 px-4 py-4">
         <Item k="Deploys from">
           {repo ? (
             <span className="flex items-center gap-1.5 font-mono text-[13.5px]">
               <GitBranchIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
               {repo.production_branch}
             </span>
+          ) : !known ? (
+            '—'
           ) : (
             <button type="button" onClick={onBranch} className="cursor-pointer border-0 bg-transparent p-0 text-[14px] text-ink hover:underline">
               Link a branch
@@ -298,10 +306,13 @@ function EnvCard({
         <Item k="Last deploy">
           {live ? (
             <>
-              <span className="font-mono text-[13.5px]">{live.commit.slice(0, 7)}</span> · {formatWhen(live.ready_at ?? live.created_at)}
+              {live.commit ? <span className="font-mono text-[13.5px]">{live.commit.slice(0, 7)} · </span> : null}
+              {formatWhen(live.ready_at ?? live.created_at)}
             </>
-          ) : (
+          ) : known ? (
             'None yet'
+          ) : (
+            '—'
           )}
         </Item>
       </dl>
@@ -312,12 +323,12 @@ function EnvCard({
 /** A project's environments: production and each one besides, with their branches. */
 export function Environments() {
   const { root, environments, loading } = useScopedProject()
-  const { repos, deploys } = useEnvironmentDeploys(environments.map((e) => e.slug))
+  const { repos, deploys, pending, error } = useEnvironmentDeploys(environments.map((e) => e.slug))
   const remove = useDeleteProject()
   const [adding, setAdding] = useState(false)
   const [branching, setBranching] = useState<Project | null>(null)
   const [deleting, setDeleting] = useState<Project | null>(null)
-  if (loading || !root) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !root) return <PageSkeleton />
 
   const repoOf = (slug: string) => repos.find((r) => r.project === slug)
   const liveOf = (slug: string) =>
@@ -339,9 +350,11 @@ export function Environments() {
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+          {error ? <LoadErrorCard error={error} what="the branches and deploys" /> : null}
           {environments.map((e) => (
             <EnvCard
               key={e.slug}
+              known={!pending && !error}
               env={e}
               repo={repoOf(e.slug)}
               live={liveOf(e.slug)}
@@ -350,7 +363,7 @@ export function Environments() {
             />
           ))}
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">What each one gets</h3>
             {[

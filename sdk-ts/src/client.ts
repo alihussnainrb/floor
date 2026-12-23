@@ -23,7 +23,7 @@ import type {
 } from './types.js'
 
 export interface FloorOptions {
-  /** Where floord answers, e.g. `https://usefloor.dev`. */
+  /** Where floord answers, e.g. `https://app.usefloor.dev`. */
   url: string
   /** The project (product) slug, e.g. `sl`. */
   project: string
@@ -46,6 +46,19 @@ function sizeOf(body: BodyInit): number | undefined {
   if (typeof Blob !== 'undefined' && body instanceof Blob) return body.size
   if (body instanceof URLSearchParams) return new TextEncoder().encode(body.toString()).byteLength
   return undefined
+}
+
+/** Waits `ms`, or until `signal` aborts. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', done)
+  })
 }
 
 /** The body for a KV put: text is stored as UTF-8, anything else as given. */
@@ -136,8 +149,12 @@ export class Floor {
       this.http.call('POST', this.p('/blobs/upload-url'), {
         json: { key, size: o.size, content_type: o.contentType, expires_in: o.expiresInSecs },
       }),
-    downloadUrl: (key: string, o: { expiresInSecs?: number } = {}): Promise<SignedUrl> =>
-      this.http.call('POST', this.p('/blobs/download-url'), { json: { key, expires_in: o.expiresInSecs } }),
+    /**
+     * A presigned GET, valid for an hour unless told otherwise. With `filename` the browser
+     * saves the file under that name; without, it opens what it can show.
+     */
+    downloadUrl: (key: string, o: { expiresInSecs?: number; filename?: string } = {}): Promise<SignedUrl> =>
+      this.http.call('POST', this.p('/blobs/download-url'), { json: { key, expires_in: o.expiresInSecs, filename: o.filename } }),
     delete: (key: string): Promise<void> => this.http.call('DELETE', this.p(`/blobs/objects/${keyPath(key)}`)),
     /**
      * Upload in one request through a presigned URL (up to 5 GiB; use the CLI for more). The
@@ -194,6 +211,7 @@ export class Floor {
     claim: <P = unknown>(queue: string, o: ClaimOptions = {}): Promise<ClaimedJob<P>[]> =>
       this.http.call('POST', this.p(`/queues/${seg(queue)}/claim`), {
         json: { limit: o.limit, lease_secs: o.leaseSecs, wait_secs: o.waitSecs },
+        signal: o.signal,
       }),
     complete: (job: ClaimedJob): Promise<Job> =>
       this.http.call('POST', this.p(`/jobs/${seg(job.id)}/complete`), { json: { lease_token: job.lease_token } }),
@@ -207,7 +225,9 @@ export class Floor {
       }),
     /**
      * Claim and run jobs until `signal` aborts: `handler` finishing completes the job, throwing
-     * fails it (Floor retries with backoff). Long handlers keep their lease extended.
+     * fails it (Floor retries with backoff). Long handlers keep their lease extended. After an
+     * abort it takes no more jobs and resolves once the ones it runs are done; while Floor can't
+     * be reached it asks again after 1 second, then longer, up to 30.
      */
     work: async <P = unknown>(
       queue: string,
@@ -218,6 +238,7 @@ export class Floor {
       const slots = Math.max(1, Math.min(o.concurrency ?? 1, 100))
       const running = new Set<Promise<void>>()
       const report = o.onError ?? ((e: unknown) => console.error('[floor] job worker:', e))
+      let failures = 0
       while (!o.signal?.aborted) {
         if (running.size >= slots) {
           await Promise.race(running)
@@ -225,10 +246,13 @@ export class Floor {
         }
         let claimed: ClaimedJob<P>[]
         try {
-          claimed = await this.jobs.claim<P>(queue, { limit: slots - running.size, leaseSecs, waitSecs: 20 })
+          claimed = await this.jobs.claim<P>(queue, { limit: slots - running.size, leaseSecs, waitSecs: 20, signal: o.signal })
+          failures = 0
         } catch (e) {
+          if (o.signal?.aborted) break
           report(e)
-          await new Promise((r) => setTimeout(r, 2000))
+          // Some of it by chance, so many workers don't come back at the same moment.
+          await pause(Math.min(1000 * 2 ** failures++, 30_000) * (0.75 + Math.random() / 2), o.signal)
           continue
         }
         for (const job of claimed) {
@@ -263,9 +287,13 @@ export class Floor {
 
   /** Channels for browsers and backends: `devices`, `app:<name>`, `mqtt:<topic filter>`. */
   readonly realtime = {
-    /** Publish on `app:<name>` (service and operator tokens). */
-    publish: (channel: string, data: unknown): Promise<{ delivered?: number }> =>
-      this.http.call('POST', this.p('/realtime/publish'), { json: { channel, data } }),
+    /**
+     * Publish on `app:<name>` (service and operator tokens). With `org` (an organization's id or
+     * slug) only that organization's members hear it; without it, everyone allowed on the channel
+     * does.
+     */
+    publish: (channel: string, data: unknown, o: { org?: string } = {}): Promise<{ delivered?: number }> =>
+      this.http.call('POST', this.p('/realtime/publish'), { json: { channel, data, org: o.org } }),
     /**
      * Listen over Server-Sent Events. Reconnects by itself; `close()` stops it. Works in
      * browsers, Bun, Deno and Node (it reads the stream with fetch, so the token goes in a

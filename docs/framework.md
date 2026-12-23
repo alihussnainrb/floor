@@ -188,7 +188,7 @@ pub async fn slow(cx: Cx, req: RequestInfo, res: ResponseInfo) -> Result<()> {
 - `RequestInfo` has the method, path, matched route (`/api/visits/{id}`), query, headers and
   the route's `Auth`; not the body, which is the handler's.
 - What to use them for: tenant and plan checks, per-route rate limits
-  (`cx.rate_limit(&format!("api:{}", cx.user()?.sub), 600, 1m)`), metrics, request logs.
+  (`cx.rate_limit(&format!("api:{}", cx.user()?.sub), 600, Duration::from_secs(60))`), metrics, request logs.
   Auth itself stays in the route attribute, where the dashboard's client and `--describe` see it.
 
 ## WebSockets
@@ -234,7 +234,7 @@ pub async fn events(cx: Cx, msg: Mqtt<PlateEvent>) -> Result<()> { … }
 pub async fn sweep(cx: Cx) -> Result<()> { … }
 
 // jobs/reports.rs
-#[cron("0 2 * * *")]                                  // 02:00 in Asia/Karachi; tz = "UTC" for another zone
+#[cron("0 2 * * *")]                                  // 02:00 in the project's time zone; tz = "UTC" for another zone
 pub async fn nightly(cx: Cx) -> Result<()> { … }
 
 // jobs/receipts.rs
@@ -459,7 +459,7 @@ INFO floor::trigger: mqtt sac/dev-1/events ok 10.5 ms
 - **Its token:** a link token from floord for `dev:<this machine>`.
 - **The link:**
   - **floord on this machine:** its socket;
-  - **floord elsewhere:** its API's `/v1/link`, over a WebSocket (`wss://usefloor.dev/v1/link`).
+  - **floord elsewhere:** its API's `/v1/link`, over a WebSocket (`wss://app.usefloor.dev/v1/link`).
     floord sends the backend that project's triggers there, so use a dev environment
     (`--project sac-dev`), not production.
 - **The database:** `--database-url`, `DATABASE_URL`, or `<name>_dev` on the local Postgres
@@ -483,6 +483,7 @@ The first build and start took 11.5 s.
 | `DATABASE_URL`, `FLOOR_DB_POOL` | the project's database (a pool of 4) |
 | `FLOOR_MIGRATE=1` | apply `db/migrations` at start (`floor dev`; a deploy migrates as a step of its own) |
 | `FLOOR_LOG` | the log filter, default `info` |
+| `FLOOR_LOG_FORMAT` | `text` or `json`: by default text in a terminal, else JSON, so the fields of each line can be searched ([observability.md](observability.md)) |
 
 - **Lifecycle:** at start the backend connects, says what it wants to hear, serves HTTP and
   says it's ready. When a newer version takes over (drain) or it gets SIGTERM, it stops taking
@@ -571,7 +572,8 @@ let device = sqlx::query_scalar!(
 project = "gate"
 
 [backend]
-mount = "gate.example.com/api"   # the project's hostname, and the path it serves under
+mount = "/api"                   # the path it serves under, on the project's own address;
+                                 # or a hostname of the project's: "gate.example.com/api"
 health = "/api/health"           # what must answer before it goes live (default /)
 memory_mb = 128                  # default 256
 cpu = 0.5                        # cores, default 1

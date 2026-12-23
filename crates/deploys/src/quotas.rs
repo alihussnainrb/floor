@@ -5,7 +5,7 @@
 //! `deploys.active` rows, idle apps too: they come back on the next request). A deploy that
 //! replaces an app counts the new release instead of the old one. Floor's own team (`floor`)
 //! has no limits. Each team takes floord's `[deploys]` defaults unless a super admin sets its
-//! own (`PUT /v1/orgs/{slug}/app-limits`).
+//! own (`PUT /v1/admin/orgs/{slug}/app-limits`).
 
 use floor_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -231,17 +231,17 @@ pub async fn check(
     if used.memory_mb + memory > limits.memory_mb {
         return Err(Error::forbidden(format!(
             "{target} asks for {memory} MB of memory; team {team}'s apps may take {} MB together \
-             and take {} MB already: lower memory_mb, or {ask}",
+             and take {} MB already: lower memory_mb in floor.toml, or {ask}",
             limits.memory_mb, used.memory_mb
         )));
     }
     // A little slack for float sums (0.1 + 0.2).
     if used.cpu + cpu > limits.cpu + 1e-9 {
         return Err(Error::forbidden(format!(
-            "{target} asks for {} cores; team {team}'s apps may take {} cores together and take {} \
-             already: lower cpu, or {ask}",
-            trim(cpu),
-            trim(limits.cpu),
+            "{target} asks for {}; team {team}'s apps may take {} together and take {} already: \
+             lower cpu in floor.toml (e.g. cpu = 0.5), or {ask}",
+            cores(cpu),
+            cores(limits.cpu),
             trim(used.cpu)
         )));
     }
@@ -251,6 +251,12 @@ pub async fn check(
 fn trim(n: f64) -> String {
     let s = format!("{n:.2}");
     s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn cores(n: f64) -> String {
+    let n = trim(n);
+    let s = if n == "1" { "" } else { "s" };
+    format!("{n} core{s}")
 }
 
 async fn org_by_slug(db: &PgPool, slug: &str) -> Result<Uuid> {

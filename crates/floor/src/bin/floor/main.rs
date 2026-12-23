@@ -11,6 +11,7 @@ mod gateway;
 mod identity;
 mod ingest;
 mod jobs;
+mod logs;
 mod media;
 mod messaging;
 mod providers;
@@ -108,7 +109,7 @@ enum Command {
     /// Manage devices (gateways, controllers, edge boxes) and simulate one.
     #[command(subcommand, alias = "device")]
     Devices(DevicesCmd),
-    /// Open a shell on a Linux device through Floor (Floor Connect), e.g. `floor connect sl/SL-GW-0141`.
+    /// Open a shell on a Linux device through Floor (Floor Connect), e.g. `floor connect gates/GW-0141`.
     /// Ctrl-] leaves.
     Connect {
         /// The device as project/hardware-id.
@@ -119,7 +120,7 @@ enum Command {
     ClaimCodes(CodesCmd),
     /// Invite someone: creates their account and prints a link to set a password.
     Invite(InviteArgs),
-    /// Manage projects (one per product: sac, stc, sl, ...).
+    /// Manage projects (one per product) and their environments.
     #[command(subcommand, alias = "project")]
     Projects(ProjectsCmd),
     /// Manage the values a project's apps read while they run: secrets (write-only) or plain.
@@ -184,6 +185,8 @@ enum Command {
     /// Deployments: list, promote, roll back, previews, linked repos and variables.
     #[command(subcommand, alias = "deployment")]
     Deployments(DeploymentsCmd),
+    /// What a project's apps print and what Floor says about it: search it, or --follow it.
+    Logs(logs::LogsArgs),
     /// Cameras, viewer leases, snapshots and recordings.
     #[command(subcommand, alias = "camera")]
     Media(MediaCmd),
@@ -212,17 +215,24 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ProjectsCmd {
+    /// Your projects and their addresses.
     List,
-    Show {
-        slug: String,
-    },
+    /// One project: its name, addresses, time zone and environments.
+    Show { slug: String },
+    /// Create a project (one per product).
     Create {
+        /// Its short name in addresses and commands, e.g. street-lights. No other project on
+        /// this Floor may have it.
         slug: String,
+        /// Its name in the console (default: the slug as words, "Street Lights").
         #[arg(long)]
-        name: String,
+        name: Option<String>,
         /// Hostname routed to this project; repeat for several.
         #[arg(long = "host")]
         hosts: Vec<String>,
+        /// IANA zone its schedules and days are read in (default: this computer's).
+        #[arg(long)]
+        timezone: Option<String>,
     },
     /// Add an environment (e.g. staging): a project of its own, `<slug>-<name>`, with its own
     /// data. Link the branch that deploys it with `floor deployments link`.
@@ -233,6 +243,7 @@ enum ProjectsCmd {
         #[arg(long = "host")]
         hosts: Option<Vec<String>>,
     },
+    /// Change a project's name, addresses, color or time zone.
     Update {
         slug: String,
         #[arg(long)]
@@ -243,7 +254,11 @@ enum ProjectsCmd {
         /// The console's colour for it, `#rrggbb`; `""` goes back to the one picked for it.
         #[arg(long)]
         color: Option<String>,
+        /// IANA zone its schedules and days are read in, e.g. Europe/Berlin.
+        #[arg(long)]
+        timezone: Option<String>,
     },
+    /// Delete a project.
     Delete {
         slug: String,
         /// Required: its files, releases, devices and secrets are deleted too, for good.
@@ -254,16 +269,13 @@ enum ProjectsCmd {
 
 #[derive(Subcommand)]
 enum SecretsCmd {
-    List {
-        project: String,
-    },
+    /// The project's secrets and plain values. Secrets show their names only.
+    List { project: String },
     /// Set a value: a secret unless --plain. Without --value the value is read from stdin,
     /// keeping it out of shell history.
     Set(SetSecret),
-    Delete {
-        project: String,
-        name: String,
-    },
+    /// Delete a secret or value.
+    Delete { project: String, name: String },
 }
 
 #[derive(Args)]
@@ -277,8 +289,25 @@ struct SetSecret {
     plain: bool,
 }
 
+/// `floor devices list | head`: when the reader closes the pipe, stop quietly as other tools
+/// do. Rust's `println!` panics there instead.
+fn quiet_when_the_pipe_closes() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {
+        let said = p.payload().downcast_ref::<String>().map_or("", |s| s);
+        // Unix, then Windows' two ways of saying it.
+        let closed = ["(os error 32)", "(os error 109)", "(os error 232)"];
+        if said.starts_with("failed printing to stdout") && closed.iter().any(|c| said.contains(c))
+        {
+            std::process::exit(0);
+        }
+        usual(p);
+    }));
+}
+
 #[tokio::main]
 async fn main() {
+    quiet_when_the_pipe_closes();
     if let Err(err) = run(Cli::parse()).await {
         eprintln!("error: {err:#}");
         std::process::exit(1);
@@ -368,6 +397,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Providers(cmd) => providers::providers(&client, cmd, cli.json).await,
         Command::Push(cmd) => push::push(&client, cmd, cli.json).await,
         Command::Gateway(cmd) => gateway::gateway(&client, cmd, cli.json).await,
+        Command::Logs(args) => logs::logs(&client, args, cli.json).await,
         Command::Deploy(args) => {
             deploys::deploy(client, &endpoint, signed_in, args, cli.json).await
         }
@@ -564,9 +594,7 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
                 return print_json(&list);
             }
             if list.is_empty() {
-                println!(
-                    "No projects yet. Create one with `floor projects create <slug> --name <name>`."
-                );
+                println!("No projects yet. Create one with `floor projects create <slug>`.");
                 return Ok(());
             }
             let rows: Vec<[String; 3]> = list
@@ -576,14 +604,31 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
             print_table(["SLUG", "NAME", "HOSTNAMES"], &rows);
         }
         ProjectsCmd::Show { slug } => show_project(&client.get_project(&slug).await?, json)?,
-        ProjectsCmd::Create { slug, name, hosts } => {
-            let p = client
+        ProjectsCmd::Create {
+            slug,
+            name,
+            hosts,
+            timezone,
+        } => {
+            let mut p = client
                 .create_project(&CreateProject {
+                    name: name.unwrap_or_else(|| as_words(&slug)),
                     slug,
-                    name,
                     hostnames: hosts,
                 })
                 .await?;
+            let ours = timezone.or_else(|| iana_time_zone::get_timezone().ok());
+            if let Some(zone) = ours.filter(|z| *z != p.timezone) {
+                let set = UpdateProject {
+                    timezone: Some(zone),
+                    ..UpdateProject::default()
+                };
+                // The project is there either way.
+                match client.update_project(&p.slug, &set).await {
+                    Ok(updated) => p = updated,
+                    Err(e) => eprintln!("It stays on {}: {e}", p.timezone),
+                }
+            }
             show_project(&p, json)?;
         }
         ProjectsCmd::AddEnv { slug, name, hosts } => {
@@ -604,6 +649,7 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
             name,
             hosts,
             color,
+            timezone,
         } => {
             let p = client
                 .update_project(
@@ -612,6 +658,7 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
                         name,
                         hostnames: hosts,
                         color,
+                        timezone,
                     },
                 )
                 .await?;
@@ -701,6 +748,7 @@ fn show_project(p: &Project, json: bool) -> anyhow::Result<()> {
         "  prefixes:  mqtt {0}/  media {0}/  blob {0}/  kv {0}",
         p.slug
     );
+    println!("  time zone: {}", p.timezone);
     println!("  created:   {}", fmt_time(p.created_at));
     Ok(())
 }
@@ -740,6 +788,19 @@ fn print_table<const N: usize>(header: [&str; N], rows: &[[String; N]]) {
     }
 }
 
+/// A slug as a title: `street-lights` is "Street Lights".
+fn as_words(slug: &str) -> String {
+    slug.split('-')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut letters = w.chars();
+            let first = letters.next().map(|c| c.to_ascii_uppercase());
+            first.into_iter().chain(letters).collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Hidden prompt on a terminal; otherwise read stdin (for scripts and CI).
 fn read_secret(prompt: &str) -> anyhow::Result<String> {
     if std::io::stdin().is_terminal() {
@@ -757,4 +818,16 @@ fn read_stdin_line() -> anyhow::Result<String> {
         std::io::stdin().read_to_string(&mut buf)?;
     }
     Ok(buf.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_is_named_after_its_slug() {
+        assert_eq!(as_words("street-lights"), "Street Lights");
+        assert_eq!(as_words("gate"), "Gate");
+        assert_eq!(as_words("mill-2"), "Mill 2");
+    }
 }

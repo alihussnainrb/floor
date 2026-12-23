@@ -24,6 +24,10 @@ fn app(db: PgPool) -> Router {
     );
     let core = CoreState { db, secrets };
     floor_core::http::router(core)
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -134,14 +138,14 @@ async fn customers_sign_in_and_the_operator_flag_is_refused(db: PgPool) {
     let app = app(db.clone());
 
     // Nothing without a token.
-    let (status, _) = call(&app, Method::GET, "/users", None, None).await;
+    let (status, _) = call(&app, Method::GET, "/admin/users", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // Super users are accounts of their own: the old operator flag is refused.
     let (status, body) = call(
         &app,
         Method::POST,
-        "/users",
+        "/admin/users",
         Some(ADMIN),
         Some(json!({ "email": "ayesha@example.com", "name": "Ayesha Khan", "operator": true })),
     )
@@ -152,7 +156,7 @@ async fn customers_sign_in_and_the_operator_flag_is_refused(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        "/users",
+        "/admin/users",
         Some(ADMIN),
         Some(json!({
             "email": " Ayesha@Example.com ",
@@ -212,7 +216,7 @@ async fn product_users_cannot_use_the_console(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        "/users",
+        "/admin/users",
         Some(ADMIN),
         Some(json!({
             "email": "bilal@cta.example.pk",
@@ -239,7 +243,7 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        "/orgs",
+        "/admin/orgs",
         Some(ADMIN),
         Some(json!({ "slug": "lahore-lighting", "name": "Lahore Lighting Co." })),
     )
@@ -249,7 +253,7 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        "/invites",
+        "/admin/invites",
         Some(ADMIN),
         Some(json!({
             "email": "nadia@lahorelighting.example.pk",
@@ -331,7 +335,7 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     let (_, body) = call(
         &app,
         Method::GET,
-        "/orgs/lahore-lighting",
+        "/admin/orgs/lahore-lighting",
         Some(ADMIN),
         None,
     )
@@ -343,7 +347,7 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::DELETE,
-        "/orgs/lahore-lighting",
+        "/admin/orgs/lahore-lighting",
         Some(ADMIN),
         None,
     )
@@ -358,7 +362,7 @@ async fn roles_must_be_defined_by_the_project(db: PgPool) {
     let (_, body) = call(
         &app,
         Method::POST,
-        "/users",
+        "/admin/users",
         Some(ADMIN),
         Some(json!({ "email": "usman@gv.example.pk", "name": "Usman Tariq" })),
     )
@@ -368,7 +372,7 @@ async fn roles_must_be_defined_by_the_project(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::PUT,
-        &format!("/users/{id}/roles"),
+        &format!("/admin/users/{id}/roles"),
         Some(ADMIN),
         Some(json!({ "roles": [{ "project": "sac", "role": "warden" }] })),
     )
@@ -378,7 +382,7 @@ async fn roles_must_be_defined_by_the_project(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::PUT,
-        &format!("/users/{id}/roles"),
+        &format!("/admin/users/{id}/roles"),
         Some(ADMIN),
         Some(json!({ "roles": [{ "project": "sac", "role": "guard" }] })),
     )
@@ -399,7 +403,7 @@ async fn roles_must_be_defined_by_the_project(db: PgPool) {
     let (_, body) = call(
         &app,
         Method::GET,
-        &format!("/users/{id}"),
+        &format!("/admin/users/{id}"),
         Some(ADMIN),
         None,
     )
@@ -409,7 +413,7 @@ async fn roles_must_be_defined_by_the_project(db: PgPool) {
     let (_, body) = call(
         &app,
         Method::GET,
-        &format!("/users/{id}/events"),
+        &format!("/admin/users/{id}/events"),
         Some(ADMIN),
         None,
     )
@@ -431,7 +435,7 @@ async fn disabling_a_customer_signs_them_out(db: PgPool) {
     let (status, b) = call(
         &app,
         Method::POST,
-        "/users",
+        "/admin/users",
         Some(ADMIN),
         Some(json!({ "email": "b@example.com", "name": "B Customer", "password": "password for tests" })),
     )
@@ -446,7 +450,7 @@ async fn disabling_a_customer_signs_them_out(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::PATCH,
-        &format!("/users/{b_id}"),
+        &format!("/admin/users/{b_id}"),
         Some(a_token),
         Some(json!({ "status": "disabled" })),
     )
@@ -461,7 +465,7 @@ async fn disabling_a_customer_signs_them_out(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        &format!("/users/{b_id}/link"),
+        &format!("/admin/users/{b_id}/link"),
         Some(a_token),
         None,
     )
@@ -470,7 +474,7 @@ async fn disabling_a_customer_signs_them_out(db: PgPool) {
     call(
         &app,
         Method::PATCH,
-        &format!("/users/{b_id}"),
+        &format!("/admin/users/{b_id}"),
         Some(a_token),
         Some(json!({ "status": "active" })),
     )
@@ -478,7 +482,7 @@ async fn disabling_a_customer_signs_them_out(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        &format!("/users/{b_id}/link"),
+        &format!("/admin/users/{b_id}/link"),
         Some(a_token),
         None,
     )
@@ -517,7 +521,7 @@ async fn a_team_role_lets_an_account_use_the_console(db: PgPool) {
         let (status, body) = call(
             &app,
             Method::POST,
-            "/users",
+            "/admin/users",
             Some(ADMIN),
             Some(user("omar@floor.example.com", wrong)),
         )
@@ -527,7 +531,7 @@ async fn a_team_role_lets_an_account_use_the_console(db: PgPool) {
     let (status, omar) = call(
         &app,
         Method::POST,
-        "/users",
+        "/admin/users",
         Some(ADMIN),
         Some(user(
             "omar@floor.example.com",
@@ -540,7 +544,7 @@ async fn a_team_role_lets_an_account_use_the_console(db: PgPool) {
         (omar["customer"].as_bool(), omar["team_role"].as_str()),
         (Some(true), Some("owner"))
     );
-    let path = format!("/users/{}", omar["id"].as_str().unwrap());
+    let path = format!("/admin/users/{}", omar["id"].as_str().unwrap());
     let (status, body) = login(&app, "omar@floor.example.com", password).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let session = body["token"].as_str().unwrap().to_owned();
@@ -580,7 +584,7 @@ async fn a_team_role_lets_an_account_use_the_console(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        "/invites",
+        "/admin/invites",
         Some(ADMIN),
         Some(json!({ "email": "sam@floor.example.com", "name": "Sam", "operator": true })),
     )
@@ -589,7 +593,7 @@ async fn a_team_role_lets_an_account_use_the_console(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        "/invites",
+        "/admin/invites",
         Some(ADMIN),
         Some(json!({
             "email": "sam@floor.example.com", "name": "Sam", "org": "floor", "team_role": "developer"
@@ -616,7 +620,7 @@ async fn floors_own_team_reaches_its_github_and_email(db: PgPool) {
             .route("/github/repositories", ok())
             .route("/email/domains", ok())
             .route("/emails", ok())
-            .route("/gateway/routes", ok())
+            .route("/admin/domains/routes", ok())
             .layer(axum::middleware::from_fn_with_state(
                 identity,
                 require_operator,
@@ -634,7 +638,7 @@ async fn floors_own_team_reaches_its_github_and_email(db: PgPool) {
         let (status, body) = call(
             &app,
             Method::POST,
-            "/users",
+            "/admin/users",
             Some(ADMIN),
             Some(json!({
                 "email": email, "name": "Dev", "password": password, "org": org, "team_role": "developer"
@@ -648,7 +652,7 @@ async fn floors_own_team_reaches_its_github_and_email(db: PgPool) {
             ("/github/repositories", floors),
             ("/email/domains", floors),
             ("/emails", false),
-            ("/gateway/routes", false),
+            ("/admin/domains/routes", false),
         ] {
             let (status, _) = call(&app, Method::GET, path, Some(&session), None).await;
             let want = if open {

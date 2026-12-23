@@ -15,23 +15,23 @@ use uuid::Uuid;
 use crate::{GatewayState, certs, domains, routes, traffic};
 
 /// Operator routes; floord wraps them in `require_operator`.
-pub fn operator_router(state: GatewayState) -> Router {
+pub fn admin_router(state: GatewayState) -> Router {
     Router::new()
-        .route("/gateway", get(overview))
-        .route("/gateway/routes", get(list).post(create))
+        .route("/domains", get(overview))
+        .route("/domains/routes", get(list).post(create))
         .route(
-            "/gateway/routes/{id}",
+            "/domains/routes/{id}",
             get(get_one).patch(update).delete(delete),
         )
-        .route("/gateway/certificates", get(certificates))
+        .route("/domains/certificates", get(certificates))
         .route(
-            "/gateway/certificates/{hostname}/renew",
+            "/domains/certificates/{hostname}/renew",
             post(renew_certificate),
         )
-        .route("/gateway/domains", get(domain_list))
-        .route("/gateway/domains/{hostname}/check", post(check_domain))
-        .route("/gateway/requests", get(requests))
-        .route("/gateway/traffic", get(traffic_series))
+        .route("/domains/addresses", get(domain_list))
+        .route("/domains/addresses/{hostname}/check", post(check_domain))
+        .route("/domains/requests", get(requests))
+        .route("/domains/traffic", get(traffic_series))
         .with_state(state)
 }
 

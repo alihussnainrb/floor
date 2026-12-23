@@ -7,17 +7,19 @@ import { ChevronsRightIcon, PauseIcon, PlayIcon } from 'lucide-react'
 import { useConfirm } from '@/components/Confirm'
 import { DetailState } from '@/components/layout/DetailState'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { RailRow } from '@/components/layout/Rail'
 import { PauseRolloutDialog, StartRolloutDialog } from '@/components/releases/ReleaseDialogs'
 import { kindLabel, releaseName, rolloutHeadline } from '@/components/releases/shared'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Stat, Stats } from '@/components/ui/stats'
+import { ShowAll, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { errorMessage, type Rollout, type RolloutDevice, type RolloutRing } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useDeleteRelease, useDevices, useRelease, useRolloutAction } from '@/lib/queries'
-import { formatAgo, formatBytes, formatDateTime, formatTime, formatWhen, zoneAbbr } from '@/lib/utils'
+import { formatAgo, formatBytes, formatDateTime, formatTime, formatWhen, plural, whenIn, zoneAbbr } from '@/lib/utils'
 
 function ringState(r: Rollout, ring: RolloutRing) {
   if (r.state === 'complete' || ring.ring < r.ring) return { label: 'Done', tone: 'success' as const }
@@ -74,7 +76,7 @@ function Rings({ rollout, target }: { rollout: Rollout; target: string }) {
         const pct = ring.devices ? (ring.installed / ring.devices) * 100 : 0
         const bar = s.label === 'Done' ? 'bg-success' : s.label === 'Soaking' || s.label === 'In progress' ? 'bg-info' : s.label === 'Paused' ? 'bg-warning' : 'bg-faint'
         return (
-          <div key={ring.ring} className="flex flex-col gap-3 rounded-xl border border-border bg-card px-5 py-4">
+          <div key={ring.ring} className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-4">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-heading">Ring {ring.ring}</span>
               <Badge tone={s.tone === 'brand' ? 'info' : s.tone}>{s.label}</Badge>
@@ -94,15 +96,15 @@ function Rings({ rollout, target }: { rollout: Rollout; target: string }) {
 }
 
 /** Installed, failure rate, the install window and the soak, as one strip. */
-function Stats({ rollout }: { rollout: Rollout }) {
-  const tiles: { label: string; value: string; unit?: string; note: string; tone?: string }[] = [
-    { label: 'Installed', value: String(rollout.installed), unit: `of ${rollout.total}`, note: rollout.failed ? `${rollout.failed} failed` : 'None failed', tone: rollout.failed ? 'text-destructive' : undefined },
+function RolloutStats({ rollout }: { rollout: Rollout }) {
+  const tiles: { label: string; value: string; unit?: string; note: string; tone?: 'danger' | 'success' }[] = [
+    { label: 'Installed', value: String(rollout.installed), unit: `of ${rollout.total}`, note: rollout.failed ? `${rollout.failed} failed` : 'None failed', tone: rollout.failed ? 'danger' : undefined },
     {
       label: 'Failure rate',
       value: rollout.failure_rate.toFixed(rollout.failure_rate % 1 ? 1 : 0),
       unit: '%',
       note: `Pauses itself at ${rollout.fail_percent}%`,
-      tone: rollout.failure_rate >= rollout.fail_percent ? 'text-destructive' : 'text-success',
+      tone: rollout.failure_rate >= rollout.fail_percent ? 'danger' : 'success',
     },
     { label: 'Report within', value: String(rollout.install_minutes), unit: 'min', note: 'or it counts as failed' },
     {
@@ -113,27 +115,11 @@ function Stats({ rollout }: { rollout: Rollout }) {
     },
   ]
   return (
-    <section aria-label="Rollout numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
+    <Stats label="Rollout numbers">
       {tiles.map((t) => (
-        <div key={t.label} className="flex flex-col gap-1.5 border-divider px-5 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
-          <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
-          <div className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">
-            {t.value}
-            {t.unit ? <span className="ml-1 text-[13px] font-normal tracking-normal text-faint">{t.unit}</span> : null}
-          </div>
-          <div className={`text-[12.5px] ${t.tone ?? 'text-faint'}`}>{t.note}</div>
-        </div>
+        <Stat key={t.label} label={t.label} value={t.value} unit={t.unit} foot={t.note} footTone={t.tone} />
       ))}
-    </section>
-  )
-}
-
-function RailRow({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
-  return (
-    <div className="flex min-h-8 items-baseline gap-3 py-1">
-      <dt className="w-[96px] shrink-0 text-muted-foreground">{label}</dt>
-      <dd className={`m-0 min-w-0 truncate text-foreground ${mono ? 'font-mono text-[13px]' : ''}`}>{children}</dd>
-    </div>
+    </Stats>
   )
 }
 
@@ -180,7 +166,7 @@ export function ReleaseRollout() {
             <Badge tone={head.tone === 'brand' ? 'info' : head.tone}>{ro?.state === 'rolling' ? 'In progress' : head.label}</Badge>
           </div>
           <div className="mt-1 text-muted-foreground">
-            {[kindLabel[r.kind], r.channel, r.notes ? `${r.notes}.` : null, ro ? `Started ${formatWhen(ro.started_at)} by ${ro.started_by.split('@')[0]}.` : null]
+            {[kindLabel[r.kind], r.channel, r.notes ? `${r.notes}.` : null, ro ? `Started ${whenIn(ro.started_at)} by ${ro.started_by.split('@')[0]}.` : null]
               .filter(Boolean)
               .join(' · ')
               .replace('. · Started', '. Started')}
@@ -237,30 +223,30 @@ export function ReleaseRollout() {
       {ro?.state === 'paused' && ro.paused_reason ? <Alert tone="warning">Paused: {ro.paused_reason}</Alert> : null}
 
       {ro ? <Rings rollout={ro} target={r.target} /> : null}
-      {ro ? <Stats rollout={ro} /> : null}
+      {ro ? <RolloutStats rollout={ro} /> : null}
 
       {ro ? (
         <Card aria-labelledby="ro-devices" className="gap-0 overflow-hidden p-0">
-          <div className="flex items-center justify-between border-b border-divider px-5 py-3.5">
+          <div className="flex items-center justify-between border-b border-divider px-4 py-3.5">
             <h2 id="ro-devices" className="m-0 text-[15px] font-medium text-heading">
               Devices
             </h2>
             <span className="text-[13px] text-muted-foreground">
-              {shownDevices.length} of {devices.length} shown
+              {plural(devices.length, 'device')}
             </span>
           </div>
           {devices.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-[14px] text-subtle">No devices of this type on the {r.channel} channel.</p>
+            <p className="m-0 px-4 py-4 text-[14px] text-subtle">No devices of this type on the {r.channel} channel.</p>
           ) : (
             <>
-              <Table stackBelow={700} className="text-[14px]">
+              <Table stackBelow={640} stack="lines" className="text-[14px]">
                 <TableHeader>
                   <tr>
-                    <TableHead className="pl-5">Device</TableHead>
+                    <TableHead>Device</TableHead>
                     <TableHead>Ring</TableHead>
                     <TableHead>From</TableHead>
-                    <TableHead>State</TableHead>
-                    <TableHead className="pr-5 text-right">When</TableHead>
+                    <TableHead>Last change</TableHead>
+                    <TableHead className="text-right">State</TableHead>
                   </tr>
                 </TableHeader>
                 <TableBody>
@@ -268,38 +254,31 @@ export function ReleaseRollout() {
                     const live = byHw.get(d.device)
                     return (
                       <TableRow key={d.device} className={live ? 'cursor-pointer hover:bg-inner' : undefined} onClick={live ? () => navigate(paths.device(r.project, live.id)) : undefined}>
-                        <TableCell className="pl-5">
+                        <TableCell>
                           <span className="flex items-center gap-2.5">
                             <span aria-label={live?.online ? 'Online' : 'Offline'} className={`size-2 shrink-0 rounded-full ${live?.online ? 'bg-success' : 'border border-faint'}`} />
                             <span className="font-mono text-heading">{d.device}</span>
                           </span>
                         </TableCell>
-                        <TableCell className="tabular-nums">{d.ring}</TableCell>
-                        <TableCell className="font-mono">{d.from_version ?? '—'}</TableCell>
-                        <TableCell>
-                          {deviceState(d)}
-                          {d.state === 'waiting' && live && !live.online && live.last_seen_at ? <span className="ml-2 text-muted-foreground">offline {formatAgo(live.last_seen_at, true).replace(' ago', '')}</span> : null}
+                        <TableCell data-prefix="Ring" className="tabular-nums">{d.ring}</TableCell>
+                        <TableCell data-prefix="from" className="tabular-nums">{d.from_version ?? '—'}</TableCell>
+                        <TableCell className="text-muted-foreground tabular-nums">
+                          {d.state !== 'waiting' ? formatTime(d.updated_at) : live && !live.online && live.last_seen_at ? `Offline ${formatAgo(live.last_seen_at, true).replace(' ago', '')}` : '—'}
                         </TableCell>
-                        <TableCell className="pr-5 text-right text-muted-foreground tabular-nums">{d.state === 'waiting' ? '—' : formatTime(d.updated_at)}</TableCell>
+                        <TableCell className="text-right">{deviceState(d)}</TableCell>
                       </TableRow>
                     )
                   })}
                 </TableBody>
               </Table>
-              {devices.length > shownDevices.length ? (
-                <div className="border-t border-divider px-5 py-3">
-                  <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>
-                    Show all {devices.length} devices
-                  </Button>
-                </div>
-              ) : null}
+              {devices.length > 12 ? <ShowAll n={devices.length} open={showAll} onToggle={() => setShowAll(!showAll)} /> : null}
             </>
           )}
         </Card>
       ) : null}
       </div>
 
-      <aside aria-label="About this release" className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside aria-label="About this release" className="rail">
         <section aria-labelledby="ro-artifact" className="flex flex-col">
           <h2 id="ro-artifact" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
             Artifact

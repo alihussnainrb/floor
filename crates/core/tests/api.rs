@@ -2,11 +2,11 @@
 //! the user may create databases (`#[sqlx::test]` makes a fresh one per test), e.g. the dev
 //! compose Postgres: `postgres://floor:floor@localhost:5432/floor`.
 
-use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
+use axum::{Extension, Router};
 use floor::api::{ErrorBody, Project, SecretInfo};
-use floor_core::{CoreState, MIGRATOR, SecretBox, secrets};
+use floor_core::{CoreState, MIGRATOR, ProjectsDomain, SecretBox, TeamScope, secrets};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -370,6 +370,119 @@ async fn app_values_can_be_plain_and_stay_secret_by_default(db: PgPool) {
     assert_eq!(v.as_deref(), Some("off"));
 }
 
+/// Projects on the domain Floor itself is under: nobody's project answers at Floor's address, not
+/// even one a super admin made with that name.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn projects_beside_floor_leave_its_address_alone(db: PgPool) {
+    let floor = ["portal.floor.test", "app.floor.test"];
+    let domain = ProjectsDomain::new("floor.test", &floor, true).unwrap();
+    let floors = app(db.clone()).layer(Extension(domain));
+    let org: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO identity.orgs (id, slug, name) VALUES (gen_random_uuid(), 'acme', 'Acme')
+         RETURNING id",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let theirs = floors
+        .clone()
+        .layer(Extension(TeamScope { org_id: Some(org) }));
+    let make = |app: &Router, slug: &str| {
+        let (app, body) = (app.clone(), json!({ "slug": slug, "name": slug }));
+        async move { call(&app, Method::POST, "/projects", Some(body)).await }
+    };
+
+    let (status, p) = make(&theirs, "gate").await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    assert_eq!(p["hostnames"], json!(["gate.floor.test"]));
+    for slug in ["portal", "app"] {
+        let (status, _) = make(&theirs, slug).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{slug}");
+        let (status, p) = make(&floors, slug).await;
+        assert_eq!(status, StatusCode::CREATED, "{p}");
+        assert_eq!(p["hostnames"], json!([]), "{slug}");
+    }
+}
+
+/// Where Floor has a domain for projects, each answers at an address of its own from the start,
+/// and a customer can't take another name on it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn projects_get_an_address_of_their_own(db: PgPool) {
+    let domain = ProjectsDomain::new("floor-apps.test", &["floor.test"], false).unwrap();
+    let floors = app(db.clone()).layer(Extension(domain));
+    let org: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO identity.orgs (id, slug, name) VALUES (gen_random_uuid(), 'acme', 'Acme')
+         RETURNING id",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let theirs = floors
+        .clone()
+        .layer(Extension(TeamScope { org_id: Some(org) }));
+    let make = |app: &Router, body: Value| {
+        let app = app.clone();
+        async move { call(&app, Method::POST, "/projects", Some(body)).await }
+    };
+
+    let (status, p) = make(&theirs, json!({ "slug": "gate", "name": "Gate" })).await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    assert_eq!(p["hostnames"], json!(["gate.floor-apps.test"]));
+    // An environment has its own beside it, not under it: one certificate covers both.
+    let (status, p) = call(
+        &theirs,
+        Method::POST,
+        "/projects/gate/environments",
+        Some(json!({ "name": "staging" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    assert_eq!(p["hostnames"], json!(["gate-staging.floor-apps.test"]));
+
+    // Names that would pass for Floor's, and anybody else's address, are refused.
+    for slug in ["login", "xn--pple-43d"] {
+        let (status, _) = make(&theirs, json!({ "slug": slug, "name": "x" })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{slug}");
+    }
+    let patch = |hostnames: Value| {
+        let body = json!({ "hostnames": hostnames });
+        call(&theirs, Method::PATCH, "/projects/gate", Some(body))
+    };
+    for taken in ["bank.floor-apps.test", "gate.example.com"] {
+        let (status, _) = patch(json!([taken])).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{taken}");
+    }
+    // They may drop the address and take it back.
+    let (status, p) = patch(json!([])).await;
+    assert_eq!((status, &p["hostnames"]), (StatusCode::OK, &json!([])));
+    let (status, p) = patch(json!(["Gate.floor-apps.test"])).await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(p["hostnames"], json!(["gate.floor-apps.test"]));
+
+    // Floor's own admins say which hostnames a project has, or take the default. An
+    // environment follows each hostname of its project, and has its own address too.
+    let (_, p) = make(
+        &floors,
+        json!({ "slug": "sac", "name": "SAC", "hostnames": ["sac.example.com"] }),
+    )
+    .await;
+    assert_eq!(p["hostnames"], json!(["sac.example.com"]));
+    let (_, p) = call(
+        &floors,
+        Method::POST,
+        "/projects/sac/environments",
+        Some(json!({ "name": "staging" })),
+    )
+    .await;
+    assert_eq!(
+        p["hostnames"],
+        json!(["sac-staging.floor-apps.test", "staging.sac.example.com"])
+    );
+    // Without a domain a project starts with none, as before.
+    let (_, p) = make(&app(db), json!({ "slug": "plain", "name": "Plain" })).await;
+    assert_eq!(p["hostnames"], json!([]));
+}
+
 /// What a deleted project leaves behind (files, retained messages, logs) goes by its slug, so
 /// only the team that had the slug gets it back.
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -413,7 +526,7 @@ async fn a_deleted_projects_slug_stays_with_its_team(db: PgPool) {
         .await
         .unwrap();
     assert!(conflict(
-        projects::create_environment(&db, "pumps", env()).await
+        projects::create_environment(&db, "pumps", env(), None).await
     ));
 
     // Its own team takes it back once what's left of it is cleared, and may delete it again.

@@ -1,8 +1,8 @@
 # AI tools (MCP) and access tokens
 
 Floor runs an MCP server at `/mcp` (Streamable HTTP), so Claude Code, Codex, Cursor and other
-agents can work with Floor: read status, deployments, logs, metrics, devices and the audit log,
-and (with a read-write token) change things the way the console does.
+agents can work with Floor: read deployments, logs, alerts, devices, releases and queues, and
+(with a read-write token) change things the way the console does.
 
 `floor mcp config` prints the setup for each tool, with your endpoint filled in.
 
@@ -16,10 +16,19 @@ and (with a read-write token) change things the way the console does.
   - `whoami`;
   - `list_projects`, `get_project`;
   - `list_deployments`, `get_deployment`;
-  - `list_devices`, `get_device`;
-  - `search_logs`, `query_metrics`;
-  - `alerts`, `audit_log`;
-  - `list_releases`, `queues`.
+  - `list_devices` (search, state, organization, firmware; counts by state and firmware cover
+    every match), `get_device` (with its configuration);
+  - `search_logs`, one line of text per entry;
+  - `alerts`, by rule: a thousand gateways offline are one entry with a count and the first ten;
+  - `list_releases`, `queues`;
+  - `search_docs`, `read_doc`.
+- **`project` can be left out** of `alerts`, `queues`, `list_releases`, `list_deployments` and
+  `search_logs`: a customer then gets each of their projects in turn (up to 20), a super user
+  all of Floor's.
+- **`query_metrics` and `audit_log` are for super users**, whose API they read. Nobody else is
+  offered them.
+- **Answers are short.** JSON comes without spacing, and one over 100 kB is cut: a list between
+  items, with how many there were.
 - **One generic tool for the rest:** `call_api` (method, `/v1/…` path, JSON body).
 - **Only signed-in people can use `/mcp`:** super admins, and customers for their own team's
   projects. Without a working token it answers 401 with

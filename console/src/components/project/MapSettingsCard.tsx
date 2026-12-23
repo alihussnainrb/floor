@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type * as React from 'react'
 import { Link } from 'react-router'
 
+import { LoadError } from '@/components/layout/LoadError'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -10,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { api, errorMessage, type MapSettings } from '@/lib/api'
 import { paths } from '@/lib/paths'
@@ -91,10 +93,10 @@ export function MapSettingsCard({ slug }: { slug: string }) {
         )}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {q.error ? <Alert tone="danger">{errorMessage(q.error)}</Alert> : null}
+        {q.isLoadingError ? <LoadError error={q.error} what="the map's settings" className="p-0" /> : null}
         {!v ? (
-          q.error ? null : (
-            <p className="m-0 text-muted-foreground">Loading…</p>
+          q.isLoadingError ? null : (
+            <Skeleton className="h-3.5 w-60" />
           )
         ) : (
           <>
@@ -269,7 +271,7 @@ function ChoiceCard({
   children?: React.ReactNode
 }) {
   return (
-    <div className="rounded-xl border border-border bg-inner has-[[data-slot=radio][data-checked]]:border-heading has-[[data-slot=radio][data-checked]]:bg-card">
+    <div className="rounded-xl border border-border bg-inner has-[[data-slot=radio][data-checked]]:border-primary has-[[data-slot=radio][data-checked]]:bg-card">
       <Label htmlFor={id} className="cursor-pointer items-start gap-3 px-[18px] py-4 leading-normal font-normal">
         <RadioGroupItem value={value} id={id} className="mt-0.5" />
         <span className="flex flex-col gap-0.5">

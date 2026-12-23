@@ -33,10 +33,7 @@ pub enum KvCmd {
         limit: i64,
     },
     /// Print a value (raw bytes to stdout).
-    Get {
-        project: String,
-        key: String,
-    },
+    Get { project: String, key: String },
     /// Store a value from --value, --file or stdin.
     Put {
         project: String,
@@ -51,10 +48,8 @@ pub enum KvCmd {
         #[arg(long)]
         ttl: Option<i64>,
     },
-    Delete {
-        project: String,
-        key: String,
-    },
+    /// Delete a key.
+    Delete { project: String, key: String },
 }
 
 #[derive(Subcommand)]
@@ -101,10 +96,8 @@ pub enum BlobCmd {
         #[arg(long, default_value_t = 3600)]
         expires_in: u64,
     },
-    Rm {
-        project: String,
-        key: String,
-    },
+    /// Delete a file.
+    Rm { project: String, key: String },
     /// Show or replace lifecycle rules, e.g. `--rule photos/=90 --rule snapshots/=30`.
     Rules {
         project: String,
@@ -161,7 +154,7 @@ fn query(pairs: &[(&str, Option<String>)]) -> String {
 pub async fn kv(client: &Client, cmd: KvCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         KvCmd::Namespaces => {
-            let list: Vec<KvNamespace> = client.get("/v1/kv").await?;
+            let list: Vec<KvNamespace> = client.rows(None, "/v1/admin/kv", "kv-usage").await?;
             if json {
                 return print_json(&list);
             }
@@ -508,9 +501,9 @@ pub async fn blob(client: &Client, cmd: BlobCmd, json: bool) -> anyhow::Result<(
     match cmd {
         BlobCmd::Info { scan } => {
             let s: BlobStore = if scan {
-                client.post_empty("/v1/blobs/scan").await?
+                client.post_empty("/v1/admin/blobs/scan").await?
             } else {
-                client.get("/v1/blobs").await?
+                client.get("/v1/admin/blobs").await?
             };
             if json {
                 return print_json(&s);

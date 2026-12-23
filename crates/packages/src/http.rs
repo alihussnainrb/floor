@@ -15,7 +15,7 @@ pub fn registries(state: PackagesState) -> Router {
     crate::binaries::router(state)
 }
 
-pub fn operator_router(state: PackagesState) -> Router {
+pub fn admin_router(state: PackagesState) -> Router {
     Router::new()
         .route("/packages", get(list))
         .route("/packages/{registry}/{name}", get(detail).delete(remove))

@@ -22,7 +22,7 @@ Floor keeps each device's newest position and, for reported positions, a trail: 
 The same setting through the API:
 
 ```bash
-curl -X PUT https://usefloor.dev/v1/projects/coldchain/device-types/truck/position \
+curl -X PUT https://app.usefloor.dev/v1/projects/coldchain/device-types/truck/position \
   -H "authorization: Bearer $FLOOR_TOKEN" -H "content-type: application/json" \
   -d '{"source": "reported", "lat": "gps.lat", "lon": "gps.lon", "speed": "gps.kmh", "keep_days": 30, "min_move_m": 25}'
 ```
@@ -30,7 +30,7 @@ curl -X PUT https://usefloor.dev/v1/projects/coldchain/device-types/truck/positi
 And a position set by hand (the device's ID or hardware ID):
 
 ```bash
-curl -X PUT https://usefloor.dev/v1/projects/coldchain/devices/CR-N-05/position \
+curl -X PUT https://app.usefloor.dev/v1/projects/coldchain/devices/CR-N-05/position \
   -H "authorization: Bearer $FLOOR_TOKEN" -H "content-type: application/json" \
   -d '{"lat": 33.6938, "lon": 73.0652}'
 ```

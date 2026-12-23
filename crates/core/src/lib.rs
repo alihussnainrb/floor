@@ -3,6 +3,7 @@
 
 pub mod audit;
 pub mod crypto;
+pub mod domain;
 pub mod error;
 pub mod http;
 pub mod meter;
@@ -16,7 +17,8 @@ pub mod validate;
 
 pub use audit::AuditNote;
 pub use crypto::SecretBox;
-pub use error::{Error, Result};
+pub use domain::ProjectsDomain;
+pub use error::{Error, Result, json_refusals};
 
 use sqlx::PgPool;
 
