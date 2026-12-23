@@ -5,8 +5,8 @@ in a sandbox per project, and stops when they're quiet. MQTT messages, device ev
 cron runs arrive as signed requests; Floor's services (KV, realtime, devices, queues, files,
 messages) are a typed `cx` away. The contract underneath is [docs/functions.md](../docs/functions.md).
 
-> Early: floord's side (event delivery, the bindings socket, sandboxes) is in progress.
-> Everything here runs and is tested against the protocol with `testApp()`.
+> Early: it isn't on npm yet. The [gate example](../examples/functions/gate) uses it from this
+> folder.
 
 ## A project
 
@@ -68,6 +68,19 @@ export default mqtt('+/events', async (m, cx) => {
 bunx floor-functions build      # → dist/server.js and .floor/manifest.json
 bunx floor-functions start      # serves on FLOOR_LISTEN (default 127.0.0.1:7800)
 ```
+
+## Deploy
+
+```toml
+# floor.toml
+project = "gate"
+
+[functions]            # routes answer under /api on the project's own address
+memory_mb = 128
+```
+
+`floor deploy` installs, builds and ships it, with the SQL files in `db/migrations`, which Floor
+runs on the project's database first. [Deploying](../docs/functions.md#deploying) has the rest.
 
 ## Test
 

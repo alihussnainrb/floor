@@ -1,7 +1,7 @@
 # The gate as a project ships it (docs/functions.md): `floor deploy` here installs and builds it,
-# and sends its functions, their migrations and their manifest to the `gate` project.
+# and sends its functions, their migrations and their manifest to the `gate` project. They answer
+# under /api on the project's own address; `mount` names another.
 project = "gate"
 
 [functions]
-mount = "gate.localhost/api"
 memory_mb = 128

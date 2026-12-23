@@ -145,7 +145,7 @@ export function job<T = unknown>(o: { queue: string; concurrency?: number }, han
 
 const CRON_ALIASES = ['@yearly', '@annually', '@monthly', '@weekly', '@daily', '@midnight', '@hourly']
 
-/** A schedule: five cron fields or `@daily` and the like, in `timezone` (default Asia/Karachi). Runs once per due time, even across deploys. */
+/** A schedule: five cron fields or `@daily` and the like, in `timezone` (default: the project's). Runs once per due time, even across deploys. */
 export function cron(schedule: string, a: { timezone?: string } | Handler<CronRun>, b?: Handler<CronRun>): EventDef {
   const s = schedule.trim()
   if (!CRON_ALIASES.includes(s) && s.split(/\s+/).length !== 5) {

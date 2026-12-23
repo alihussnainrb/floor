@@ -6,10 +6,10 @@ frameworks implement it (`@usefloor/functions` for TypeScript in [`sdk-functions
 self-hosted floord or another platform can drive the same code. The plan behind it is
 [framework v2](https://claude.ai/artifact/MJJkuMGnLWRoBo6Gmwbj9c); Linear YAR-176.
 
-**Status:** the TypeScript framework implements this page, and so does floord's engine: event
-delivery (YAR-180) and the bindings socket (YAR-181), in `crates/engine/src/functions`. What's
-missing is who starts the instances (gVisor sandboxes, YAR-182) and deploys that turn a bundle
-into one (YAR-183); until then framework backends keep the [Floor link](engine.md).
+**Status:** the TypeScript framework implements this page, and so does floord: events and the
+bindings socket (`crates/engine/src/functions`), sandboxes started on demand and callers' requests
+(`crates/functions`), and deploys (`crates/deploys/src/functions.rs`). Functions mode for Rust is
+next (YAR-179). Framework backends keep the [Floor link](engine.md) meanwhile.
 
 ## The idea
 
@@ -33,8 +33,11 @@ into one (YAR-183); until then framework backends keep the [Floor link](engine.m
 | `FLOOR_EVENT_SECRET` | the deployment's key for checking event signatures |
 | `FLOOR_JWKS` | the project's public signing keys (a JWKS document), for checking callers' tokens offline; `GET /v1/jwks` has the current ones |
 | `FLOOR_ISSUER` | the `iss` tokens must carry |
-| `DATABASE_URL`, `REDIS_URL` | the project's Postgres (through the pooler) and cache |
-| the project's variables and secrets | as apps get them today |
+| `DATABASE_URL` | the project's Postgres, through a socket of the instance's own (`?host=/run/floor`), 20 connections at most; not set when the project has no database. A variable of the project's with this name goes first |
+| the project's variables and secrets | as apps get them; changing one replaces the running instances |
+
+There's no `REDIS_URL`: an instance can't reach the server's own ports, and KV, locks and rate
+limits are in the [bindings](#the-bindings).
 
 ## Lifecycle
 
@@ -48,11 +51,87 @@ into one (YAR-183); until then framework backends keep the [Floor link](engine.m
   that closes quiet connections sooner cuts handlers off (Bun does after 10 s unless told
   `idleTimeout: 0`).
 
+- **An instance doesn't last.** Besides being idle, it's stopped when another project needs the
+  memory and it has had nothing to do for 5 s, when it hasn't answered its health path for 60 s,
+  and, with an `outbound` list, after an hour, so that the next one looks the hosts up again. A
+  version that was replaced has 5 minutes to finish what it's doing. A deleted project's instances
+  are killed at once.
+
+## Deploying
+
+`[functions]` in `floor.toml` makes `floor deploy` build the functions next to it and ship them:
+
+```toml
+project = "gate"
+
+[functions]
+# mount = "gate.example.com/api"   # default: /api on the project's own address
+# build = "bun install --frozen-lockfile && bun run build"   # the default
+# include = ["templates"]          # files it reads as it runs, besides what's built
+# memory_mb = 256                  # 64 to 8192; over the manifest's `limits`, like `idle`
+# cpu = 1
+# idle = "60s"                     # 10 s to 24 h
+# outbound = ["api.github.com"]    # the only hosts it may reach
+```
+
+The release has `.floor/manifest.json`, the folder its `entry` is in, `db/migrations` and what
+`include` names, and nothing else: no source, `.env` or `node_modules`. Functions with no routes
+need no address. One target of a project can be functions, because its events go to one version.
+
+Floor then makes the release live, and each step is in the deployment's log:
+
+1. **It reads the manifest** and refuses a bad one, with the reason.
+2. **It runs `db/migrations/*.sql`** that the project's database hasn't had, as the project's own
+   database user. They're plain SQL files named `0001_what.sql`, with the bookkeeping of the Rust
+   framework (`_sqlx_migrations`), so a backend that becomes functions carries on where it was.
+   One that changed after it ran is refused. They have 10 minutes, may be 32 MB together, and
+   shouldn't select rows: over 16 MB of answers ends them.
+3. **It starts an instance**, to see that it does.
+4. **The address and the events move to it**, and the version before finishes what it has. No
+   request is dropped.
+
+When a step fails, the version before serves on. Migrations that ran stay, so each should leave
+the version before it working. `floor deployments rollback` serves an earlier release again; Floor
+keeps the files of the last 3 that were ready.
+
+`GET /v1/projects/{slug}/functions` says what's live, how its handlers do, which instances run and
+what they printed lately (the last 1,000 lines or 256 KB; at most 10,000 lines per 30 s are taken).
+
+## The sandbox
+
+On a Floor server each instance is a systemd unit (`floor-fn@`) with a throwaway user, and gVisor
+in it: the function's system calls go to a kernel of its own, not to the server's.
+
+- **Files:** the release, read-only, and a `/tmp` in memory, which counts towards the instance's
+  memory. Going over that memory ends it.
+- **Network:** the internet over IPv4, and never this server, private networks or the cloud's
+  metadata service. With `outbound`, only the hosts it lists, by the addresses they had when the
+  instance started; private addresses in the list are left out, and the log says so.
+- **Memory and processor time:** `memory_mb` (and 96 MB for gVisor itself) and `cpu`. All
+  instances on a server together get at most 60% of its memory. A team's functions also share the
+  team's memory limit ([deploys.md](deploys.md#limits-idle-apps-and-outbound)), by what runs, not
+  by what's deployed.
+
+How a server gets this is in [server.md](server.md#functions).
+
 ## Requests from callers
 
 The gateway forwards `https://<project>.usefloor.dev/<path>` as it came, with `x-request-id`
 (the request's id, also in Floor's logs). Headers starting with `x-floor-` are taken off: they
 are for what Floor itself may tell an instance one day, so a caller can't set one.
+
+Floor answers for the function when it can't take the request, with `retry-after` where trying
+again helps:
+
+| Answer | Code | When |
+|---|---|---|
+| 429 | `too_many` | the project's calls are being slowed: over its plan's rate |
+| 503 | `busy` | 256 of the project's requests are being worked on already |
+| 503 | `unavailable` | the instance doesn't start, or there's no memory for one; the reason is in the project's log |
+| 503 | `paused` | the project's function calls are stopped (its spend limit) |
+
+A route has the `timeout_ms` in the manifest to start its answer. The framework answers 504 itself
+when it's up, and Floor ends the request 5 s later than that.
 
 The instance checks `Authorization: Bearer <token>` itself, against `FLOOR_JWKS`: ES256, not
 expired (30 s leeway), `iss` = `FLOOR_ISSUER`, `project` = `FLOOR_PROJECT`, and a `token_use`
@@ -218,18 +297,14 @@ Rules floord checks, the same as the link's today:
   only as the whole last level.
 - Batches: `max` 1 to 5,000, `window_ms` 10 to 60,000.
 - Queues and channels: lowercase letters, digits, `.`, `_`, `-`, up to 64.
-- Cron: five fields or `@daily`-style; timezone defaults to Asia/Karachi.
+- Cron: five fields or `@daily`-style; without a `timezone`, the project's (Settings › General).
 - Device events: `online`, `offline`, `health`, `config`, `command`.
 
-An app that wasn't built by a Floor framework can declare the same events by hand in
-`floor.toml` and serve them itself:
+- `limits`: `memory_mb` 64 to 8192 (default 256), `concurrency` up to 1,000 events at once
+  (default 32), `idle` 10 s to 24 h (default 60 s).
+- Up to 1,000 routes, 64 event handlers and 500 permissions; the file up to 4 MB.
 
-```toml
-[functions]
-runtime = "bun"
-entry = "dist/server.js"
-
-[[events]]
-name = "mqtt.events"
-mqtt = "+/events"
-```
+An app that wasn't built by a Floor framework writes the same file itself, and serves the events
+it declares. With `"runtime": "native"` its `entry` is a Linux program. `routes` may stay empty:
+such an app decides itself who may call what, and has 60 s to start each answer. Say its `mount`
+in `floor.toml` then, because Floor can't tell from the manifest that it takes requests.

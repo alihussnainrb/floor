@@ -22,31 +22,38 @@ Linear: milestone "Functions and framework v2", parent YAR-176. Contract: [funct
   have moved.
 - Edge device SDKs are a separate piece of work, with their own thread.
 
-## Status (2026-12-21)
+## Status (2026-12-23)
 
 | Issue | What | State |
 |---|---|---|
 | YAR-177 | Protocol spec, `docs/functions.md` | done in PR #19 |
-| YAR-178 | `@usefloor/functions` (routes, access, events, cx, build, manifest, `testApp`) | done and reviewed in PR #19; left: `floor.toml` `[functions]` parsing, sub-minute guard, publish to npm |
+| YAR-178 | `@usefloor/functions` (routes, access, events, cx, build, manifest, `testApp`) | done and reviewed in PR #19; left: sub-minute guard, publish to npm |
 | YAR-179 | Rust 0.7 functions mode | not started |
 | YAR-180 | Engine: deliver triggers as signed HTTP | done in PR #19 (`crates/engine/src/functions`: `manifest`, `queue`, `deliver`) |
 | YAR-181 | Bindings socket in floord | done in PR #19 (`crates/engine/src/functions/bindings.rs`) |
-| YAR-182 | `Runner::Gvisor`, on demand, idle stop | next |
-| YAR-183 | Deploys: bundles carry the manifest; CI action | not started |
-| YAR-184 | CLI: `floor new --ts`, `build`, `dev` | not started (`floor-functions build/start` stands in) |
+| YAR-182 | gVisor sandboxes, on demand, idle stop | done in PR #19 (`crates/functions`, `deploy/server/install-functions.sh`) |
+| YAR-183 | Deploys: releases carry the manifest and migrations | done in PR #19 (`crates/deploys/src/functions.rs`) |
+| YAR-184 | CLI | `floor build` and `floor deploy` done in PR #19; left: `floor new --ts`, `floor dev` |
 | YAR-185 | cgroup metering (blocks YAR-174) | not started |
 | YAR-186 | Console Functions page | needs a design pass |
-| YAR-187 | Move the gate example and Floor's backends | not started |
+| YAR-187 | Move the gate example and Floor's backends | the gate example is done in PR #19; Floor's backends not started |
 
 ## Next steps, in order
 
-1. Review and merge PR #19.
-2. YAR-182: who starts instances (the engine's `Instances` trait). Start with plain processes, so
-   that a bundle works end to end, then add runsc. floord must activate each project's live
-   functions before the engine takes links: syncing cron entries removes the ones nobody declares.
-3. YAR-183: a deploy turns a bundle with a manifest into a `Version` and calls
-   `activate_functions`.
-4. YAR-179, in parallel: swap the transport under `floor::run` and keep the attributes as they are.
+1. Merge PR #19.
+2. YAR-179: functions mode for Rust. Swap the transport under `floor::run` and keep the attributes
+   as they are.
+3. Publish `@usefloor/functions` to npm, then `floor new --ts`, `floor dev` and the public docs
+   (`site/docs`, which say nothing of functions until people can use them).
+4. YAR-185 and YAR-186: metering, and the console's Functions page.
+
+Smaller things seen on the way:
+
+- Restart a project's functions when its database password changes: running ones have the old one.
+- Send what functions print to the journal too, within a budget. Floor keeps only the last lines, in
+  memory.
+- A realtime publish with an `org` fails and is retried while the project's organizations are off,
+  and that device's later events wait for it.
 
 ## Learnings
 
@@ -59,7 +66,9 @@ Linear: milestone "Functions and framework v2", parent YAR-176. Contract: [funct
   not have such a default export.
 - Putting a cron entry again used to move its next run to after now, so a run that fell due during
   a deploy never happened. `cron::put` now keeps the coming run when the schedule is unchanged.
-
+- Instances share one folder in memory for their sockets. A size limit on it let one project fill
+  it for the others, so it has none: what an instance writes there counts towards its own memory.
+- Failed deploys must not use up the releases kept for a rollback.
 - Bun's `fetch(url, { unix })` and `Bun.serve({ unix })` make the socket design simple on the
   TypeScript side. `sdk-functions/test/build.test.ts` runs the built bundle against a stand-in
   bindings socket. Reuse that harness for floord's integration tests.

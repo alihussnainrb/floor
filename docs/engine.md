@@ -29,7 +29,7 @@ side of it, and works beside the link:
 - `mod` puts them together: retries, jobs, an instance that doesn't start, a new version.
 
 `EngineState::activate_functions` makes a version live, `Functions::status` says how it's doing, and
-the `Instances` trait is who starts instances. A project with both a link backend and functions gets
+the `Instances` trait is who starts instances (`crates/functions`). A project with both a link backend and functions gets
 each event at both; their schedules and channels are declared together.
 
 ## The Floor link

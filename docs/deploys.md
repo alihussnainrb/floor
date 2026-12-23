@@ -13,6 +13,7 @@ environment's variables and secrets from Floor. Nothing needs Docker or a regist
 | `site` | The built files (an SPA, a dashboard) | floord serves them from blob storage, behind a gateway route |
 | `app` | A built app: a binary, or a bundle with its runtime | A sandboxed systemd service on the Floor server (`floor-app@`), behind a gateway route |
 | `backend` | A backend written with the `floor` framework ([framework.md](framework.md)) | An app, connected to Floor's engine for its triggers and calls |
+| `functions` | What `@usefloor/functions` built, with its migrations ([functions.md](functions.md#deploying)) | gVisor sandboxes, started when there's a request or an event and stopped when there isn't |
 
 ## floor.toml
 
@@ -37,6 +38,11 @@ cpu = 1                                    # cores (default 1); apps take it too
 # outbound = ["api.github.com"]            # the only hosts it may reach (default: anywhere)
 # build = "cargo build --release --locked" # the default
 # health = "/api/health"                   # must answer below 500 to go live (default /)
+
+# Or functions, instead of a backend: the ones next to floor.toml (docs/functions.md).
+# [functions]
+# mount = "access-control.example.com/api"
+# memory_mb = 256
 
 # Any other app: its built folder, and how to start it. It listens on $PORT.
 [[apps]]
@@ -212,6 +218,9 @@ and run it again to upgrade; see the [README](../README.md#install-the-floor-cli
 3. **Floor makes each one live:**
    - **Sites:** the files go to blob storage under `deploys/<id>/`, and the hostname switches to
      them at once.
+   - **Functions:** Floor checks their manifest, runs their migrations and starts an instance to
+     see that it does. Then the address and the project's events move to them
+     ([functions.md](functions.md#deploying)).
    - **Apps and backends:** the app's files are unpacked for this deployment and it starts as
      `floor-app@<deployment>.service` (the first 27 characters of the deployment's id, without
      dashes) next to the old one. Once it answers its health path, the
@@ -437,6 +446,8 @@ version, and an idle unit started again by a request (0.7 s).
   `PUT /v1/admin/orgs/{team}/app-limits` (`{"apps": 10, "memory_mb": 4096, "cpu": 4}`; `null` goes
   back to the default) and see them, with what the team uses, at `GET` on the same path. Apps
   already running past new limits keep running. Floor's own team (`floor`) has no limits.
+  Functions don't count when they're deployed, only while they run: a team's instances share its
+  memory limit, and one that has nothing to do makes room.
 - **`idle = "15m"`:** floord stops the app after that long with no request through the
   gateway and no trigger from the engine, and starts it again on the next one: the request
   waits for its health path (the engine keeps triggers until it's back). Ticks don't count, and

@@ -19,5 +19,8 @@ bun install
 bun run build     # dist/server.js and .floor/manifest.json
 ```
 
+`floor deploy` ships it, as `floor.toml` says: make the project `gate` with a database first
+(`deploy/floord.dev.toml` runs functions as plain processes, on `gate.localhost:8081`).
+
 floord's end-to-end test runs this build (`crates/functions/tests/real.rs`): in a gVisor sandbox,
 with a real database, MQTT messages in and realtime out.
