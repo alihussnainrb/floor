@@ -85,6 +85,35 @@ fn others() -> Router {
             "/projects/{slug}/devices/{hw}/config",
             get(|| async { Json(json!({ "version": 3 })) }),
         )
+        .route(
+            "/projects/{slug}/sql/schema",
+            get(|| async {
+                Json(json!([{
+                    "schema": "public", "name": "orders", "kind": "table", "rows_estimate": 12,
+                    "columns": [
+                        { "name": "id", "type": "bigint", "nullable": false, "primary_key": true },
+                        { "name": "note", "type": "text", "nullable": true, "primary_key": false }
+                    ]
+                }]))
+            }),
+        )
+        .route(
+            "/projects/{slug}/sql/run",
+            axum::routing::post(|Json(body): Json<Value>| async move {
+                assert_eq!(body["write"], false);
+                let broken = body["sql"] == "SELEC 1";
+                Json(json!({
+                    "columns": [{ "name": "id", "type": "int8" }, { "name": "note", "type": "text" }],
+                    "rows": if broken { json!([]) } else { json!([["1", null], ["2", "hi"]]) },
+                    "row_count": if broken { 0 } else { 2 },
+                    "truncated": false, "rows_affected": 0, "ms": 1, "pending": null,
+                    "error": broken.then(|| json!({
+                        "message": "syntax error at or near \"SELEC\"",
+                        "code": "42601", "line": 1, "column": 1
+                    }))
+                }))
+            }),
+        )
 }
 
 /// The same for Floor's own API, which is its super users'.
@@ -143,11 +172,12 @@ async fn api(app: &Router, method: Method, uri: &str, token: &str, body: Value) 
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
-/// An MCP client's session.
+/// An MCP client. No session: Floor keeps none between requests.
 struct Client {
     app: Router,
     token: String,
-    session: Option<String>,
+    /// A session id from before a restart, as a client that still holds one sends it.
+    stale: Option<&'static str>,
 }
 
 impl Client {
@@ -155,7 +185,7 @@ impl Client {
         let mut c = Self {
             app: app.clone(),
             token: token.to_owned(),
-            session: None,
+            stale: None,
         };
         let hello = json!({
             "protocolVersion": "2025-06-18",
@@ -169,7 +199,7 @@ impl Client {
         c
     }
 
-    async fn post(&mut self, body: Value) -> String {
+    async fn post(&self, body: Value) -> String {
         let mut req = Request::builder()
             .method(Method::POST)
             .uri("/mcp")
@@ -177,17 +207,16 @@ impl Client {
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json, text/event-stream")
             .header(header::AUTHORIZATION, format!("Bearer {}", self.token));
-        if let Some(id) = &self.session {
-            req = req
-                .header("mcp-session-id", id)
-                .header("mcp-protocol-version", "2025-06-18");
+        if body["method"] != "initialize" {
+            req = req.header("mcp-protocol-version", "2025-06-18");
+        }
+        if let Some(id) = self.stale {
+            req = req.header("mcp-session-id", id);
         }
         let req = req.body(Body::from(body.to_string())).unwrap();
         let res = self.app.clone().oneshot(req).await.unwrap();
         assert!(res.status().is_success(), "{}", res.status());
-        if let Some(id) = res.headers().get("mcp-session-id") {
-            self.session = Some(id.to_str().unwrap().to_owned());
-        }
+        assert!(!res.headers().contains_key("mcp-session-id"));
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         String::from_utf8(bytes.to_vec()).unwrap()
     }
@@ -195,11 +224,10 @@ impl Client {
     async fn request(&mut self, method: &str, params: Value) -> Value {
         let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         let text = self.post(body).await;
-        text.lines()
-            .filter_map(|l| l.strip_prefix("data:"))
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .find(|v| v["id"] == 1)
-            .unwrap_or_else(|| panic!("no answer in {text}"))
+        let answer: Value =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: no answer in {text}"));
+        assert_eq!(answer["id"], 1, "{text}");
+        answer
     }
 
     async fn tools(&mut self) -> Vec<String> {
@@ -408,4 +436,66 @@ async fn without_a_token_it_says_where_to_sign_in(db: PgPool) {
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     let sign_in = res.headers()[header::WWW_AUTHENTICATE].to_str().unwrap();
     assert!(sign_in.contains("http://floor.test/.well-known/oauth-protected-resource/mcp"));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_restart_disconnects_nobody(db: PgPool) {
+    let app = app(db.clone());
+    let token = seed(&app, &db).await;
+    // A client that connected to the floord before this one: its session id means nothing here.
+    let mut c = Client {
+        app: app.clone(),
+        token,
+        stale: Some("7f3c0a52-0000-4000-8000-000000000000"),
+    };
+    assert!(c.ok("list_projects", json!({})).await.contains("quiet"));
+    // There is no stream to hold open: clients that ask are told so, and go on without.
+    let req = Request::builder()
+        .uri("/mcp")
+        .header(header::HOST, "floor.test")
+        .header(header::ACCEPT, "text/event-stream")
+        .header(header::AUTHORIZATION, format!("Bearer {}", c.token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn it_reads_a_database_and_finds_endpoints(db: PgPool) {
+    let app = app(db.clone());
+    let token = seed(&app, &db).await;
+    let mut c = Client::connect(&app, &token).await;
+    assert_eq!(
+        c.ok("database_tables", json!({ "project": "sl" })).await,
+        "public.orders (about 12 rows): id bigint primary key, note text null\n"
+    );
+    let args = json!({ "project": "sl", "sql": "SELECT id, note FROM orders" });
+    assert_eq!(
+        c.ok("run_sql", args).await,
+        "[\"id\",\"note\"]\n[\"1\",null]\n[\"2\",\"hi\"]\n(2 rows)"
+    );
+    // What Postgres refuses is a failed call, with its reason.
+    let (text, failed) = c
+        .call("run_sql", json!({ "project": "sl", "sql": "SELEC 1" }))
+        .await;
+    assert!(failed && text.contains("syntax error"), "{text}");
+    let (text, failed) = c
+        .call("run_sql", json!({ "project": "other", "sql": "SELECT 1" }))
+        .await;
+    assert!(failed && text.contains("404"), "{text}");
+
+    let found = c.ok("list_api", json!({ "query": "rollout pause" })).await;
+    assert_eq!(
+        found,
+        "POST /v1/projects/{slug}/releases/{id}/rollout/pause"
+    );
+
+    // Every tool says what it is and whether it only reads.
+    let r = c.request("tools/list", json!({})).await;
+    for t in r["result"]["tools"].as_array().unwrap() {
+        let hints = &t["annotations"];
+        assert!(hints["title"].is_string(), "{t}");
+        assert_eq!(hints["readOnlyHint"], t["name"] != "call_api", "{t}");
+    }
 }

@@ -379,7 +379,12 @@ async fn authorize_inner(
     let Some(client) = clients::find(&s.db, &q.client_id).await? else {
         return Ok(plain_error("unknown client_id"));
     };
-    if !client.redirect_uris.contains(&q.redirect_uri) {
+    let known = if client.project_id.is_none() {
+        crate::oauth::redirect_registered(&client.redirect_uris, &q.redirect_uri)
+    } else {
+        client.redirect_uris.contains(&q.redirect_uri)
+    };
+    if !known {
         return Ok(plain_error("redirect_uri isn't registered for this client"));
     }
     // An AI tool registered before redirects were limited may hold one that's refused now.

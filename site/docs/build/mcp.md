@@ -24,6 +24,7 @@ Curated read tools:
 | `alerts` | what is firing and what resolved in the last 24 hours, by rule |
 | `list_releases` | firmware releases and how their rollouts go |
 | `queues` | job queues: waiting, running and failed jobs |
+| `database_tables`, `run_sql` | a project's own database: its tables, and one SQL statement in a read-only transaction. `run_sql` needs a connection that may look and change |
 | `search_docs`, `read_doc` | these docs |
 
 `alerts`, `queues`, `list_releases`, `list_deployments` and `search_logs` take a `project`; without one they go through each of your projects.
@@ -37,7 +38,7 @@ Things worth asking once it's connected:
 - "Show me every request that answered 500 in the last hour, and find the bug in this repository."
 - "How far is the 1.4.2 rollout, and why did it pause?"
 
-One generic tool covers the rest: `call_api` (method, `/v1/…` path, JSON body) - the same API as the console, in the same shape as the [handlers reference](/docs/reference/handlers).
+Two tools cover the rest: `list_api` finds the endpoint, and `call_api` calls it (method, `/v1/…` path, JSON body) - the same API as the console, in the same shape as the [handlers reference](/docs/reference/handlers).
 
 ## Sign in
 
@@ -85,6 +86,10 @@ Then run `/mcp` in Claude Code and choose Authenticate. With a token instead:
 ```bash
 claude mcp add --transport http floor https://app.usefloor.dev/mcp --header "Authorization: Bearer $FLOOR_TOKEN"
 ```
+
+### Claude and ChatGPT
+
+In Claude (web, desktop or mobile), add a custom connector with the address `https://app.usefloor.dev/mcp`. In ChatGPT, make a connector with the same address and OAuth. Both open Floor's sign-in when you connect.
 
 ### Codex
 
@@ -160,6 +165,6 @@ Point it at your Floor's `/mcp` over Streamable HTTP, with OAuth (it will find t
 
 ## Notes
 
-- MCP sessions live in floord's memory: a restart ends them and clients start a new one by themselves.
+- Every request stands alone, so a restart of your Floor disconnects nobody.
 - `/mcp` checks the `Host` header against the issuer's host (and localhost), against DNS rebinding.
 - Answers longer than 100 kB are cut, and say so - ask for less with a `limit`.

@@ -97,6 +97,8 @@ fn hosted(redirect_uri: &str) -> Option<&'static str> {
         || redirect_uri.starts_with("https://chat.openai.com/")
     {
         Some("ChatGPT")
+    } else if redirect_uri.starts_with("https://www.cursor.com/") {
+        Some("Cursor")
     } else {
         None
     }
@@ -307,7 +309,7 @@ struct RequestInfo {
     /// The name the tool gave itself (anyone can register one, so it isn't proof).
     client_name: String,
     client_id: String,
-    /// `Claude` or `ChatGPT` for a hosted tool whose callback Floor knows; none for one on
+    /// `Claude`, `ChatGPT` or `Cursor` for a hosted tool whose callback Floor knows; none for one on
     /// the person's own computer.
     hosted: Option<&'static str>,
     /// Where the answer goes.
