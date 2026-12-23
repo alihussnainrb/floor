@@ -103,6 +103,8 @@ async fn put_settings(
 struct UsersQuery {
     status: Option<String>,
     q: Option<String>,
+    role: Option<String>,
+    org_role: Option<String>,
     before: Option<String>,
     limit: Option<i64>,
 }
@@ -122,8 +124,12 @@ async fn list_users(
         users::list(
             &s.db,
             p.id,
-            q.status.as_deref(),
-            q.q.as_deref(),
+            users::UserFilter {
+                status: q.status.as_deref(),
+                q: q.q.as_deref(),
+                role: q.role.as_deref(),
+                org_role: q.org_role.as_deref(),
+            },
             q.before.as_deref(),
             q.limit.unwrap_or(50),
         )

@@ -5562,6 +5562,12 @@ pub struct AuthRoleDiff {
     pub people: i64,
 }
 
+/// `POST …/auth/role-changes`: what each named role may do from now on, saved as one change.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SaveAuthRolePermissions {
+    pub roles: std::collections::BTreeMap<String, Vec<String>>,
+}
+
 /// A change to what roles may do (`GET …/auth/role-changes`, newest first), which
 /// `POST …/auth/role-changes/{id}/undo` takes back.
 #[derive(Debug, Clone, Serialize, Deserialize)]

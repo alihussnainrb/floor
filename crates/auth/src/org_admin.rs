@@ -24,7 +24,7 @@ use floor::api::{
     AddAuthMember, AddAuthOrgDomain, AuthMember, AuthMembership, AuthOrg, AuthOrgDomain,
     AuthOrgInvitation, AuthOrgStats, AuthOrgs, AuthPermission, AuthRole, AuthRoleChange, AuthRoles,
     CreateAuthOrg, CreateAuthPermission, InviteAuthMember, InvitedAuthMember, SaveAuthRole,
-    UpdateAuthMember, UpdateAuthOrg, UpdateAuthOrgDomain,
+    SaveAuthRolePermissions, UpdateAuthMember, UpdateAuthOrg, UpdateAuthOrgDomain,
 };
 use floor_core::{Error, Result};
 use floor_identity::Principal;
@@ -71,7 +71,10 @@ pub fn routes() -> Router<AuthState> {
             "/projects/{slug}/auth/roles/{key}",
             patch(update_role).delete(delete_role),
         )
-        .route("/projects/{slug}/auth/role-changes", get(role_changes))
+        .route(
+            "/projects/{slug}/auth/role-changes",
+            get(role_changes).post(save_role_changes),
+        )
         .route(
             "/projects/{slug}/auth/role-changes/{id}/undo",
             post(undo_role_change),
@@ -371,13 +374,19 @@ async fn update_role(
     ))
 }
 
+#[derive(Deserialize)]
+struct DeleteRoleQuery {
+    move_to: Option<String>,
+}
+
 async fn delete_role(
     State(s): State<AuthState>,
     Path((slug, key)): Path<(String, String)>,
+    Query(q): Query<DeleteRoleQuery>,
 ) -> Result<StatusCode> {
     let p = crate::project(&s.db, &slug).await?;
     let settings = crate::settings::get(&s.db, p.id).await?;
-    orgs::delete_role(&s.db, p.id, &key, &settings.orgs).await?;
+    orgs::delete_role(&s.db, p.id, &key, q.move_to.as_deref(), &settings.orgs).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -399,6 +408,19 @@ async fn role_changes(
 ) -> Result<Json<Vec<AuthRoleChange>>> {
     let p = crate::project(&s.db, &slug).await?;
     Ok(Json(orgs::role_changes(&s.db, p.id).await?))
+}
+
+async fn save_role_changes(
+    State(s): State<AuthState>,
+    Path(slug): Path<String>,
+    Extension(who): Extension<Principal>,
+    Json(r): Json<SaveAuthRolePermissions>,
+) -> Result<Json<Option<AuthRoleChange>>> {
+    let p = crate::project(&s.db, &slug).await?;
+    let settings = crate::settings::get(&s.db, p.id).await?;
+    Ok(Json(
+        orgs::save_permissions(&s.db, p.id, r.roles, &settings.orgs, &who.actor()).await?,
+    ))
 }
 
 async fn undo_role_change(
