@@ -28,6 +28,7 @@ import {
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 
+import { ProjectRolesCard, SingleOrgRoles } from './ProjectRoles'
 import { nounOf, splitPermission, SYSTEM_PERMISSIONS } from './orgs-words'
 
 const MAX_ROLES = 20
@@ -343,8 +344,10 @@ export function AuthRoles() {
   const [dropFeature, setDropFeature] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   if (loading || !project) return <PageSkeleton />
+  if (settings.isLoadingError) return <LoadErrorPage title="Roles and permissions" error={settings.error} what="the settings" />
+  if (settings.data && !settings.data.orgs.on) return <SingleOrgRoles project={project} settings={settings.data} />
   if (roles.isLoadingError) return <LoadErrorPage title="Roles and permissions" error={roles.error} what="the roles" />
-  if (!roles.data) return <PageSkeleton />
+  if (!roles.data || !settings.data) return <PageSkeleton />
   const r = roles.data
   const noun = nounOf(settings.data?.orgs)
   const permsOf = (role: AuthRole) => draft[role.key] ?? role.permissions
@@ -535,6 +538,12 @@ export function AuthRoles() {
               The creator role always sees and manages members and may delete the {noun.one}, so someone can always run it.
             </p>
           </Card>
+
+          <ProjectRolesCard
+            project={project}
+            title="Roles across the whole app"
+            about={`For people who aren't tied to one ${noun.one}, like your own support staff. Your code says what these may do.`}
+          />
 
           {changes > 0 ? (
             <Card className="sticky bottom-3 flex-row flex-wrap items-center gap-3 px-4 py-2.5 shadow-lg">
