@@ -925,13 +925,13 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
             let p: MetricsParam = args(a)?;
             match p.minutes {
                 Some(m) => format!(
-                    "/v1/metrics/query_range{}",
+                    "/v1/admin/metrics/query_range{}",
                     qs(&[("query", Some(p.query)), ("minutes", Some(m.to_string()))])
                 ),
-                None => format!("/v1/metrics/query{}", qs(&[("query", Some(p.query))])),
+                None => format!("/v1/admin/metrics/query{}", qs(&[("query", Some(p.query))])),
             }
         }
-        "alerts" => "/v1/alerts".into(),
+        "alerts" => "/v1/admin/alerts".into(),
         "audit_log" => {
             let p: AuditParam = args(a)?;
             let since = p.since.or_else(|| {
@@ -940,7 +940,7 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
                     .ok()
             });
             format!(
-                "/v1/audit{}",
+                "/v1/admin/audit{}",
                 qs(&[
                     ("q", p.q),
                     ("project", p.project),
@@ -952,8 +952,8 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
                 ])
             )
         }
-        "list_releases" => "/v1/releases".into(),
-        "queues" => "/v1/queues".into(),
+        "list_releases" => "/v1/admin/releases".into(),
+        "queues" => "/v1/admin/queues".into(),
         "read_api" => {
             let p: ReadParam = args(a)?;
             api_path(&p.path)?;

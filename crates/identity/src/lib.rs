@@ -71,7 +71,7 @@ pub fn spawn_pruner(db: PgPool) {
 
 pub use auth::{
     AdminToken, Principal, deploy_access, project_access, require_deployer, require_operator,
-    require_project_caller,
+    require_project_caller, require_superuser,
 };
 use floor_core::SecretBox;
 use limiter::LoginLimiter;

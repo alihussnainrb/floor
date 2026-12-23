@@ -22,10 +22,17 @@ export const EVENT_GROUPS: { name: string; events: { type: string; about: string
     ],
   },
   {
+    name: 'Releases',
+    events: [
+      { type: 'release.paused', about: 'A rollout paused itself because devices failed' },
+      { type: 'release.completed', about: 'A rollout reached its last device' },
+    ],
+  },
+  {
     name: 'Messages',
     events: [
       { type: 'message.received', about: 'A reply came in on WhatsApp' },
-      { type: 'message.status', about: 'A message was delivered, read or failed' },
+      { type: 'message.status', about: 'A message was sent, delivered, read or failed' },
     ],
   },
 ]

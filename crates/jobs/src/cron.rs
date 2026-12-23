@@ -1,21 +1,20 @@
 //! Cron: each entry enqueues a job into one of its project's queues at every scheduled time,
-//! read in the entry's time zone. A run missed while floord was down happens once on restart;
+//! read in the entry's time zone, or the project's when the entry names none. A run missed while floord was down happens once on restart;
 //! older misses are skipped.
 
 use std::str::FromStr;
 
 use croner::Cron;
 use floor::api::{CronEntry, CronOverview, Enqueue, Enqueued, PutCron};
-use floor_core::{Error, Result, projects};
+use floor_core::{Error, Result, projects, validate};
 use jiff::tz::TimeZone;
+use sqlx::PgConnection;
 use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::queues::{self, check_enqueue, check_name};
 use crate::{JobsState, platform};
-
-pub const DEFAULT_TIMEZONE: &str = "Asia/Karachi";
 
 pub fn parse(schedule: &str) -> Result<Cron> {
     Cron::from_str(schedule.trim()).map_err(|e| {
@@ -26,11 +25,7 @@ pub fn parse(schedule: &str) -> Result<Cron> {
 }
 
 fn zone(name: &str) -> Result<TimeZone> {
-    TimeZone::get(name).map_err(|_| {
-        Error::invalid(format!(
-            "{name:?} isn't a time zone; use e.g. Asia/Karachi or UTC"
-        ))
-    })
+    TimeZone::get(name).map_err(|_| validate::unknown_zone(name))
 }
 
 /// The first scheduled time strictly after `after`.
@@ -50,6 +45,7 @@ struct Row {
     name: String,
     schedule: String,
     timezone: String,
+    follows_project: bool,
     queue: String,
     payload: Json<serde_json::Value>,
     enabled: bool,
@@ -66,6 +62,7 @@ impl From<Row> for CronEntry {
             name: r.name,
             schedule: r.schedule,
             timezone: r.timezone,
+            follows_project: r.follows_project,
             queue: r.queue,
             payload: r.payload.0,
             enabled: r.enabled,
@@ -80,8 +77,10 @@ impl From<Row> for CronEntry {
 macro_rules! select_cron {
     ($tail:literal) => {
         concat!(
-            "SELECT p.slug AS project, c.name, c.schedule, c.timezone, c.queue, c.payload,
-                    c.enabled, c.next_run_at, c.last_run_at, j.state AS last_job_state,
+            "SELECT p.slug AS project, c.name, c.schedule,
+                    CASE WHEN c.follows_project THEN p.timezone ELSE c.timezone END AS timezone,
+                    c.follows_project, c.queue, c.payload, c.enabled, c.next_run_at,
+                    c.last_run_at, j.state AS last_job_state,
                     j.last_error AS last_job_error
              FROM jobs.cron c JOIN core.projects p ON p.id = c.project_id
              LEFT JOIN jobs.jobs j ON j.id = c.last_job_id ",
@@ -125,10 +124,11 @@ pub async fn get(s: &JobsState, slug: &str, name: &str) -> Result<CronEntry> {
 pub async fn put(s: &JobsState, slug: &str, name: &str, input: PutCron) -> Result<CronEntry> {
     check_name("cron entry", name)?;
     let cron = parse(&input.schedule)?;
-    let tz_name = input
-        .timezone
-        .clone()
-        .unwrap_or_else(|| DEFAULT_TIMEZONE.to_owned());
+    let project = projects::get(&s.db, slug).await?;
+    let tz_name = match &input.timezone {
+        Some(name) => validate::timezone(name)?,
+        None => project.timezone,
+    };
     let tz = zone(&tz_name)?;
     check_enqueue(
         &input.queue,
@@ -137,25 +137,25 @@ pub async fn put(s: &JobsState, slug: &str, name: &str, input: PutCron) -> Resul
             ..Enqueue::default()
         },
     )?;
-    let project_id = projects::id_for_slug(&s.db, slug).await?;
     let next = if input.enabled {
         Some(next_after(&cron, &tz, OffsetDateTime::now_utc())?)
     } else {
         None
     };
     sqlx::query(
-        "INSERT INTO jobs.cron (project_id, name, schedule, timezone, queue, payload, enabled,
-                                next_run_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        "INSERT INTO jobs.cron (project_id, name, schedule, timezone, follows_project, queue,
+                                payload, enabled, next_run_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (project_id, name) DO UPDATE SET
-            schedule = EXCLUDED.schedule, timezone = EXCLUDED.timezone, queue = EXCLUDED.queue,
-            payload = EXCLUDED.payload, enabled = EXCLUDED.enabled,
-            next_run_at = EXCLUDED.next_run_at, updated_at = now()",
+            schedule = EXCLUDED.schedule, timezone = EXCLUDED.timezone,
+            follows_project = EXCLUDED.follows_project, queue = EXCLUDED.queue, payload = EXCLUDED.payload,
+            enabled = EXCLUDED.enabled, next_run_at = EXCLUDED.next_run_at, updated_at = now()",
     )
-    .bind(project_id)
+    .bind(project.id)
     .bind(name)
     .bind(input.schedule.trim())
     .bind(&tz_name)
+    .bind(input.timezone.is_none())
     .bind(&input.queue)
     .bind(Json(&input.payload))
     .bind(input.enabled)
@@ -219,9 +219,49 @@ struct Due {
     next_run_at: OffsetDateTime,
 }
 
+#[derive(sqlx::FromRow)]
+struct Moved {
+    project_id: Uuid,
+    name: String,
+    schedule: String,
+    timezone: String,
+}
+
+/// Entries read in their project's zone, once that zone has changed: their next run moves with
+/// it. (Kept here, not in the change of the project, so every way to change one is covered.)
+async fn follow_projects(tx: &mut PgConnection) -> Result<()> {
+    let moved: Vec<Moved> = sqlx::query_as(
+        "SELECT c.project_id, c.name, c.schedule, p.timezone
+         FROM jobs.cron c JOIN core.projects p ON p.id = c.project_id
+         WHERE c.follows_project AND c.timezone <> p.timezone
+         FOR UPDATE OF c SKIP LOCKED",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let now = OffsetDateTime::now_utc();
+    for m in moved {
+        let next = parse(&m.schedule)
+            .and_then(|c| next_after(&c, &zone(&m.timezone)?, now))
+            .ok();
+        sqlx::query(
+            "UPDATE jobs.cron SET timezone = $3, updated_at = now(),
+                    next_run_at = CASE WHEN enabled THEN $4 END
+             WHERE project_id = $1 AND name = $2",
+        )
+        .bind(m.project_id)
+        .bind(&m.name)
+        .bind(&m.timezone)
+        .bind(next)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Enqueue every entry whose time has come; returns how many ran.
 pub async fn run_due(s: &JobsState) -> Result<usize> {
     let mut tx = s.db.begin().await?;
+    follow_projects(&mut tx).await?;
     let due: Vec<Due> = sqlx::query_as(
         "SELECT project_id, name, schedule, timezone, queue, payload, next_run_at
          FROM jobs.cron WHERE enabled AND next_run_at <= now()

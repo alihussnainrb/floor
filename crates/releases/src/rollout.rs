@@ -12,8 +12,8 @@ use serde_json::json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::ReleasesState;
 use crate::releases::{self, event};
+use crate::{ReleasesState, RolloutNews};
 
 const DEFAULT_RINGS: [i32; 3] = [5, 25, 100];
 /// Offers carry download links valid this long (the most S3 allows).
@@ -400,6 +400,59 @@ pub(crate) async fn tick(s: &ReleasesState) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Stops a rolling rollout for a person to look at, and tells them.
+async fn pause_itself(s: &ReleasesState, id: Uuid, reason: &str) -> anyhow::Result<()> {
+    let done = sqlx::query(
+        "UPDATE releases.rollouts SET state = 'paused', paused_reason = $2
+          WHERE release_id = $1 AND state = 'rolling'",
+    )
+    .bind(id)
+    .bind(reason)
+    .execute(&s.db)
+    .await?;
+    // Someone paused or aborted it meanwhile: theirs stands.
+    if done.rows_affected() > 0 {
+        event(s, id, &format!("Paused itself: {reason}"), None).await;
+        tell(s, id, "release.paused").await;
+    }
+    Ok(())
+}
+
+/// Passes on what the rollout just did by itself. The rollout doesn't wait on it, and it
+/// can't fail it: the timeline has it either way.
+async fn tell(s: &ReleasesState, id: Uuid, kind: &'static str) {
+    let Some(listener) = &s.listener else { return };
+    let news = async {
+        let ro = summary(s, id).await?;
+        let (project, target, file_kind, version): (String, String, String, String) =
+            sqlx::query_as(
+                "SELECT p.slug, r.target, r.kind, r.version
+                   FROM releases.releases r JOIN core.projects p ON p.id = r.project_id
+                  WHERE r.id = $1",
+            )
+            .bind(id)
+            .fetch_one(&s.db)
+            .await?;
+        anyhow::Ok(ro.map(|ro| RolloutNews {
+            project,
+            kind,
+            started_by: ro.started_by,
+            data: json!({
+                "release": id, "target": target, "kind": file_kind, "version": version,
+                "installed": ro.installed, "failed": ro.failed, "total": ro.total,
+                "reason": ro.paused_reason,
+            }),
+        }))
+    };
+    match news.await {
+        Ok(Some(news)) => {
+            tokio::spawn(listener(news));
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(release = %id, error = %e, "telling about a rollout failed"),
+    }
+}
+
 async fn tick_one(s: &ReleasesState, id: Uuid) -> anyhow::Result<()> {
     // Silent devices fail.
     let timed_out: Vec<String> = sqlx::query_scalar(
@@ -443,13 +496,7 @@ async fn tick_one(s: &ReleasesState, id: Uuid) -> anyhow::Result<()> {
             failed as f64 * 100.0 / attempted.max(1) as f64,
             ro.fail_percent
         );
-        sqlx::query("UPDATE releases.rollouts SET state = 'paused', paused_reason = $2 WHERE release_id = $1 AND state = 'rolling'")
-            .bind(id)
-            .bind(&reason)
-            .execute(&s.db)
-            .await?;
-        event(s, id, &format!("Paused itself: {reason}"), None).await;
-        return Ok(());
+        return pause_itself(s, id, &reason).await;
     }
     // The current ring finished: soak, then the next ring (or done).
     let current = ro.rings.iter().find(|r| r.ring == ro.ring);
@@ -480,6 +527,7 @@ async fn tick_one(s: &ReleasesState, id: Uuid) -> anyhow::Result<()> {
                 None,
             )
             .await;
+            tell(s, id, "release.completed").await;
             return Ok(());
         }
         match done_at {
@@ -563,22 +611,13 @@ async fn offer_waiting(s: &ReleasesState, id: Uuid) -> anyhow::Result<()> {
         if now.as_deref() != Some(verified.as_str()) {
             let reason = "the release file changed after it was verified; announce it again";
             sqlx::query(
-                "UPDATE releases.rollouts SET state = 'paused', paused_reason = $2
-                  WHERE release_id = $1 AND state = 'rolling'",
-            )
-            .bind(id)
-            .bind(reason)
-            .execute(&s.db)
-            .await?;
-            sqlx::query(
                 "UPDATE releases.releases SET status = 'rejected', problem = $2 WHERE id = $1",
             )
             .bind(id)
             .bind(reason)
             .execute(&s.db)
             .await?;
-            event(s, id, &format!("Paused itself: {reason}"), None).await;
-            return Ok(());
+            return pause_itself(s, id, reason).await;
         }
     }
     let url = floor_data::blob::download_url(

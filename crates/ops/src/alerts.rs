@@ -255,23 +255,35 @@ fn recipients(s: &OpsState) -> Vec<String> {
     out
 }
 
-pub async fn overview(s: &OpsState) -> Result<AlertsOverview> {
+/// Every alert, or one project's (its `project` label).
+pub async fn overview(s: &OpsState, project: Option<&str>) -> Result<AlertsOverview> {
     let active: Vec<AlertRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{ALERT_SELECT} WHERE a.state <> 'resolved'
+            AND ($1::text IS NULL OR a.labels->>'project' = $1)
           ORDER BY a.state = 'firing' DESC, r.severity = 'critical' DESC, a.started_at"
     )))
+    .bind(project)
     .fetch_all(&s.db)
     .await?;
-    let recent: Vec<AlertRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{ALERT_SELECT} WHERE a.state = 'resolved' AND a.resolved_at > now() - interval '24 hours'
+    let resolved = "a.state = 'resolved' AND a.resolved_at > now() - interval '24 hours'
             AND a.fired_at IS NOT NULL
-          ORDER BY a.resolved_at DESC LIMIT 50"
+            AND ($1::text IS NULL OR a.labels->>'project' = $1)";
+    let recent: Vec<AlertRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{ALERT_SELECT} WHERE {resolved} ORDER BY a.resolved_at DESC LIMIT 50"
     )))
+    .bind(project)
     .fetch_all(&s.db)
+    .await?;
+    let recent_total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM ops.alerts a WHERE {resolved}"
+    )))
+    .bind(project)
+    .fetch_one(&s.db)
     .await?;
     Ok(AlertsOverview {
         active: active.into_iter().map(alert).collect(),
         recent: recent.into_iter().map(alert).collect(),
+        recent_total,
         rules: rules(s).await?,
         recipients: recipients(s),
         notify_project: s.config.alerts.project.clone(),

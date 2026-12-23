@@ -4,7 +4,7 @@ Floor is a standard OpenID Connect provider. A product (Smart Access Control, Sm
 street-lights, …) stops storing passwords: it sends users to Floor, gets back signed tokens,
 and checks the user's role in its own project.
 
-- Issuer: floord's `server.public_url`, e.g. `https://usefloor.dev` (dev:
+- Issuer: floord's `server.public_url`, e.g. `https://app.usefloor.dev` (dev:
   `http://127.0.0.1:8080`).
 - Discovery: `{issuer}/.well-known/openid-configuration`
 - Keys: `{issuer}/.well-known/jwks.json` (ES256)
@@ -60,7 +60,9 @@ with no role there are refused on the sign-in page.
    (opaque, 30 days), `expires_in`, `scope`.
 4. Refresh before expiry with `grant_type=refresh_token&refresh_token=…&client_id=…`. Each
    refresh returns a **new** refresh token; store it and drop the old one. Presenting a used
-   refresh token revokes the whole chain (the user has to sign in again).
+   refresh token revokes the whole chain (the user has to sign in again). For 30 seconds after
+   a refresh, the old token still gets the same new one instead: that's two requests refreshing
+   at the same moment, or one that lost the answer and asked again.
 5. Sign out: clear your own session, revoke the refresh token at `{issuer}/oauth/revoke`
    (`token=…&client_id=…`), then send the browser to
    `{issuer}/oauth/logout?client_id=sl-dashboard&post_logout_redirect_uri=https://street-lights.example.com/`
@@ -77,7 +79,7 @@ Verify access tokens locally against the JWKS; no call to Floor per request. Wit
 ```ts
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 
-const ISSUER = process.env.FLOOR_ISSUER! // e.g. https://usefloor.dev
+const ISSUER = process.env.FLOOR_ISSUER! // e.g. https://app.usefloor.dev
 const jwks = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`))
 
 export async function requireUser(authorization: string | undefined) {
@@ -128,7 +130,9 @@ old one stops working immediately.
 - Redirect URIs match exactly. https only, except `http://localhost` / `127.0.0.1` for
   development; custom schemes only for `native` clients.
 - PKCE (S256) is mandatory for every user sign-in.
-- The SSO cookie (`floor_sso`) is HttpOnly, SameSite=Lax, and Secure when the issuer is https.
+- The SSO cookie is HttpOnly and SameSite=Lax. When the issuer is https it's Secure and named
+  `__Host-floor_sso`, which browsers take only from Floor's own hostname: a page on a hostname
+  beside it can't sign someone in as somebody else. On http (development) it's `floor_sso`.
 - Disabling a user or "Sign out all" ends their console and SSO sessions and revokes every
   refresh token; access tokens already issued expire within 15 minutes.
 - Signing keys are sealed with the floord master key at rest. Changing `server.public_url`

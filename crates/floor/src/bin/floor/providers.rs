@@ -23,9 +23,7 @@ use crate::{print_json, print_table, read_secret};
 #[derive(Subcommand)]
 pub enum ProvidersCmd {
     /// A project's providers by channel, and Floor's built-in email allowance.
-    List {
-        project: String,
-    },
+    List { project: String },
     /// Add a provider. Kinds: smtp, resend, ses, postmark (email); twilio, vonage, webhook
     /// (SMS); expo, fcm, apns (push); whatsapp_cloud (a WhatsApp number on Meta's Cloud API:
     /// `--set phone_number_id=… --set waba_id=… --secret access_token --secret app_secret`).
@@ -73,10 +71,8 @@ pub enum ProvidersCmd {
         #[arg(long)]
         to: String,
     },
-    Remove {
-        project: String,
-        id: String,
-    },
+    /// Remove a provider: messages stop going through it.
+    Remove { project: String, id: String },
     /// A WhatsApp number's state at Meta and its webhook.
     #[command(subcommand)]
     Whatsapp(WhatsappCmd),

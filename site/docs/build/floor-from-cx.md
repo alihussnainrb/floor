@@ -223,7 +223,15 @@ See [AI](/docs/services/ai).
 floor::tracing::info!(lane, plate = %e.plate, "opened");
 ```
 
-Logs go to `floor dev`'s output while you edit, and to the system journal on a Floor server. `FLOOR_LOG` sets the filter (default `info,sqlx=warn`).
+Logs go to `floor dev`'s output while you edit. Deployed, read them with `floor logs` or in the console under **Watch › Logs**, where every field can be searched:
+
+```bash
+floor logs sac plate:KBX-4471                # your own field
+floor logs sac --level error --since 6h
+floor logs sac request_id:01a29b97… --follow
+```
+
+A line you write in a route's handler also carries its `request_id`, `method` and `route`, and one in a trigger's handler its `trigger` (`trigger:mqtt*`). `FLOOR_LOG` sets the filter (default `info,sqlx=warn`).
 
 ## Outbound HTTP
 

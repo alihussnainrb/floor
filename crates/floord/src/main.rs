@@ -2,6 +2,7 @@ mod admin;
 mod billing;
 mod cleanup;
 mod config;
+mod hosts;
 mod mailer;
 mod sampler;
 mod server;
@@ -453,7 +454,13 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         secrets.clone(),
         Some(data.clone()),
         realtime.clone(),
-    )?;
+    )?
+    .with_listener(mailer::rollout_listener(
+        webhooks.clone(),
+        notify.clone(),
+        db.clone(),
+        cfg.server.public_url.clone(),
+    ));
     releases.spawn_workers();
 
     if cfg.engine.is_some() {
@@ -469,11 +476,23 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?;
     gateway.spawn_workers();
 
+    let projects_domain = cfg.projects_domain()?;
+    if let Some(d) = &projects_domain
+        && !cfg.deploys.trusted_projects
+        && floor_gateway::domains::hostname_of(&cfg.server.public_url).is_some_and(|f| d.beside(&f))
+    {
+        tracing::warn!(
+            "deploys.projects_domain shares a parent domain with Floor: a project's pages can set \
+             cookies Floor gets too. Give projects a domain of their own, or set \
+             deploys.trusted_projects if every project belongs to people you trust"
+        );
+    }
     let deploys = floor_deploys::DeploysState::new(
         db.clone(),
         secrets.clone(),
         floor_deploys::DeploysConfig {
             preview_domain: cfg.deploys.preview_domain.clone(),
+            projects_domain: projects_domain.clone(),
             scheme: cfg.deploys.scheme.clone(),
             apps_dir: cfg.deploys.apps_dir.clone(),
             releases_dir: cfg.deploys.releases_dir.clone(),
@@ -599,6 +618,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             .smtp_url
             .as_ref()
             .and_then(|u| settings::listen_addr(u.expose())),
+        projects_domain: projects_domain.as_ref().map(|d| d.as_str().to_owned()),
         metrics_days: cfg.observability.metrics_days,
         media: cfg.media.is_some().then(|| media.clone()),
         ai: ai.clone(),
@@ -663,6 +683,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             notify,
             identity,
             core: CoreState { db, secrets },
+            projects_domain,
             console_dir: cfg.server.console_dir.clone(),
             cors_origins: cfg.server.cors_origins.clone(),
         },
@@ -721,12 +742,14 @@ fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> 
             }),
             check_dns: a.check_dns,
         }),
-        // Every preview hostname is one label under the preview domain: one certificate.
+        // Every preview, and every project's own address, is one label under its domain: one
+        // certificate each.
         wildcards: cfg
             .deploys
             .preview_domain
             .iter()
             .map(|d| format!("*.{}", d.trim_start_matches("*.")))
+            .chain(cfg.projects_domain()?.and_then(|d| d.wildcard()))
             .collect(),
         server_hostname: floor_gateway::domains::hostname_of(&cfg.server.public_url),
         public_ips: g.public_ips.clone(),

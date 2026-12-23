@@ -16,7 +16,9 @@ use floor_core::{Error, Result};
 use floor_devices::control;
 use floor_devices::presence::{self, Change};
 use floor_identity::{IdentityState, keys};
-use floor_mqtt::{AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Refused, Rule, Taking};
+use floor_mqtt::{
+    AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Refused, Rule, Taking, WeakBroker,
+};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
@@ -123,8 +125,9 @@ pub struct BridgeStatus {
     pub last_error: Mutex<Option<String>>,
     /// Devices that sent something since the last flush: (project, hardware_id) → when.
     seen: Mutex<HashMap<(String, String), OffsetDateTime>>,
-    /// The broker, for publishing to devices.
-    client: Mutex<Option<Broker>>,
+    /// The broker, for publishing to devices. Its hooks hold this state, so not the other way
+    /// round too: neither would ever be let go.
+    client: Mutex<WeakBroker>,
     saving: Arc<tokio::sync::Semaphore>,
     /// Device messages dropped because saving was saturated.
     pub dropped: AtomicU64,
@@ -215,16 +218,12 @@ impl BridgeStatus {
 
     /// The broker, once floord started it.
     pub fn broker(&self) -> Option<Broker> {
-        self.client.lock().expect("bridge lock").clone()
+        self.client.lock().expect("bridge lock").upgrade()
     }
 
     /// Close a device's connections (it was revoked or deleted).
     pub fn disconnect(&self, username: &str) -> usize {
-        self.client
-            .lock()
-            .expect("bridge lock")
-            .as_ref()
-            .map_or(0, |b| b.disconnect_username(username))
+        self.broker().map_or(0, |b| b.disconnect_username(username))
     }
 }
 
@@ -608,7 +607,7 @@ async fn flush_seen(s: &RealtimeState) -> Result<()> {
 /// timeouts, and desired config published again at start.
 pub fn spawn(s: RealtimeState, broker: Broker) {
     s.bridge.configured.store(true, Ordering::Relaxed);
-    *s.bridge.client.lock().expect("bridge lock") = Some(broker.clone());
+    *s.bridge.client.lock().expect("bridge lock") = broker.downgrade();
     s.bridge.connected.store(true, Ordering::Relaxed);
     *s.bridge.since.lock().expect("bridge lock") = Some(OffsetDateTime::now_utc());
 

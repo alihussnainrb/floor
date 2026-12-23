@@ -69,9 +69,9 @@ HTTP reaches the backend through Floor's gateway, on a hostname and path the pro
 
 | Piece | What it is |
 |---|---|
-| The `floor` crate | The framework your backend depends on. It comes from Floor's own Cargo registry |
+| The `floor` crate | The framework your backend depends on, `usefloor` on crates.io |
 | The `floor` CLI | Makes backends, runs them while you edit, tests and deploys them, and manages projects |
-| The console | `usefloor.dev`: projects, deployments, devices, logs, tokens |
+| The console | `app.usefloor.dev`: projects, deployments, devices, logs, tokens |
 | The dashboard client | A typed TypeScript client the backend writes for its dashboard, so the two can't drift |
 
 Backends are Rust only. Dashboards and apps talk to them through the generated TypeScript client.

@@ -33,6 +33,7 @@ async fn sessions_only(
     });
     let path = req.uri().path();
     let path = path.strip_prefix("/v1").unwrap_or(path);
+    let path = path.strip_prefix("/admin").unwrap_or(path);
     let guarded = path.starts_with("/users")
         || path.starts_with("/invites")
         || path.starts_with("/access-tokens")
@@ -54,18 +55,18 @@ async fn sessions_only(
         )
     {
         return Error::forbidden(
-            "access tokens can't change accounts, sign-in or tokens; use the console",
+            "access tokens (what `floor login` saves is one) can't change accounts, roles, \
+             sign-in clients or tokens; use the console",
         )
         .into_response();
     }
     next.run(req).await
 }
 
-/// Routes for platform operators. floord wraps these in `require_operator`.
-pub fn operator_router(state: IdentityState) -> Router {
+/// Accounts, teams, early access, feature requests, sign-in limits and the super users
+/// themselves: super users only (`/v1/admin`).
+pub fn admin_router(state: IdentityState) -> Router {
     Router::new()
-        .route("/auth/me", get(me))
-        .route("/auth/logout", post(logout))
         .route("/orgs", get(list_orgs).post(create_org))
         .route(
             "/orgs/{slug}",
@@ -84,6 +85,21 @@ pub fn operator_router(state: IdentityState) -> Router {
             get(list_sessions).delete(revoke_sessions),
         )
         .route("/users/{id}/events", get(list_events))
+        .route("/invites", post(invite))
+        .merge(crate::superusers::admin_routes())
+        .merge(crate::early_access::admin_routes(state.hosted))
+        .layer(axum::middleware::from_fn(sessions_only))
+        .with_state(state.clone())
+        .merge(crate::feature_requests::admin_router(state.clone()))
+        .merge(crate::limiter::admin_router(state))
+}
+
+/// The caller's own account and tokens, their team, and projects' roles and clients: customers
+/// and super users.
+pub fn operator_router(state: IdentityState) -> Router {
+    Router::new()
+        .route("/auth/me", get(me))
+        .route("/auth/logout", post(logout))
         .route(
             "/access-tokens",
             get(list_access_tokens).post(create_access_token),
@@ -92,7 +108,6 @@ pub fn operator_router(state: IdentityState) -> Router {
             "/access-tokens/{id}",
             axum::routing::delete(revoke_access_token),
         )
-        .route("/invites", post(invite))
         .route("/projects/{slug}/roles", get(list_roles).put(set_role_defs))
         .route(
             "/projects/{slug}/clients",
@@ -107,12 +122,8 @@ pub fn operator_router(state: IdentityState) -> Router {
             post(rotate_client_secret),
         )
         .merge(crate::signin::operator_routes())
-        .merge(crate::superusers::admin_routes())
-        .merge(crate::early_access::operator_routes(state.hosted))
         .layer(axum::middleware::from_fn(sessions_only))
         .with_state(state.clone())
-        .merge(crate::feature_requests::operator_router(state.clone()))
-        .merge(crate::limiter::operator_router(state.clone()))
         .merge(crate::team::router(state.clone()).layer(axum::middleware::from_fn(sessions_only)))
         .merge(crate::cli_login::router(state.clone()))
         .merge(crate::ai_tools::router(state))

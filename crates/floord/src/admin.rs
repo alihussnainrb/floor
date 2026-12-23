@@ -19,7 +19,7 @@ use crate::settings::SettingsState;
 
 pub fn router(state: SettingsState) -> Router {
     Router::new()
-        .route("/admin/summary", get(summary))
+        .route("/summary", get(summary))
         .with_state(state)
 }
 

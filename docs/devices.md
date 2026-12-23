@@ -266,8 +266,8 @@ over the realtime hub.
   are counted on one line.
 
 The API is under `/v1/projects/{slug}/`: `certificate-authorities`, `enrollment-groups`,
-`quarantine`, `enrollments`, plus `POST /v1/devices/{id}/admit` (`{ "group_id" }`) and
-`POST /v1/devices/{id}/reject` (`{ "reason" }`). Claim codes for a group:
+`quarantine`, `enrollments`, plus `POST /v1/admin/devices/{id}/admit` (`{ "group_id" }`) and
+`POST /v1/admin/devices/{id}/reject` (`{ "reason" }`). Claim codes for a group:
 `POST /v1/projects/{slug}/claim-codes` with `group_id`.
 
 ## Organizations

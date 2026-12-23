@@ -51,7 +51,7 @@ them, then dropped: floord makes its own from what it stored):
 ```bash
 tar -cf floor.tar -C dist .
 curl -fsS -X PUT --data-binary @floor.tar -H "Authorization: Bearer $FLOOR_TOKEN" \
-  "https://usefloor.dev/packages/binaries/floor/0.2.0?description=The%20floor%20command-line%20tool"
+  "https://app.usefloor.dev/packages/binaries/floor/0.2.0?description=The%20floor%20command-line%20tool"
 ```
 
 The floor CLI's `cli-release` workflow does that on every `cli-v*` tag, with no secret: it
@@ -83,10 +83,10 @@ console's CLI releases page) makes `latest` skip it; it still downloads by versi
 | `GET /packages/binaries/{name}/{version}/{file}` | anyone | A file; `SHA256SUMS` lists them all |
 | `PUT /packages/binaries/{name}/{version}` | operators, trusted publishers | Publish: a tar of the version's files |
 | `GET /install.sh`, `GET /install.ps1` | anyone | The floor CLI's installers |
-| `GET /v1/packages` | operators | Every program, for the console |
-| `GET /v1/packages/binaries/{name}` | operators | A program's versions and install lines |
-| `POST /v1/packages/binaries/{name}/versions/{version}/yank` | operators | `{"yanked": true}` |
-| `DELETE /v1/packages/binaries/{name}` | operators | Remove a program, every version and file |
+| `GET /v1/admin/packages` | operators | Every program, for the console |
+| `GET /v1/admin/packages/binaries/{name}` | operators | A program's versions and install lines |
+| `POST /v1/admin/packages/binaries/{name}/versions/{version}/yank` | operators | `{"yanked": true}` |
+| `DELETE /v1/admin/packages/binaries/{name}` | operators | Remove a program, every version and file |
 
 Publishing with an access token takes one that may publish packages: Publish CLI releases in the
 console, or `floor tokens create "cli release" --area packages:write`.

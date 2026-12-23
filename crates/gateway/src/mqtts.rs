@@ -1,5 +1,6 @@
 //! MQTT over TLS: devices connect to `<mqtt hostname>:8883`; the gateway ends TLS with that
-//! hostname's certificate and passes the bytes to the broker's plain listener. Only hostnames
+//! hostname's certificate and passes the bytes to the broker's plain listener. Only Floor's own
+//! hostname (where devices claim themselves, and SDKs connect unless told otherwise) and those
 //! with an `mqtt` route are accepted. With `mqtt_proxy_protocol`, a PROXY protocol v2 header
 //! tells the broker the device's real address.
 
@@ -67,7 +68,8 @@ async fn connection(
         .server_name()
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
-    if !state.table().is_mqtt_host(&host) {
+    let floors = state.config.server_hostname.as_ref() == Some(&host);
+    if !floors && !state.table().is_mqtt_host(&host) {
         let _ = tls.shutdown().await;
         anyhow::bail!("{host:?} is not an MQTT hostname");
     }

@@ -21,11 +21,23 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::{DataState, backups, blob, caches, databases, ingest, kv};
 
-/// Operator routes; floord wraps them in `require_operator`.
-pub fn operator_router(state: DataState) -> Router {
+/// The servers themselves, across projects: super users only (`/v1/admin`).
+pub fn admin_router(state: DataState) -> Router {
     Router::new()
         .route("/databases", get(database_server))
         .route("/caches", get(cache_server))
+        .route("/backups", get(backup_status).post(start_backup))
+        .route("/backups/drills", post(report_drill))
+        .route("/ingest", get(all_ingest))
+        .route("/kv", get(kv_namespaces))
+        .route("/blobs", get(blob_store))
+        .route("/blobs/scan", post(blob_scan))
+        .with_state(state)
+}
+
+/// Operator routes; floord wraps them in `require_operator`.
+pub fn operator_router(state: DataState) -> Router {
+    Router::new()
         .route(
             "/projects/{slug}/database",
             get(get_database)
@@ -45,12 +57,6 @@ pub fn operator_router(state: DataState) -> Router {
             "/projects/{slug}/cache/rotate-password",
             post(rotate_cache_password),
         )
-        .route("/backups", get(backup_status).post(start_backup))
-        .route("/backups/drills", post(report_drill))
-        .route("/ingest", get(all_ingest))
-        .route("/kv", get(kv_namespaces))
-        .route("/blobs", get(blob_store))
-        .route("/blobs/scan", post(blob_scan))
         .route(
             "/projects/{slug}/blob-rules",
             get(get_blob_rules).put(set_blob_rules),

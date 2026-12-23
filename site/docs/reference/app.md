@@ -113,7 +113,7 @@ pub fn cron<H: TickHandler>(
 )
 ```
 
-A cron schedule (`0 2 * * *`), read in `timezone` (Asia/Karachi when `None`). Its runs come as
+A cron schedule (`0 2 * * *`), read in `timezone` (the project's when `None`). Its runs come as
 jobs, so one that falls during a deploy runs on the new version. `#[cron("…")]` calls it.
 
 ### `app.device`
@@ -372,6 +372,7 @@ gate --ts web/src/floor.gen.ts --zod web/src/floor.zod.ts --openapi web/openapi.
 | `FLOOR_DB_POOL` | the database pool's size; default 4 |
 | `FLOOR_MIGRATE` | `1` applies `db/migrations` at start (`floor dev` sets it; a deploy migrates as a step of its own) |
 | `FLOOR_LOG` | the log filter; default `info,sqlx=warn` |
+| `FLOOR_LOG_FORMAT` | `text` or `json`; by default text in a terminal and JSON on a server |
 | `FLOOR_PROJECT` | the project's slug when there is no link (default `local`); with a link, Floor names the project |
 
 On Floor and under `floor dev`, these are set for you.

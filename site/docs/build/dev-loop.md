@@ -50,7 +50,7 @@ With none of the last three, the route is `signed_in`. Path parameters come as `
 | Flag | Writes |
 |---|---|
 | `--every 30s` | A tick (`ms`, `s`, `m`, `h`) |
-| `--cron "0 2 * * *"` | A schedule in Asia/Karachi; also `@hourly`, `@daily` |
+| `--cron "0 2 * * *"` | A schedule in the project's time zone; also `@hourly`, `@daily` |
 | `--queue receipts` | A handler for a queue's jobs; `--concurrency n` (default 1) |
 
 **`floor new mqtt <name>`** writes `on/mqtt/<name>.rs`, with `--filter` (default `+/events`).
@@ -65,7 +65,7 @@ floor dev --project sac-dev
 
 ```text
 floor dev: gate for sac-dev
-  link      wss://usefloor.dev/v1/link
+  link      wss://app.usefloor.dev/v1/link
   http      http://127.0.0.1:3000
   database  127.0.0.1:5432/gate_dev
   client    web/src/floor.gen.ts
@@ -115,7 +115,7 @@ On the gate, a change to what a route answers took 3.2 to 3.4 seconds from savin
 `floor dev` asks floord for a link token for `dev:<this machine>`, then runs the backend with it.
 
 - **floord on this machine** (an endpoint on `127.0.0.1` or `localhost`): the backend connects to floord's link directly.
-- **floord elsewhere:** over a WebSocket to its API, `wss://usefloor.dev/v1/link`.
+- **floord elsewhere:** over a WebSocket to its API, `wss://app.usefloor.dev/v1/link`.
 
 Either way the backend is live for that project: it gets its MQTT messages, device events, ticks and jobs, and its `cx` calls act on that project's data.
 

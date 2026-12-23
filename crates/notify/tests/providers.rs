@@ -102,6 +102,7 @@ fn app(db: PgPool, notify: NotifyState) -> Router {
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
     let v1 = floor_core::http::router(CoreState { db, secrets })
+        .nest("/admin", floor_notify::http::admin_router(notify.clone()))
         .merge(floor_notify::http::operator_router(notify))
         .layer(axum::middleware::from_fn_with_state(
             identity,
@@ -275,7 +276,7 @@ async fn providers_send_email_and_sms(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/v1/messages/{}", m["id"].as_str().unwrap()),
+        &format!("/v1/admin/messages/{}", m["id"].as_str().unwrap()),
         json!(null),
     )
     .await;

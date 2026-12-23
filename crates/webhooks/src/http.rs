@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{WebhooksState, deliver, endpoints};
 
 /// Operator routes across projects; floord wraps them in `require_operator`.
-pub fn operator_router(state: WebhooksState) -> Router {
+pub fn admin_router(state: WebhooksState) -> Router {
     Router::new()
         .route("/webhooks", get(all_endpoints))
         .route("/webhooks/deliveries", get(all_deliveries))

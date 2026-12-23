@@ -155,7 +155,7 @@ make_admin() {
     token="$(sed -n 's/^FLOORD_SECURITY__ADMIN_TOKEN=//p' /etc/floor/floord.env)"
     body="{\"email\": $(json_str "$admin_email"), \"name\": $(json_str "$name"), \"org\": \"floor\", \"team_role\": \"owner\", \"password\": $(json_str "$admin_password")}"
     answer="$(mktemp)"
-    code="$(printf '%s' "$body" | curl -s -o "$answer" -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/users \
+    code="$(printf '%s' "$body" | curl -s -o "$answer" -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/admin/users \
         -H "authorization: Bearer $token" -H 'content-type: application/json' --data-binary @- || true)"
     host="$(sed -n -E 's#^public_url = "(https?://[^"]+)".*#\1#p' /etc/floor/floord.toml | head -n 1)"
     case "$code" in
@@ -465,7 +465,7 @@ if [ -x /usr/local/bin/floord ]; then
     # floord's own hostname is a gateway route to floord (the console, the API, sign-in): with it,
     # the gateway asks Let's Encrypt for its certificate. Already there: 409, nothing changes.
     admin_token="$(sed -n 's/^FLOORD_SECURITY__ADMIN_TOKEN=//p' /etc/floor/floord.env)"
-    code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/gateway/routes \
+    code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/admin/domains/routes \
         -H "authorization: Bearer $admin_token" -H 'content-type: application/json' \
         -d "{\"hostname\": \"$floor_host\", \"kind\": \"floor\"}" || true)"
     case "$code" in
@@ -474,7 +474,7 @@ if [ -x /usr/local/bin/floord ]; then
         *) echo "couldn't make the gateway route for $floor_host (HTTP $code): floor gateway add $floor_host --kind floor" ;;
     esac
     if [ -n "$admin_host" ]; then
-        code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/gateway/routes \
+        code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/admin/domains/routes \
             -H "authorization: Bearer $admin_token" -H 'content-type: application/json' \
             -d "{\"hostname\": \"$admin_host\", \"kind\": \"floor\"}" || true)"
         case "$code" in
@@ -484,7 +484,7 @@ if [ -x /usr/local/bin/floord ]; then
         esac
     fi
     # The files hostname: Garage's S3 API, for signed uploads and downloads.
-    code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/gateway/routes \
+    code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/admin/domains/routes \
         -H "authorization: Bearer $admin_token" -H 'content-type: application/json' \
         -d "{\"hostname\": \"$files_host\", \"kind\": \"upstream\", \"upstreams\": [\"http://127.0.0.1:3900\"], \"note\": \"Garage: the projects' files\"}" || true)"
     case "$code" in

@@ -69,7 +69,7 @@ fn level_word(msg: &str) -> Option<&'static str> {
         .filter(|w| !w.is_empty())
         .take(40)
         .find_map(|w| match w.to_ascii_lowercase().as_str() {
-            "error" | "fatal" | "panic" | "critical" => Some("error"),
+            "error" | "fatal" | "panic" | "panicked" | "critical" => Some("error"),
             "warn" | "warning" => Some("warn"),
             "info" | "notice" | "log" => Some("info"),
             "debug" | "trace" => Some("debug"),

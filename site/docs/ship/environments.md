@@ -16,7 +16,7 @@ An environment is a project of its own under the main one: `sac-staging` for `sa
 
 Nothing in it touches production. A backend reads which one it runs in from `FLOOR_ENVIRONMENT` (`production`, `staging`) and `FLOOR_PROJECT` (`sac-staging`), or from `cx.project()`.
 
-Each environment is linked to one branch, and a push to that branch deploys it. A branch deploys one environment only. Its addresses are made with it: each of the project's addresses as `<environment>.<address>`, so `access-control.example.com/api` serves at `staging.access-control.example.com/api`. `floor.toml` keeps naming production's addresses; Floor points each target at the environment's own.
+Each environment is linked to one branch, and a push to that branch deploys it. A branch deploys one environment only. Its addresses are made with it: each of the project's addresses as `<environment>.<address>`, so `access-control.example.com/api` serves at `staging.access-control.example.com/api`. The address Floor gives a project has one beside it for each environment (`sac-staging.<domain>` for `sac.<domain>`), and needs no DNS from you. `floor.toml` keeps naming production's addresses; Floor points each target at the environment's own.
 
 An environment runs only what it deploys. Delete one you don't need from Settings › Environments (delete its database and cache first).
 
@@ -34,7 +34,7 @@ This makes the project `sac-staging`, with `staging.` in front of each of `sac`'
 
 ## 2. Point DNS at Floor
 
-Add a DNS record for each new address (`staging.access-control.example.com`) pointing at Floor's server, like production's. The gateway gets the certificates itself once the name resolves.
+Skip this if the project uses only the address Floor gave it. Otherwise, add a DNS record for each new address (`staging.access-control.example.com`) pointing at Floor's server, like production's. The gateway gets the certificates itself once the name resolves.
 
 ## 3. Link the branch
 

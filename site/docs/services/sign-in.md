@@ -33,7 +33,7 @@ Every method is off until the project turns it on, in the console under the proj
 
 **Auth › Keys and URLs** shows what the app needs:
 
-- **The Auth URL,** `https://usefloor.dev/auth/v1/sac`. A product's own hostname answers the same paths too (`https://sac.example.com/auth/v1/sac/…`), so a dashboard deployed on Floor signs in on its own origin.
+- **The Auth URL,** `https://app.usefloor.dev/auth/v1/sac`. A product's own hostname answers the same paths too (`https://sac.example.com/auth/v1/sac/…`), so a dashboard deployed on Floor signs in on its own origin.
 - **The publishable key,** `pk_sac_…`. It is safe in a browser or a phone app: it names the project and opens nothing by itself. Rolling it stops the old one at once.
 - **Redirect URLs:** where links in emails (confirm, reset, invite, magic link) may send people back to. A URL ending in `*` allows anything under it. Anything else is refused. They must be https, except `http://localhost` and `127.0.0.1` for development, or an app's own scheme (`myapp://`).
 
@@ -80,8 +80,10 @@ if (link?.type === 'invite') await auth.acceptInvite({ token: link.token, passwo
 // A magic link or a confirm link has signed them in already: `session`.
 ```
 
+Each link works once. `handleLink` takes a used one out of the address bar, so a reload is safe; if it throws, say so and offer to send another.
+
 - **The session** is kept in `localStorage` (pass `storage` for something else, such as a phone app's store) and followed across tabs. `auth.accessToken()` refreshes it a minute before it runs out.
-- **Refresh tokens rotate.** Each refresh returns a new one, and using an old one again ends the session.
+- **Refresh tokens rotate.** Each refresh returns a new one, and using an old one again ends the session. (Within 30 seconds it gets the same answer again, for two tabs refreshing together or an answer lost on a bad connection.)
 - **`auth.onChange(session => …)`** hears every sign-in, refresh and sign-out; `auth.user()` and `auth.updateUser({ name, password, currentPassword })` read and change the signed-in person.
 - **Signing out:** `auth.signOut()` ends this session; `auth.signOut({ scope: 'all' })` ends every one of theirs.
 - **Refusals** are `FloorError`s: a wrong password is a 401, too many tries a 429, a method that's off a 403.
@@ -125,7 +127,7 @@ if (link?.type === 'org_invite') await auth.acceptOrgInvitation({ token: link.to
 
 A session works in one organization at a time; a new sign-in starts in the one the person used last. Its token carries `org` (the slug), `org_id`, `org_role` and `org_permissions`, and a project that requires an organization marks a token without one `"pending": "choose_org"` (`auth.needsOrg()`). Organizations can also verify an email domain, so people who sign in with an address there are invited automatically. The details are in the [auth reference](https://github.com/alihussnainrb/floor/blob/main/docs/auth.md#organizations).
 
-## 5. Decide who may call each route
+## 6. Decide who may call each route
 
 Every route says who may call it, and the backend checks the token before the handler runs:
 
@@ -149,7 +151,7 @@ floor::permissions! {
 
 No token, or one Floor doesn't vouch for, is a 401. A valid token without the permission is a 403. A token for another project, including another environment of the same product, is refused. See [Realtime and permissions](/docs/build/realtime-and-permissions).
 
-## 6. Read the caller in a handler
+## 7. Read the caller in a handler
 
 ```rust
 // api/me.rs  →  GET /api/me
@@ -205,7 +207,7 @@ floor clients create sac sac-reports --name "SAC nightly reports" --kind service
 It trades its id and secret for an access token:
 
 ```bash
-curl -X POST https://usefloor.dev/oauth/token -u sac-reports:$SECRET -d grant_type=client_credentials
+curl -X POST https://app.usefloor.dev/oauth/token -u sac-reports:$SECRET -d grant_type=client_credentials
 ```
 
 - **The token** lasts 15 minutes, has `sub: "client:sac-reports"` and `token_use: "service"`, and is for its project only.
@@ -220,7 +222,7 @@ A Floor backend checks tokens for you. A server that isn't one can check them it
 ```ts
 import { verifyToken } from '@usefloor/floor'
 
-const claims = await verifyToken(token, { issuer: 'https://usefloor.dev', project: 'sac' })
+const claims = await verifyToken(token, { issuer: 'https://app.usefloor.dev', project: 'sac' })
 // claims.sub, claims.roles, claims.org, claims.email, claims.email_verified, claims.token_use
 ```
 

@@ -82,6 +82,34 @@ describe('client', () => {
     expect(f.seen.length).toBe(before)
   })
 
+  test('a job worker finishes what it has and stops at once, also while waiting for a job', async () => {
+    let claims = 0
+    const f = fake(async (req) => {
+      if (!req.url.endsWith('/claim')) return json({ id: 'j1', state: 'done' })
+      claims++
+      if (claims === 1) return json([{ id: 'j1', lease_token: 'l1', payload: { n: 1 } }])
+      // A long poll: answers only when the caller gives up.
+      return new Promise<Response>((_, refuse) => req.signal.addEventListener('abort', () => refuse(req.signal.reason)))
+    })
+    const floor = new Floor({ url: 'https://floor.test', project: 'sl', token: 'tok', fetch: f.fetch })
+    const stop = new AbortController()
+    const errors: unknown[] = []
+    const seen: number[] = []
+    const work = floor.jobs.work<{ n: number }>(
+      'mail',
+      async ({ n }) => {
+        stop.abort()
+        await new Promise((r) => setTimeout(r, 20))
+        seen.push(n)
+      },
+      { concurrency: 2, signal: stop.signal, onError: (e) => errors.push(e) },
+    )
+    await work
+    expect(seen).toEqual([1])
+    expect(f.seen.at(-1)!.url).toEndWith('/jobs/j1/complete')
+    expect(errors).toEqual([])
+  })
+
   test('blob uploads send the signed headers only', async () => {
     const f = fake(async (req) => {
       if (req.url.endsWith('/blobs/upload-url')) {
@@ -96,6 +124,8 @@ describe('client', () => {
     expect(await f.seen[0].json()).toMatchObject({ key: 'a.png', size: 3 })
     await floor.blobs.upload('b.bin', new Uint8Array(10))
     expect(await f.seen[2].json()).toMatchObject({ size: 10 })
+    await floor.blobs.downloadUrl('a.png', { filename: 'Gate 1.png' })
+    expect(await f.seen[4].json()).toEqual({ key: 'a.png', filename: 'Gate 1.png' })
   })
 
   test('workers.invoke hands back the worker’s errors, throws Floor’s', async () => {

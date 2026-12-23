@@ -161,3 +161,27 @@ pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// Who in `project`'s team should hear about something there: the person who did it
+/// (`actor`, as [`Principal::actor`](crate::auth::Principal::actor) writes it) while they're
+/// still in the team, else its owners (at most 5). Nobody, for a project without a team.
+pub async fn emails_to_tell(db: &PgPool, project: &str, actor: &str) -> Result<Vec<String>> {
+    // "maya@example.com", or "maya@example.com (token 01a29b6d)" from the CLI.
+    let who = actor.split(' ').next().unwrap_or_default();
+    let team: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT u.email, u.email = $2
+           FROM identity.users u JOIN core.projects p ON p.org_id = u.org_id
+          WHERE p.slug = $1 AND u.status = 'active' AND (u.email = $2 OR u.team_role = 'owner')
+          ORDER BY u.email = $2 DESC, u.created_at LIMIT 5",
+    )
+    .bind(project)
+    .bind(who)
+    .fetch_all(db)
+    .await?;
+    let started_it = team.iter().any(|(_, them)| *them);
+    Ok(team
+        .into_iter()
+        .filter(|(_, them)| *them || !started_it)
+        .map(|(email, _)| email)
+        .collect())
+}

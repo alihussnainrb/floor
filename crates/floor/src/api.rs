@@ -28,6 +28,9 @@ pub struct Project {
     /// The team (organization slug) it belongs to.
     #[serde(default)]
     pub org: Option<String>,
+    /// IANA zone its schedules and its days are read in, e.g. `Europe/Berlin`.
+    #[serde(default = "utc")]
+    pub timezone: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -44,6 +47,10 @@ pub struct CreateProject {
 
 fn production() -> String {
     "production".into()
+}
+
+fn utc() -> String {
+    "UTC".into()
 }
 
 /// A new environment of a project: a project of its own, `<project>-<name>`, with its own data.
@@ -66,6 +73,9 @@ pub struct UpdateProject {
     /// `#rrggbb`, or `""` to go back to the colour picked from the slug.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// IANA zone, e.g. `Europe/Berlin`. Schedules that name no zone move to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
 }
 
 /// A value apps read while they run. A secret one is write-only over the API (only Floor
@@ -3071,8 +3081,11 @@ pub struct CronEntry {
     pub name: String,
     /// Five-field cron (`*/5 * * * *`, `15 2 * * *`) or `@hourly` / `@daily`.
     pub schedule: String,
-    /// IANA zone the schedule is read in, e.g. `Asia/Karachi`.
+    /// IANA zone the schedule is read in, e.g. `Europe/Berlin`.
     pub timezone: String,
+    /// That is the project's zone (it names none of its own), and changes with it.
+    #[serde(default)]
+    pub follows_project: bool,
     /// The queue each run's job goes to.
     pub queue: String,
     pub payload: serde_json::Value,
@@ -3089,7 +3102,7 @@ pub struct CronEntry {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PutCron {
     pub schedule: String,
-    /// Default `Asia/Karachi`.
+    /// IANA zone; left out, the project's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
     pub queue: String,
@@ -3995,8 +4008,11 @@ pub struct Alert {
 pub struct AlertsOverview {
     /// Pending and firing, worst first.
     pub active: Vec<Alert>,
-    /// Resolved in the last 24 hours, newest first.
+    /// Resolved in the last 24 hours, the newest 50 first.
     pub recent: Vec<Alert>,
+    /// How many resolved in the last 24 hours in all.
+    #[serde(default)]
+    pub recent_total: i64,
     pub rules: Vec<AlertRule>,
     /// Who the ops messages go to, e.g. `SMS +92 333 5550188`, `email ops@example.com`.
     pub recipients: Vec<String>,
@@ -4071,6 +4087,10 @@ pub struct ConsoleConfig {
     pub admin_url: Option<String>,
     /// Floor's own hosted service (`[server] hosted`): early access is shown only there.
     pub hosted: bool,
+    /// Where projects get addresses of their own, `<project>.<domain>`
+    /// (`deploys.projects_domain`); none: they start without one.
+    #[serde(default)]
+    pub projects_domain: Option<String>,
 }
 
 // --- feature requests -----------------------------------------------------------------------
@@ -4114,7 +4134,7 @@ pub struct SetFeatureRequest {
 
 // --- rate limits ----------------------------------------------------------------------------
 
-/// One throttled key, as the admin panel lists it (`/v1/limits`).
+/// One throttled key, as the admin panel lists it (`/v1/admin/limits`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RateLimit {
     /// `ip:…`, an email, `ask:…`, `feature:…`, `link:…` or `cli-code:…`.
@@ -4156,7 +4176,8 @@ pub enum DeployEnvironment {
 pub struct DeployTargetSpec {
     pub name: String,
     pub kind: Option<DeployKind>,
-    /// Production hostname: one of the project's. Previews get their own.
+    /// Where production answers: one of the project's hostnames, and for an app a path under it
+    /// (`gates.example.com/api`). `/api` alone, or nothing, is the project's own address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
     /// Sites: answer unknown paths with index.html (client-side routing).
@@ -4506,6 +4527,7 @@ mod tests {
             parent: None,
             environment: "production".into(),
             org: None,
+            timezone: "UTC".into(),
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,
         };
@@ -4525,7 +4547,7 @@ pub enum PackageRegistry {
     Binaries,
 }
 
-/// A program Floor serves (`GET /v1/packages`).
+/// A program Floor serves (`GET /v1/admin/packages`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Package {
     pub registry: PackageRegistry,
@@ -4563,7 +4585,7 @@ pub struct PackageFile {
     pub sha256: String,
 }
 
-/// A package with every version, newest first (`GET /v1/packages/{registry}/{name}`).
+/// A package with every version, newest first (`GET /v1/admin/packages/{registry}/{name}`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackageDetail {
     pub package: Package,
@@ -4572,7 +4594,7 @@ pub struct PackageDetail {
     pub install: String,
 }
 
-/// `POST /v1/packages/{registry}/{name}/versions/{version}/yank`: yanked versions stay
+/// `POST /v1/admin/packages/{registry}/{name}/versions/{version}/yank`: yanked versions stay
 /// downloadable by name, but the installers no longer pick them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetYanked {

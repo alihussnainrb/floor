@@ -10,15 +10,15 @@ use floor::api::{
 use reqwest::Method;
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
 pub enum JobsCmd {
     /// Every queue with jobs (or one project's).
     Queues {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// Add a job.
     Enqueue {
@@ -45,19 +45,12 @@ pub enum JobsCmd {
         #[arg(long, default_value_t = 50)]
         limit: i64,
     },
-    Show {
-        project: String,
-        id: String,
-    },
+    /// One job: its payload, attempts and last error.
+    Show { project: String, id: String },
     /// Put a failed job back in its queue with fresh attempts.
-    Retry {
-        project: String,
-        id: String,
-    },
-    Delete {
-        project: String,
-        id: String,
-    },
+    Retry { project: String, id: String },
+    /// Remove a job from its queue.
+    Delete { project: String, id: String },
     /// Act as a worker: claim jobs, print them, complete them. Stop with Ctrl-C.
     Work {
         project: String,
@@ -75,44 +68,35 @@ pub enum JobsCmd {
 pub enum CronCmd {
     /// Every schedule and Floor's own tasks (or one project's schedules).
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// Create or replace a schedule that enqueues a job each time it fires.
     Set {
         project: String,
         name: String,
-        /// Five-field cron in the schedule's time zone, e.g. '*/5 * * * *', '15 2 * * *', @hourly.
+        /// Five-field cron, e.g. '*/5 * * * *', '15 2 * * *', @hourly.
         #[arg(long)]
         schedule: String,
         #[arg(long)]
         queue: String,
         #[arg(long, default_value = "{}")]
         payload: String,
-        /// IANA zone (default Asia/Karachi).
+        /// IANA zone, e.g. Europe/Berlin (default: the project's).
         #[arg(long)]
         timezone: Option<String>,
         /// Save it paused.
         #[arg(long)]
         paused: bool,
     },
-    Pause {
-        project: String,
-        name: String,
-    },
-    Resume {
-        project: String,
-        name: String,
-    },
+    /// Stop a schedule from firing, and keep it.
+    Pause { project: String, name: String },
+    /// Let a paused schedule fire again.
+    Resume { project: String, name: String },
     /// Enqueue its job now, without changing the schedule.
-    Run {
-        project: String,
-        name: String,
-    },
-    Delete {
-        project: String,
-        name: String,
-    },
+    Run { project: String, name: String },
+    /// Remove a schedule. Jobs it already queued stay.
+    Delete { project: String, name: String },
 }
 
 fn when(t: Option<time::OffsetDateTime>) -> String {
@@ -152,10 +136,9 @@ fn payload(s: &str) -> anyhow::Result<serde_json::Value> {
 pub async fn jobs(client: &Client, cmd: JobsCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         JobsCmd::Queues { project } => {
-            let list: Vec<QueueStats> = match &project {
-                Some(p) => client.get(&format!("/v1/projects/{p}/queues")).await?,
-                None => client.get("/v1/queues").await?,
-            };
+            let list: Vec<QueueStats> = client
+                .rows(project.slug(), "/v1/admin/queues", "queues")
+                .await?;
             if json {
                 return print_json(&list);
             }
@@ -358,20 +341,30 @@ pub async fn cron(client: &Client, cmd: CronCmd, json: bool) -> anyhow::Result<(
     let path = |p: &str, n: &str| format!("/v1/projects/{p}/cron/{n}");
     match cmd {
         CronCmd::List { project } => {
-            let (entries, platform) = match &project {
-                Some(p) => (
-                    client
-                        .get::<Vec<CronEntry>>(&format!("/v1/projects/{p}/cron"))
-                        .await?,
-                    vec![],
-                ),
-                None => {
-                    let o: CronOverview = client.get("/v1/cron").await?;
+            let all: Option<CronOverview> = match project.slug() {
+                Some(_) => None,
+                None => client.wide("/v1/admin/cron").await?,
+            };
+            let (entries, platform) = match all {
+                Some(o) => {
                     if json {
                         return print_json(&o);
                     }
                     (o.entries, o.platform)
                 }
+                // Floor's own tasks are its super admins' business.
+                None => (
+                    match project.slug() {
+                        Some(p) => client.get(&format!("/v1/projects/{p}/cron")).await?,
+                        None => client
+                            .each_project::<Vec<CronEntry>>("cron")
+                            .await?
+                            .into_iter()
+                            .flatten()
+                            .collect(),
+                    },
+                    vec![],
+                ),
             };
             if json {
                 return print_json(&entries);
@@ -454,7 +447,7 @@ pub async fn cron(client: &Client, cmd: CronCmd, json: bool) -> anyhow::Result<(
                     &path(project, name),
                     &PutCron {
                         schedule: c.schedule,
-                        timezone: Some(c.timezone),
+                        timezone: (!c.follows_project).then_some(c.timezone),
                         queue: c.queue,
                         payload: c.payload,
                         enabled,

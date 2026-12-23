@@ -9,6 +9,7 @@ use crate::link::{Call, Reply, Trigger, User};
 use bytes::Bytes;
 use http::{HeaderMap, Method};
 use sha2::{Digest, Sha256};
+use tracing::{Instrument, Span};
 
 use crate::Error;
 use crate::app::{App, Auth};
@@ -160,14 +161,33 @@ impl Runtime {
         }
         let started = Instant::now();
         let m = method.clone();
-        let r = self.route_http(method, path, query, headers, body).await;
-        tracing::info!(
-            target: "floor::request",
-            "{m} {path} {} {:.1} ms",
+        let request_id = crate::hooks::request_id(&headers);
+        let r = self
+            .route_http(method, path, query, headers, body, &request_id)
+            .await;
+        crate::logs::request(
+            &request_id,
+            &m,
+            path,
+            self.route_of(&m, path),
             r.status,
-            started.elapsed().as_secs_f64() * 1000.0
+            started.elapsed().as_secs_f64() * 1000.0,
         );
-        r
+        if r.headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("x-request-id"))
+        {
+            r
+        } else {
+            r.header("x-request-id", &request_id)
+        }
+    }
+
+    /// The route that serves a path, as it was declared (`/api/gates/{id}`).
+    fn route_of(&self, method: &Method, path: &str) -> Option<&'static str> {
+        let m = self.router.at(path).ok()?;
+        let i = self.endpoints[*m.value].get(method)?;
+        Some(self.app.routes[*i].path)
     }
 
     async fn route_http(
@@ -177,6 +197,7 @@ impl Runtime {
         query: &str,
         headers: HeaderMap,
         body: Bytes,
+        request_id: &str,
     ) -> Response {
         let Ok(m) = self.router.at(path) else {
             return Error::not_found("no such route").into_response();
@@ -202,7 +223,6 @@ impl Runtime {
             return body_too_large(route.limits.body());
         }
 
-        let request_id = crate::hooks::request_id(&headers);
         let started = Instant::now();
         // A refusal (who's calling, or whether they may) still goes through audit and the
         // after-hooks: they're what a security log wants most.
@@ -217,7 +237,8 @@ impl Runtime {
                 .err()
         });
 
-        let cx = self.cx_in(user, request_id.clone());
+        let span = crate::logs::request_span(request_id, &method, route.path);
+        let cx = self.cx_in(user, request_id.to_owned());
         let before: Vec<crate::hooks::BeforeFn> = self
             .app
             .before
@@ -270,17 +291,19 @@ impl Runtime {
         };
         // On its own task, so a panic is a 500, not the backend gone; past its time, a 504.
         let limit = route.limits.timeout();
-        let task = tokio::spawn(fut);
+        let task = tokio::spawn(fut.instrument(span.clone()));
         let abort = task.abort_handle();
         let r = match tokio::time::timeout(limit, task).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
-                tracing::error!(path, error = %e, "a handler panicked");
+                span.in_scope(|| tracing::error!(path, error = %e, "a handler panicked"));
                 Error::Internal(anyhow::anyhow!("handler panicked")).into_response()
             }
             Err(_) => {
                 abort.abort();
-                tracing::warn!(path, "a handler took longer than {} ms", limit.as_millis());
+                span.in_scope(|| {
+                    tracing::warn!(path, "a handler took longer than {} ms", limit.as_millis());
+                });
                 Response::json(
                     504,
                     &serde_json::json!({ "error": format!("this took longer than {} s", limit.as_secs()) }),
@@ -306,14 +329,7 @@ impl Runtime {
         {
             self.run_after(cx, info, r.status, started.elapsed(), after);
         }
-        if r.headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("x-request-id"))
-        {
-            r
-        } else {
-            r.header("x-request-id", &request_id)
-        }
+        r
     }
 
     /// `#[after]` hooks, off the request's path; skipped when too many are running.
@@ -374,7 +390,9 @@ impl Runtime {
             {
                 Ok(())
             }
-            (Auth::Can(p), Some(_)) => Err(Error::forbidden(format!("you may not {p}"))),
+            (Auth::Can(p), Some(_)) => {
+                Err(Error::forbidden(format!("you need the {p} permission")))
+            }
         }
     }
 
@@ -465,16 +483,12 @@ impl Runtime {
                 format!("mqtt batch {filter} ({} messages)", messages.len())
             }
         };
-        let r = self.run_trigger(t).await;
-        let ms = started.elapsed().as_secs_f64() * 1000.0;
-        match &r {
-            Ok(()) => tracing::info!(target: "floor::trigger", "{what} ok {ms:.1} ms"),
-            Err(e) => tracing::warn!(target: "floor::trigger", "{what} failed {ms:.1} ms: {e}"),
-        }
+        let r = self.run_trigger(t, crate::logs::trigger_span(&what)).await;
+        crate::logs::trigger(&what, &r, started.elapsed().as_secs_f64() * 1000.0);
         r
     }
 
-    async fn run_trigger(self: &Arc<Self>, t: Trigger) -> Result<(), String> {
+    async fn run_trigger(self: &Arc<Self>, t: Trigger, span: Span) -> Result<(), String> {
         let project = self.shared.project.clone();
         let cx = self.cx(None);
         let fut: BoxFuture<Result<(), String>> = match &t {
@@ -558,10 +572,10 @@ impl Runtime {
                 })
             }
         };
-        match tokio::spawn(fut).await {
+        match tokio::spawn(fut.instrument(span.clone())).await {
             Ok(r) => r,
             Err(e) => {
-                tracing::error!(error = %e, "a trigger handler panicked");
+                span.in_scope(|| tracing::error!(error = %e, "a trigger handler panicked"));
                 Err("the handler panicked".into())
             }
         }

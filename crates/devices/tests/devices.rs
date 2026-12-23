@@ -23,6 +23,10 @@ fn app(db: PgPool) -> Router {
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
     let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN), secrets.clone(), ISSUER);
     floor_core::http::router(CoreState { db, secrets })
+        .nest(
+            "/admin",
+            floor_devices::http::admin_router(identity.clone()),
+        )
         .merge(floor_devices::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -141,7 +145,7 @@ async fn claim_approve_token_revoke(db: PgPool) {
     let (_, queue) = call(
         &app,
         Method::GET,
-        "/devices?status=pending",
+        "/admin/devices?status=pending",
         true,
         json!(null),
     )
@@ -154,7 +158,7 @@ async fn claim_approve_token_revoke(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        &format!("/devices/{id}/approve"),
+        &format!("/admin/devices/{id}/approve"),
         true,
         json!(null),
     )
@@ -182,7 +186,7 @@ async fn claim_approve_token_revoke(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/devices/{id}"),
+        &format!("/admin/devices/{id}"),
         true,
         json!(null),
     )
@@ -292,7 +296,7 @@ async fn claim_approve_token_revoke(db: PgPool) {
     call(
         &app,
         Method::POST,
-        &format!("/devices/{id}/revoke"),
+        &format!("/admin/devices/{id}/revoke"),
         true,
         json!(null),
     )
@@ -552,7 +556,10 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    for path in ["/devices".to_owned(), format!("/devices/{mine}")] {
+    for path in [
+        "/admin/devices".to_owned(),
+        format!("/admin/devices/{mine}"),
+    ] {
         let (status, _) = call_as(&app, Method::GET, &path, &maya, json!(null)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
     }
@@ -596,6 +603,28 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "active");
+
+    // Named by its hardware id, as it is printed on the box, it is the same device.
+    let (status, body) = call_as(
+        &app,
+        Method::GET,
+        "/projects/sl/devices/SL-1",
+        &maya,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], mine.as_str());
+    let (status, body) = call_as(
+        &app,
+        Method::PATCH,
+        "/projects/sl/devices/SL-1",
+        &maya,
+        json!({ "name": "Gate one" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "Gate one");
 
     // Their fleet's online history counts the approved device; another team's is not theirs.
     let (status, body) = call_as(
@@ -642,6 +671,9 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
         ),
         (Method::DELETE, format!("/projects/sl/devices/{theirs}")),
         (Method::GET, format!("/projects/wt/devices/{theirs}")),
+        (Method::GET, "/projects/sl/devices/WT-1".to_owned()),
+        (Method::DELETE, "/projects/sl/devices/WT-1".to_owned()),
+        (Method::GET, "/projects/wt/devices/WT-1".to_owned()),
         (
             Method::POST,
             format!("/projects/wt/devices/{theirs}/revoke"),
@@ -653,10 +685,52 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
     let (_, body) = call(
         &app,
         Method::GET,
-        &format!("/devices/{theirs}"),
+        &format!("/admin/devices/{theirs}"),
         true,
         json!(null),
     )
     .await;
     assert_eq!(body["status"], "pending");
+}
+
+/// A device picks its own hardware id when it claims. One that names itself after another's id
+/// must not get what the console sends to that one.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_device_named_after_anothers_id_does_not_stand_in_for_it(db: PgPool) {
+    let app = app(db.clone());
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "sl".into(),
+            name: "Street Lights".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let claim = async |body: Value| {
+        let (status, body) = call(&app, Method::POST, "/devices/claim", false, body).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["device_id"].as_str().unwrap().to_owned()
+    };
+    let real = claim(Sim::new("sl", "SL-1", 21).claim(None)).await;
+    let mut odd = Sim::new("sl", "SL-2", 22).claim(None);
+    odd["hardware_id"] = json!(real);
+    let odd = claim(odd).await;
+
+    let at = |id: &str| format!("/projects/sl/devices/{id}");
+    let ask =
+        async |method: Method, path: String| call(&app, method, &path, true, json!(null)).await;
+    let (_, device) = ask(Method::GET, at(&real)).await;
+    assert_eq!(device["hardware_id"], "SL-1", "{device}");
+    let (status, body) = ask(Method::POST, format!("{}/revoke", at(&real))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(ask(Method::GET, at(&odd)).await.1["status"], "pending");
+    assert_eq!(ask(Method::GET, at(&real)).await.1["status"], "revoked");
+    let (status, _) = ask(Method::DELETE, at(&real)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // Its own id still finds it.
+    let (_, device) = ask(Method::GET, at(&odd)).await;
+    assert_eq!(device["id"], odd.as_str());
+    assert_eq!(device["hardware_id"], real.as_str());
 }

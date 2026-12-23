@@ -10,6 +10,7 @@ import { RailRow, RailSection } from '@/components/layout/Rail'
 import { MapSettingsCard } from '@/components/project/MapSettingsCard'
 import { ColorPicker } from '@/components/project/ColorPicker'
 import { RepoCard } from '@/components/project/RepoCard'
+import { TimeZoneInput } from '@/components/project/TimeZoneInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -25,11 +26,11 @@ import { Field, Input } from '@/components/ui/input'
 import { PageSkeleton } from '@/components/ui/skeleton'
 import { errorMessage, type Project } from '@/lib/api'
 import { projectColor } from '@/lib/colors'
-import { appOrigin } from '@/lib/hosts'
+import { appOrigin, projectAddress } from '@/lib/hosts'
 import { paths } from '@/lib/paths'
 import { useDeleteProject, useProjectData, useSuperAdmin, useUpdateProject } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { formatDate } from '@/lib/utils'
+import { formatDate, timeIn } from '@/lib/utils'
 import { hostnameError, parseHostnames } from '@/lib/validate'
 
 
@@ -90,6 +91,51 @@ function ProjectCard({ project }: { project: Project }) {
             Its mark in the sidebar, the project switcher and All projects.
           </span>
         </div>
+        <ErrorLine error={update.error} />
+      </CardContent>
+    </Card>
+  )
+}
+
+/** Whose midnight and whose 02:00 the project goes by. */
+function TimeZoneCard({ project }: { project: Project }) {
+  const update = useUpdateProject(project.slug)
+  const [zone, setZone] = useState(project.timezone)
+  const now = timeIn(zone.trim())
+  const changed = zone.trim() !== project.timezone
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
+    if (!now || !changed) return
+    await update.mutateAsync({ timezone: zone.trim() }).catch(() => null)
+  }
+
+  return (
+    <Card aria-labelledby="ps-zone">
+      <CardHeader>
+        <CardTitle id="ps-zone">Time zone</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <form onSubmit={save} noValidate>
+          <Field
+            label="Schedules and daily counts use"
+            htmlFor="ps-tz"
+            error={now ? null : 'Pick one from the list, like Europe/Berlin.'}
+            hint={now ? `It's ${now} there now.` : undefined}
+          >
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 max-w-[340px] flex-1">
+                <TimeZoneInput id="ps-tz" value={zone} onChange={setZone} />
+              </div>
+              <Button type="submit" variant="secondary" className="shrink-0" disabled={!changed || !now || update.isPending}>
+                {update.isPending ? 'Saving…' : 'Save'}
+              </Button>
+            </div>
+          </Field>
+        </form>
+        <p className="m-0 text-[14px] text-muted-foreground">
+          A schedule that names a time zone of its own keeps it. The others move with this one.
+        </p>
         <ErrorLine error={update.error} />
       </CardContent>
     </Card>
@@ -178,6 +224,7 @@ function AddressesCard({ project }: { project: Project }) {
   // What to remove stays set while the dialog fades out; `removeOpen` drives it.
   const [removing, setRemoving] = useState<string | null>(null)
   const [removeOpen, setRemoveOpen] = useState(false)
+  const address = projectAddress(project.slug)
   const mqtts = `mqtts://${new URL(appOrigin()).hostname}:8883`
   return (
     <Card aria-labelledby="ps-hosts" className="gap-0 overflow-hidden p-0">
@@ -191,7 +238,15 @@ function AddressesCard({ project }: { project: Project }) {
       </CardHeader>
       {project.hostnames.length === 0 ? (
         <p className="m-0 border-b border-divider px-4 py-4 text-[14px] text-muted-foreground">
-          {superAdmin ? 'None yet. Add the domain this project is served on.' : 'None yet.'}
+          {address ? (
+            <>
+              None yet. Its first deploy goes to <span className="font-mono text-[13px] break-all text-ink">{address}</span>.
+            </>
+          ) : superAdmin ? (
+            'None yet. Add the domain this project is served on.'
+          ) : (
+            'None yet.'
+          )}
         </p>
       ) : (
         <ul className="m-0 flex list-none flex-col p-0">
@@ -325,6 +380,7 @@ export function Settings() {
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           {/* Remounted when the project changes, so its form starts from what's saved. */}
           <ProjectCard key={`${project.slug}:${project.name}`} project={project} />
+          <TimeZoneCard key={`${project.slug}:${project.timezone}`} project={project} />
           <AddressesCard project={project} />
           <RepoCard slug={project.slug} />
           <MapSettingsCard slug={project.slug} />

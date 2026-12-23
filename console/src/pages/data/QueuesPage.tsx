@@ -302,7 +302,13 @@ function Schedules({ slug }: { slug: string }) {
     put.mutate({
       slug: c.project,
       name: c.name,
-      body: { schedule: c.schedule, timezone: c.timezone, queue: c.queue, payload: c.payload, enabled: !c.enabled },
+      body: {
+        schedule: c.schedule,
+        timezone: c.follows_project ? undefined : c.timezone,
+        queue: c.queue,
+        payload: c.payload,
+        enabled: !c.enabled,
+      },
     })
   }
 

@@ -16,9 +16,10 @@ import { Select } from '@/components/ui/select'
 import { type FloorTomlTarget, type GithubFloorToml, type GithubRepository, type Project, api, errorMessage } from '@/lib/api'
 import { projectColor } from '@/lib/colors'
 import { usePaneCrumb } from '@/lib/crumb'
+import { projectAddress } from '@/lib/hosts'
 import { paths } from '@/lib/paths'
 import { useCreateProject, useFloorTeam, useGithubBranches, useGithubFloorToml, useGithubRepositories, useLinkRepo, useProjects } from '@/lib/queries'
-import { formatAgo } from '@/lib/utils'
+import { formatAgo, timeZoneName } from '@/lib/utils'
 import { slugError } from '@/lib/validate'
 
 import { RepoPicker } from './RepoPicker'
@@ -206,11 +207,11 @@ export function NewProject() {
     if (!project) {
       project = await create.mutateAsync({ slug, name: name.trim(), hostnames: [] }).catch(() => null)
       if (!project) return
-      if (color) {
-        // A colour is set after the project exists; failing it only leaves the picked default.
-        await api.updateProject(project.slug, { color }).catch((e: unknown) => setColorError(e))
-        await qc.invalidateQueries({ queryKey: ['projects'] })
-      }
+      // Set after the project exists; failing it only leaves the picked colour and UTC.
+      await api
+        .updateProject(project.slug, { color: color || undefined, timezone: timeZoneName() })
+        .catch((e: unknown) => color && setColorError(e))
+      await qc.invalidateQueries({ queryKey: ['projects'] })
     }
     if (repo) {
       const ok = await link
@@ -229,6 +230,8 @@ export function NewProject() {
   const s = slug || 'short-name'
   const hosts = [...new Set((toml?.targets ?? []).flatMap((t) => (t.hostname ? [t.hostname.split('/')[0]] : [])))]
   const targets = toml?.targets ?? []
+  // Its own on Floor's domain, where this Floor has one: nothing to set up.
+  const address = projectAddress(s)
   const elsewhere = toml?.project && slug !== toml.project
   return (
     <>
@@ -377,7 +380,12 @@ export function NewProject() {
               {targets.map((t) => (
                 <Target key={`${t.kind}-${t.name}`} t={t} />
               ))}
-              {hosts.map((h) => (
+              {address ? (
+                <Gets icon={LinkIcon} name={address}>
+                  Its own address, with its certificate. Nothing to set up.
+                </Gets>
+              ) : null}
+              {hosts.filter((h) => h !== address).map((h) => (
                 <Gets key={h} icon={LinkIcon} name={h}>
                   Needs one DNS record. Floor shows it once the project exists.
                 </Gets>

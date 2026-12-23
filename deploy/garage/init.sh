@@ -26,5 +26,13 @@ garage bucket info floor-dev >/dev/null 2>&1 || garage bucket create floor-dev
 garage key info "$KEY_ID" >/dev/null 2>&1 || garage key import --yes -n floord-dev "$KEY_ID" "$KEY_SECRET"
 garage bucket allow --read --write --owner floor-dev --key "$KEY_ID"
 
+# Browsers upload and download with URLs floord signs, from any origin: as install.sh does.
+cors='<CORSConfiguration><CORSRule><AllowedOrigin>*</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>POST</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>'
+md5=$(printf '%s' "$cors" | openssl dgst -md5 -binary | openssl base64)
+curl -fsS -o /dev/null --aws-sigv4 "aws:amz:garage:s3" --user "$KEY_ID:$KEY_SECRET" \
+  -X PUT "http://127.0.0.1:3900/floor-dev?cors" -H "content-md5: $md5" \
+  -H 'content-type: application/xml' --data-binary "$cors" ||
+  echo "couldn't set the bucket's CORS rule: browsers can't upload until it's set" >&2
+
 echo
 echo "S3 endpoint: http://127.0.0.1:3900 (region: garage, bucket: floor-dev, key: $KEY_ID)"

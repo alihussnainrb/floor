@@ -3,50 +3,68 @@ title: "AI tools (MCP)"
 description: "Connect Claude Code, Codex, Cursor, VS Code, OpenCode and other AI tools to your Floor over MCP: sign in with OAuth or a token, and know what the agent can do."
 ---
 
-Every Floor runs an [MCP](https://modelcontextprotocol.io) server at `/mcp` (Streamable HTTP), so an AI coding tool can work with your Floor directly: read projects, deployments, logs, metrics, devices and the audit log, and - with a read-write token - change things the way you would in the console.
+Every Floor runs an [MCP](https://modelcontextprotocol.io) server at `/mcp` (Streamable HTTP), so an AI coding tool can work with your Floor directly: read your projects, deployments, logs, alerts, devices, releases and queues, search these docs, and - with a read-write token - change things the way you would in the console.
 
 Your endpoint is your Floor's address plus `/mcp`: `https://app.usefloor.dev/mcp` on Floor's hosted service, `https://<your-floor>/mcp` on your own. `floor mcp config` prints the setup for each tool with your endpoint filled in.
 
 ## What the agent can do
 
-Every tool is a call to Floor's own `/v1` API, made in-process with the token you connected. An agent can do exactly what its operator can, and no more: a read-only token stays read-only, and changes land in the audit log under the operator's name (the user agent is `floor-mcp (…)`).
+Every tool is a call to Floor's own `/v1` API, made in-process with the token you connected. An agent can do exactly what you can, and no more: it reaches your team's projects, a read-only token stays read-only, and changes land in the audit log under your name (the user agent is `floor-mcp (…)`).
 
 Curated read tools:
 
 | Tool | What it reads |
 |---|---|
-| `whoami` | the operator and token behind the connection |
+| `whoami` | who you are signed in as, and what you may do |
 | `list_projects`, `get_project` | your projects, or one by slug |
-| `list_deployments`, `get_deployment` | releases deployed to Floor |
-| `list_devices`, `get_device` | devices, their status and releases |
-| `search_logs`, `query_metrics` | logs and metrics |
-| `alerts` | what is firing |
-| `audit_log` | who changed what |
-| `list_releases`, `queues` | firmware releases and job queues |
+| `list_deployments`, `get_deployment` | deployments, and one with its events and build log |
+| `list_devices` | a project's devices, by text, state, organization or firmware, with counts by state and firmware |
+| `get_device` | one device: state, firmware, health, and the configuration it has and should have |
+| `search_logs` | what your apps print, with each request and trigger |
+| `alerts` | what is firing and what resolved in the last 24 hours, by rule |
+| `list_releases` | firmware releases and how their rollouts go |
+| `queues` | job queues: waiting, running and failed jobs |
+| `search_docs`, `read_doc` | these docs |
+
+`alerts`, `queues`, `list_releases`, `list_deployments` and `search_logs` take a `project`; without one they go through each of your projects.
+
+If you run Floor yourself, a super user's token also gets `query_metrics` (PromQL over Floor's metrics) and `audit_log` (who changed what).
+
+Things worth asking once it's connected:
+
+- "Which gateways are offline, and which organization do they belong to?"
+- "Why did last night's deployment fail?"
+- "Show me every request that answered 500 in the last hour, and find the bug in this repository."
+- "How far is the 1.4.2 rollout, and why did it pause?"
 
 One generic tool covers the rest: `call_api` (method, `/v1/…` path, JSON body) - the same API as the console, in the same shape as the [handlers reference](/docs/reference/handlers).
 
 ## Sign in
 
-`/mcp` is for operators and customers of this Floor. Without a working token it answers `401` with `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`: that is how MCP clients find the sign-in.
+`/mcp` is for people with a Floor account. Without a working token it answers `401` with `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`: that is how MCP clients find the sign-in.
 
 ### With OAuth (the tool opens a browser)
 
-1. The tool registers itself at `/oauth/register` (dynamic client registration, RFC 7591; public client, PKCE) and opens `/oauth/authorize?…&resource=<your floor>/mcp`.
-2. Floor's sign-in page appears - sign in there. It shows the name the tool gave itself and the address the sign-in goes back to: continue only if you started this.
-3. The tool gets an access token (`flp_…`) under your account, valid 30 days, read-only unless the tool asked for `floor:write`. It appears in **Settings → Tokens and AI tools**, where you can revoke it.
+1. The tool registers itself at `/oauth/register` (dynamic client registration, RFC 7591; public client, PKCE) and opens `/oauth/authorize?…&resource=<your floor>/mcp` in your browser.
+2. You sign in to the console, and a page asks what to allow. It shows the name the tool gave itself and where the answer goes: continue only if you started this. You choose:
+   - which projects it reaches: all of them, or only some;
+   - **Look only**, or **Look and change** (when the tool asked for `floor:write`);
+   - how long it stays connected: 7, 30 or 90 days.
+3. The tool gets an access token (`flp_…`) for your account, with that reach and that lifetime. It's listed under **AI tools** with every call it made in the last 30 days, and you can disconnect it there.
+
+A team's owners can hold every AI tool to looking only, and get an email when someone connects one: both are under **AI tools**.
 
 Use your Floor's own address (its `[server] public_url`) in the tool's config: the tool compares the resource it asked for with the one Floor names.
 
 ### With a personal access token
 
-Make a token in the console (**Settings → Tokens and AI tools**) or with the CLI:
+Make a token in the console (your menu, **Tokens, the CLI and AI tools**) or with the CLI:
 
 ```bash
 floor tokens create "Claude Code on my laptop" --scope read --days 90
 ```
 
-The secret (`flp_…`) is shown once. A `read` token may only `GET`/`HEAD`; a `write` token may do whatever its operator can, except manage people. Tokens can be limited to areas (deploy writes, logs, ...) and to projects:
+The secret (`flp_…`) is shown once. A `read` token may only `GET`/`HEAD`; a `write` token may do whatever you can, except manage people. Tokens can be limited to areas (deploy writes, logs, ...) and to projects:
 
 ```bash
 floor tokens create "Codex, looking at sac" --area watch --area deploys --project sac

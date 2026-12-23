@@ -29,7 +29,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -487,7 +487,27 @@ pub struct Broker {
     pub(crate) inner: Arc<Inner>,
 }
 
+/// A broker's handle that doesn't keep it: for what its own hooks hold, which would otherwise
+/// keep the broker, its sessions and its database pool for good.
+#[derive(Clone, Default)]
+pub struct WeakBroker {
+    inner: Weak<Inner>,
+}
+
+impl WeakBroker {
+    /// The broker, while something still runs it.
+    pub fn upgrade(&self) -> Option<Broker> {
+        self.inner.upgrade().map(|inner| Broker { inner })
+    }
+}
+
 impl Broker {
+    pub fn downgrade(&self) -> WeakBroker {
+        WeakBroker {
+            inner: Arc::downgrade(&self.inner),
+        }
+    }
+
     pub fn new(
         config: Config,
         auth: Arc<dyn Authenticator>,

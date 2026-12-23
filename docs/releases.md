@@ -63,7 +63,9 @@ floor releases resume | advance | abort sl sl-gateway@3.0.12
   - A device fails when it reports `failed` or `rolled_back`, or doesn't report within
     `install_minutes`.
   - When failed devices reach `fail_percent` of those attempted, the rollout **pauses itself**
-    and says why.
+    and says why. Floor emails the person who started it (or the team's owners, when a backend or
+    CI did) and sends the project's webhooks `release.paused`. `release.completed` goes out when a
+    rollout finishes ([webhooks.md](webhooks.md)).
   - **Resuming** accepts the failures so far, so only new ones count toward the next pause.
 - **Advance** skips the soak and opens every remaining ring.
 - **Abort** is final; devices that haven't started have their offer withdrawn.
@@ -112,7 +114,7 @@ acts out the device side (`--ota-fail` reports every install as rolled back).
 | `POST …/releases/{id}/verify` | Read the upload back and check it |
 | `GET …/releases`, `GET …/releases/{id}` | With rollout, devices and timeline |
 | `POST …/releases/{id}/rollout` | Start; then `/pause`, `/resume`, `/advance`, `/abort` |
-| `GET /v1/releases` | Every project's releases (operators) |
+| `GET /v1/admin/releases` | Every project's releases (operators) |
 
 ## Not built yet
 

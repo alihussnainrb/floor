@@ -26,6 +26,10 @@ fn app(db: PgPool) -> Router {
     .hosted(true);
     let core = CoreState { db, secrets };
     floor_core::http::router(core)
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -98,7 +102,7 @@ async fn founder(app: &Router, email: &str, team: &str) -> String {
     let (_, body) = call(
         app,
         Method::GET,
-        "/early-access/requests",
+        "/admin/early-access/requests",
         Some(ADMIN),
         None,
     )
@@ -115,7 +119,7 @@ async fn founder(app: &Router, email: &str, team: &str) -> String {
     let (status, body) = call(
         app,
         Method::POST,
-        &format!("/early-access/requests/{id}/approve"),
+        &format!("/admin/early-access/requests/{id}/approve"),
         Some(ADMIN),
         None,
     )
@@ -509,7 +513,11 @@ async fn customers_sign_the_cli_in_and_make_tokens(db: PgPool) {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = call(&app, Method::GET, "/projects/sac", Some(&cli), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    for path in ["/users", "/orgs", "/early-access/requests"] {
+    for path in [
+        "/admin/users",
+        "/admin/orgs",
+        "/admin/early-access/requests",
+    ] {
         let (status, _) = call(&app, Method::GET, path, Some(&cli), None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
     }
@@ -609,7 +617,7 @@ async fn customers_sign_the_cli_in_and_make_tokens(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::PATCH,
-        "/orgs/kestrel-water",
+        "/admin/orgs/kestrel-water",
         Some(ADMIN),
         Some(json!({"status": "suspended"})),
     )
@@ -617,6 +625,56 @@ async fn customers_sign_the_cli_in_and_make_tokens(db: PgPool) {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = call(&app, Method::GET, "/projects/meters", Some(&cli), None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// News about a project goes to the person who did the thing, or to the owners when that was a
+/// machine or someone who left.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn news_goes_to_the_person_or_the_owners(db: PgPool) {
+    let app = app(db.clone());
+    let maya = founder(&app, "maya@lights.example.com", "lights").await;
+    founder(&app, "kim@water.example.com", "water").await;
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/projects",
+        Some(&maya),
+        Some(json!({ "slug": "sl", "name": "Street Lights" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    sqlx::query(
+        "INSERT INTO identity.users (id, email, name, org_id, customer, team_role, status)
+         SELECT $1, 'sam@lights.example.com', 'Sam', id, true, 'developer', 'active'
+           FROM identity.orgs WHERE slug = 'lights'",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let tell = async |actor: &str| {
+        floor_identity::orgs::emails_to_tell(&db, "sl", actor)
+            .await
+            .unwrap()
+    };
+    let owner = ["maya@lights.example.com"];
+    assert_eq!(
+        tell("sam@lights.example.com (token 01a29b6d)").await,
+        ["sam@lights.example.com"]
+    );
+    assert_eq!(tell("github acme/lights").await, owner);
+    assert_eq!(tell("admin token").await, owner);
+    assert_eq!(
+        tell("kim@water.example.com").await,
+        owner,
+        "another team's person isn't told"
+    );
+    sqlx::query("UPDATE identity.users SET status = 'disabled' WHERE email LIKE 'sam@%'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(tell("sam@lights.example.com").await, owner);
 }
 
 /// An access token, whatever it may change, doesn't change who's in the team: it could make

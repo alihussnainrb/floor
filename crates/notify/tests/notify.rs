@@ -102,6 +102,7 @@ fn app(db: PgPool, notify: NotifyState) -> Router {
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
     let v1 = floor_core::http::router(CoreState { db, secrets })
+        .nest("/admin", floor_notify::http::admin_router(notify.clone()))
         .merge(floor_notify::http::operator_router(notify))
         .layer(axum::middleware::from_fn_with_state(
             identity,
@@ -338,25 +339,37 @@ async fn sends_signed_template_email(db: PgPool) {
     assert_eq!(status, StatusCode::ACCEPTED, "{test}");
     assert_eq!(test["subject"], "Fault at SL-GW-0217");
 
-    let (_, stats) = call(&app, Method::GET, "/v1/messages/stats", json!({})).await;
+    let (_, stats) = call(&app, Method::GET, "/v1/admin/messages/stats", json!({})).await;
     assert_eq!(stats["sent"], 3);
     assert_eq!(stats["queued"], 1);
     assert_eq!(stats["sent_24h"], 4, "whatever became of them");
 
     // The log pages by its last message, and finds by address, template or subject.
-    let (_, first) = call(&app, Method::GET, "/v1/messages?limit=3", json!({})).await;
+    let (_, first) = call(&app, Method::GET, "/v1/admin/messages?limit=3", json!({})).await;
     let first = first.as_array().unwrap().clone();
     assert_eq!(first.len(), 3);
     let after = format!(
-        "/v1/messages?limit=3&before={}",
+        "/v1/admin/messages?limit=3&before={}",
         first[2]["id"].as_str().unwrap()
     );
     let (_, rest) = call(&app, Method::GET, &after, json!({})).await;
     assert_eq!(rest.as_array().unwrap().len(), 1);
     assert!(first.iter().all(|m| m["id"] != rest[0]["id"]));
-    let (_, found) = call(&app, Method::GET, "/v1/messages?q=me@example", json!({})).await;
+    let (_, found) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/messages?q=me@example",
+        json!({}),
+    )
+    .await;
     assert_eq!(found.as_array().unwrap().len(), 1);
-    let (status, _) = call(&app, Method::GET, "/v1/messages?channel=fax", json!({})).await;
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/messages?channel=fax",
+        json!({}),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (_, overview) = call(&app, Method::GET, "/v1/email", json!({})).await;
     assert_eq!(overview["sent_today"], 3);
@@ -417,7 +430,7 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/v1/messages/{}", m["id"].as_str().unwrap()),
+        &format!("/v1/admin/messages/{}", m["id"].as_str().unwrap()),
         json!({}),
     )
     .await;
@@ -472,7 +485,7 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/v1/messages/{}", m["id"].as_str().unwrap()),
+        &format!("/v1/admin/messages/{}", m["id"].as_str().unwrap()),
         json!({}),
     )
     .await;
@@ -490,7 +503,7 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/v1/messages/{}", m["id"].as_str().unwrap()),
+        &format!("/v1/admin/messages/{}", m["id"].as_str().unwrap()),
         json!({}),
     )
     .await;
@@ -522,7 +535,7 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
     let (_, d) = call(
         &app,
         Method::GET,
-        &format!("/v1/messages/{}", m["id"].as_str().unwrap()),
+        &format!("/v1/admin/messages/{}", m["id"].as_str().unwrap()),
         json!({}),
     )
     .await;
@@ -659,10 +672,10 @@ async fn customers_see_only_their_teams_messages(db: PgPool) {
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
     }
     for path in [
-        "/v1/messages".to_owned(),
-        "/v1/messages/stats".to_owned(),
-        "/v1/templates".to_owned(),
-        format!("/v1/messages/{theirs}"),
+        "/v1/admin/messages".to_owned(),
+        "/v1/admin/messages/stats".to_owned(),
+        "/v1/admin/templates".to_owned(),
+        format!("/v1/admin/messages/{theirs}"),
         "/v1/email".to_owned(),
     ] {
         let (status, _) = call_as(&app, Method::GET, &path, &kim).await;
@@ -739,4 +752,69 @@ async fn floors_own_domain_sends_before_its_dns(db: PgPool) {
         "{raw}"
     );
     assert!(!raw.contains("DKIM-Signature"), "{raw}");
+}
+
+/// A project with no sender of its own sends from Floor's, under its own name: its customers
+/// have never heard of Floor.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn mail_from_floors_sender_carries_the_projects_name(db: PgPool) {
+    let (app, notify, relay) = setup(&db, false).await;
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "wt".into(),
+            name: "Water Tanks".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let (status, d) = call(
+        &app,
+        Method::POST,
+        "/v1/email/domains",
+        json!({ "domain": "mail.floor-own.invalid" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let (status, sender) = call(
+        &app,
+        Method::POST,
+        "/v1/email/senders",
+        json!({ "address": "no-reply@mail.floor-own.invalid", "name": "Floor" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sender}");
+
+    // The default sender, and the same address asked for by name.
+    for from in [None, Some("no-reply@mail.floor-own.invalid")] {
+        let (status, m) = call(
+            &app,
+            Method::POST,
+            "/v1/projects/wt/messages",
+            json!({ "to": "crew@example.com", "subject": "Tank 4 is low", "text": "Fill it.", "from": from }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{m}");
+        assert_eq!(messages::run_due(&notify).await.unwrap(), 1);
+        let raw = relay.mail.lock().unwrap().last().unwrap().clone();
+        assert!(
+            raw.contains("Water Tanks via Floor")
+                && raw.contains("<no-reply@mail.floor-own.invalid>"),
+            "{raw}"
+        );
+    }
+
+    // A project with its own sender keeps the name it chose.
+    let (status, m) = call(
+        &app,
+        Method::POST,
+        "/v1/projects/sl/messages",
+        json!({ "to": "crew@example.com", "subject": "Fault", "text": "Pole 3." }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{m}");
+    assert_eq!(messages::run_due(&notify).await.unwrap(), 1);
+    let raw = relay.mail.lock().unwrap().last().unwrap().clone();
+    assert!(!raw.contains("via Floor"), "{raw}");
 }

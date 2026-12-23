@@ -43,7 +43,7 @@ pub enum AiCmd {
 pub async fn ai(client: &Client, cmd: AiCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         AiCmd::Status => {
-            let o: AiOverview = client.get("/v1/ai").await?;
+            let o: AiOverview = client.get("/v1/admin/ai").await?;
             if json {
                 return print_json(&o);
             }
@@ -132,7 +132,7 @@ pub async fn ai(client: &Client, cmd: AiCmd, json: bool) -> anyhow::Result<()> {
             let l: AiLimits = client
                 .call(
                     Method::PUT,
-                    &format!("/v1/ai/limits/{project}"),
+                    &format!("/v1/admin/ai/limits/{project}"),
                     &AiLimits {
                         monthly_tokens: tokens,
                     },
