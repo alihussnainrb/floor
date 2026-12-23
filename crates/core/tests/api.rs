@@ -374,8 +374,8 @@ async fn app_values_can_be_plain_and_stay_secret_by_default(db: PgPool) {
 /// even one a super admin made with that name.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn projects_beside_floor_leave_its_address_alone(db: PgPool) {
-    let floor = ["portal.floor.test", "app.floor.test"];
-    let domain = ProjectsDomain::new("floor.test", &floor, true).unwrap();
+    let (public, admin) = (Some("portal.floor.test"), Some("app.floor.test"));
+    let domain = ProjectsDomain::new("floor.test", public, admin, true).unwrap();
     let floors = app(db.clone()).layer(Extension(domain));
     let org: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO identity.orgs (id, slug, name) VALUES (gen_random_uuid(), 'acme', 'Acme')
@@ -408,7 +408,7 @@ async fn projects_beside_floor_leave_its_address_alone(db: PgPool) {
 /// and a customer can't take another name on it.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn projects_get_an_address_of_their_own(db: PgPool) {
-    let domain = ProjectsDomain::new("floor-apps.test", &["floor.test"], false).unwrap();
+    let domain = ProjectsDomain::new("floor-apps.test", Some("floor.test"), None, false).unwrap();
     let floors = app(db.clone()).layer(Extension(domain));
     let org: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO identity.orgs (id, slug, name) VALUES (gen_random_uuid(), 'acme', 'Acme')

@@ -190,7 +190,7 @@ pub async fn check_role(db: &PgPool, project: Uuid, role: &str) -> Result<()> {
         Ok(())
     } else if roles.is_empty() {
         Err(Error::invalid(format!(
-            "{role:?} isn't a role: the project has none yet (Settings › Sign-in and access)"
+            "{role:?} isn't a role: the project has none yet (Auth › Roles and permissions)"
         )))
     } else {
         Err(Error::invalid(format!(

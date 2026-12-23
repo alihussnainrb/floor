@@ -1268,3 +1268,118 @@ async fn a_sign_up_that_cannot_send_its_link_makes_nothing(db: PgPool) {
         .unwrap();
     assert_eq!(users, 0);
 }
+
+/// A role the project's users hold, or that new sign-ups get, stays on the project's list: their
+/// tokens would go on carrying it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_role_people_hold_cant_be_removed(db: PgPool) {
+    let t = setup(db.clone()).await;
+    let set = async |roles: &[&str]| {
+        let defs = roles
+            .iter()
+            .map(|r| floor::api::RoleDef {
+                role: (*r).into(),
+                description: String::new(),
+            })
+            .collect();
+        floor_identity::roles::set(&db, "sac", defs).await
+    };
+    set(&["admin", "guard", "resident", "visitor"])
+        .await
+        .unwrap();
+    let (status, v) = t
+        .admin(
+            Method::PUT,
+            "/settings",
+            json!({
+                "methods": { "email_password": { "on": true, "min_length": 10 } },
+                "signup": "open", "signup_role": "resident",
+                "session_days": 30, "access_minutes": 60, "invite_days": 7,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let (status, made) = t
+        .admin(
+            Method::POST,
+            "/users",
+            json!({ "email": "imran@sac.test", "password": "hunter22hunter", "role": "guard" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+
+    let e = set(&["admin", "resident"]).await.unwrap_err().to_string();
+    assert!(e.contains("1 user holds guard: choose"), "{e}");
+    let e = set(&["admin", "guard"]).await.unwrap_err().to_string();
+    assert!(e.contains("new sign-ups get resident"), "{e}");
+
+    // Refused as a whole: the list is as it was. One nobody holds goes.
+    let left = floor_identity::roles::list(&db, "sac").await.unwrap();
+    assert_eq!(left.len(), 4);
+    set(&["admin", "guard", "resident"]).await.unwrap();
+
+    // Given another role first, guard may go too.
+    let id = made["user"]["id"].as_str().unwrap();
+    let (status, v) = t
+        .admin(
+            Method::PATCH,
+            &format!("/users/{id}"),
+            json!({ "role": "resident" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let left = set(&["admin", "resident"]).await.unwrap();
+    assert_eq!(left.len(), 2);
+
+    // Or their people move to another role as it goes, and sign-ups with them.
+    let defs = |roles: &[&str]| -> Vec<floor::api::RoleDef> {
+        roles
+            .iter()
+            .map(|r| floor::api::RoleDef {
+                role: (*r).into(),
+                description: String::new(),
+            })
+            .collect()
+    };
+    let to = |a: &str, b: &str| [(a.to_owned(), b.to_owned())].into();
+    let replace = async |roles: &[&str], m: std::collections::BTreeMap<String, String>| {
+        floor_identity::roles::replace(&db, "sac", defs(roles), &m, "test").await
+    };
+    // Only to a role that stays.
+    let e = replace(&["admin"], to("resident", "warden")).await;
+    assert!(
+        e.unwrap_err()
+            .to_string()
+            .contains("isn't one of the roles that stay")
+    );
+    let left = replace(&["admin"], to("resident", "admin")).await.unwrap();
+    assert_eq!((left[0].role.as_str(), left[0].users), ("admin", 1));
+    let (_, v) = t
+        .admin(Method::GET, &format!("/users/{id}"), Value::Null)
+        .await;
+    assert_eq!(v["role"], json!("admin"));
+    let (_, v) = t.admin(Method::GET, "/settings", Value::Null).await;
+    assert_eq!(v["signup_role"], json!("admin"));
+    let (_, v) = t.admin(Method::GET, "/events", Value::Null).await;
+    assert!(v.to_string().contains("role_changed"), "{v}");
+
+    // A role that waits for its address to be proven is held too, or the proof would bring it back.
+    replace(&["admin", "guard"], Default::default())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE auth.users SET granted_role = 'guard' WHERE id = $1::uuid")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let e = replace(&["admin"], Default::default()).await.unwrap_err();
+    assert!(e.to_string().contains("1 user holds guard"), "{e}");
+    replace(&["admin"], to("guard", "admin")).await.unwrap();
+    let waiting: String =
+        sqlx::query_scalar("SELECT granted_role FROM auth.users WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(waiting, "admin");
+}

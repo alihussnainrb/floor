@@ -490,6 +490,15 @@ mod tests {
             )
             .is_err()
         );
+        // A page under Floor's hostname may ask the browser for its passkeys, so a real answer can
+        // come from a project's address (docs/deploys.md, Sharing Floor's domain): refused.
+        let theirs = client("webauthn.get", challenge, "https://gate.floor.test");
+        let mut signed = ad.clone();
+        signed.extend_from_slice(&Sha256::digest(&theirs));
+        let real: p256::ecdsa::DerSignature = k.sign(&signed);
+        let key = &reg.public_key;
+        let why = authenticate(&theirs, &ad, real.as_bytes(), key, 0, challenge, &p).unwrap_err();
+        assert!(why.contains("https://gate.floor.test"), "{why}");
         let mut tampered = ad.clone();
         tampered[36] = 9;
         assert!(

@@ -4,7 +4,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use floor::api::{Alert, AlertSeverity, AlertState, AlertsOverview, Device, DeviceStatus, LogLine};
+use floor::api::{
+    Alert, AlertSeverity, AlertState, AlertsOverview, Device, DeviceStatus, LogLine, SqlResult,
+    SqlTable,
+};
 use serde::Serialize;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -99,6 +102,74 @@ pub fn log_lines(lines: &[LogLine], max: usize) -> String {
         }
         out.push_str(&entry);
         out.push('\n');
+    }
+    out
+}
+
+/// Tables, one per line: `public.orders (about 1200 rows): id bigint primary key, note text null`.
+pub fn tables(tables: Vec<SqlTable>, max: usize) -> String {
+    if tables.is_empty() {
+        return "The database has no tables yet.".into();
+    }
+    let mut out = String::new();
+    for t in tables {
+        let _ = write!(out, "{}.{}", t.schema, t.name);
+        if t.kind != "table" {
+            let _ = write!(out, " [{}]", t.kind);
+        }
+        if let Some(rows) = t.rows_estimate {
+            let _ = write!(out, " (about {rows} rows)");
+        }
+        let columns: Vec<String> = t
+            .columns
+            .iter()
+            .map(|c| {
+                let more = match (c.primary_key, c.nullable) {
+                    (true, _) => " primary key",
+                    (false, true) => " null",
+                    (false, false) => "",
+                };
+                format!("{} {}{more}", c.name, c.type_name)
+            })
+            .collect();
+        let _ = writeln!(out, ": {}", columns.join(", "));
+    }
+    cut(out, max)
+}
+
+/// What a statement read: the columns' names, then each row as a JSON list, whole rows only.
+pub fn sql(r: &SqlResult, max: usize) -> String {
+    if let Some(e) = &r.error {
+        let mut out = format!("Postgres refused it: {}", e.message);
+        if let Some(code) = &e.code {
+            let _ = write!(out, " ({code})");
+        }
+        if let Some(line) = e.line {
+            let _ = write!(out, " at line {line}");
+        }
+        return out;
+    }
+    let names: Vec<&str> = r.columns.iter().map(|c| c.name.as_str()).collect();
+    let mut out = serde_json::to_string(&names).unwrap_or_default();
+    let mut shown = 0;
+    for row in &r.rows {
+        let row = serde_json::to_string(row).unwrap_or_default();
+        if out.len() + row.len() + 1 > max {
+            break;
+        }
+        out.push('\n');
+        out.push_str(&row);
+        shown += 1;
+    }
+    let more = if r.more { "more than " } else { "" };
+    if shown as u64 == r.row_count && !r.more {
+        let _ = write!(out, "\n({shown} rows)");
+    } else {
+        let _ = write!(
+            out,
+            "\n(the first {shown} of {more}{} rows: ask for less, e.g. with LIMIT)",
+            r.row_count
+        );
     }
     out
 }

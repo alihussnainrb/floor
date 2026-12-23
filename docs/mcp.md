@@ -21,6 +21,8 @@ agents can work with Floor: read deployments, logs, alerts, devices, releases an
   - `search_logs`, one line of text per entry;
   - `alerts`, by rule: a thousand gateways offline are one entry with a count and the first ten;
   - `list_releases`, `queues`;
+  - `database_tables`, and `run_sql`: one statement in a read-only transaction. It goes through
+    `POST …/sql/run`, so a look-only connection can't use it;
   - `search_docs`, `read_doc`.
 - **`project` can be left out** of `alerts`, `queues`, `list_releases`, `list_deployments` and
   `search_logs`: a customer then gets each of their projects in turn (up to 20), a super user
@@ -29,7 +31,9 @@ agents can work with Floor: read deployments, logs, alerts, devices, releases an
   offered them.
 - **Answers are short.** JSON comes without spacing, and one over 100 kB is cut: a list between
   items, with how many there were.
-- **One generic tool for the rest:** `call_api` (method, `/v1/…` path, JSON body).
+- **Two tools for the rest:** `list_api` finds an endpoint (`crates/mcp/src/api.txt`, which a test
+  holds to the routes in the code: a new project route needs a line there), and `call_api` calls
+  it (method, `/v1/…` path, JSON body).
 - **Only signed-in people can use `/mcp`:** super admins, and customers for their own team's
   projects. Without a working token it answers 401 with
   `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`.
@@ -91,7 +95,11 @@ Tokens work across the API (within their areas), so the CLI (`FLOOR_TOKEN`) and 
    `/.well-known/oauth-authorization-server` and registers itself at `/oauth/register`
    (dynamic client registration, RFC 7591). The registration is a public client using PKCE.
    Its redirect must go back to this machine (`http://localhost`, `127.0.0.1` or `[::1]`, any
-   port) or to an AI tool's own site (claude.ai, claude.com, chatgpt.com, chat.openai.com).
+   port) or to a tool's own callback: Claude, ChatGPT, Cursor and VS Code
+   (`AGENT_CALLBACKS` in `identity/src/oauth.rs`). Tools register every address any of their
+   versions might use: Floor keeps the ones it allows, leaves the rest out of its answer, and
+   refuses only a tool with none left. A loopback address may sign in on another port than it
+   registered (RFC 8252).
 2. It opens `/oauth/authorize?…&resource=<floor>/mcp`. An AI tool always lands on the console's
    allow page (`/ai/allow`), after the usual console sign-in. The page shows the name the tool
    gave itself (with a warning when Floor doesn't know it), who is signed in, and where the
@@ -119,7 +127,7 @@ The `resource` must be this Floor's own `/mcp` (or its issuer). Use the issuer's
 the one Floor names.
 
 Registration is open to anyone, as RFC 7591 intends, so:
-- it's capped at 30 registrations an hour, and 5 per address;
+- it's capped at 120 registrations an hour, and 20 per address in 15 minutes;
 - a registered client nobody signed in to within a day is pruned, as is one unused for 90 days.
 
 ## Setup per tool
@@ -154,8 +162,11 @@ bearer_token_env_var = "FLOOR_TOKEN"   # or leave out and run: codex mcp login f
 
 ## Notes
 
-- MCP sessions live in floord's memory. A restart ends them, and clients start a new one by
-  themselves.
+- There are no MCP sessions: every request stands alone and is answered with JSON, so a restart
+  or a deploy disconnects nobody. `GET /mcp` (a stream) answers 405.
+- An AI tool connects to an account in a team. A browser signed in as a super user is asked to
+  sign in with one. With an admin address of its own (`server.admin_url`), a super user's token
+  works at that address's `/mcp`.
 - `/mcp` checks the `Host` header against the issuer's host (and localhost) against DNS
   rebinding.
 - Answers longer than 100 kB are cut, and say so. Ask for less with a `limit`.

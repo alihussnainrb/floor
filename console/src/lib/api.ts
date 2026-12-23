@@ -123,6 +123,17 @@ export interface RoleDef {
   description: string
 }
 
+/** One of a project's roles, and how many of its users hold it. */
+export interface RoleInUse extends RoleDef {
+  users: number
+}
+
+/** `replace`: for a role the list leaves out, the one its people get instead. */
+export interface SetRoleDefs {
+  roles: RoleDef[]
+  replace?: Record<string, string>
+}
+
 export interface CreateInvite {
   email: string
   name: string
@@ -2077,9 +2088,8 @@ export const api = {
   deleteSecret: (slug: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/secrets/${enc(name)}`),
 
-  listRoleDefs: (slug: string) => request<RoleDef[]>('GET', `/v1/projects/${enc(slug)}/roles`),
-  setRoleDefs: (slug: string, roles: RoleDef[]) =>
-    request<RoleDef[]>('PUT', `/v1/projects/${enc(slug)}/roles`, { roles }),
+  listRoleDefs: (slug: string) => request<RoleInUse[]>('GET', `/v1/projects/${enc(slug)}/roles`),
+  setRoleDefs: (slug: string, body: SetRoleDefs) => request<RoleInUse[]>('PUT', `/v1/projects/${enc(slug)}/roles`, body),
 
   listOrgs: () => request<Org[]>('GET', '/v1/admin/orgs'),
   createOrg: (slug: string, name: string) => request<Org>('POST', '/v1/admin/orgs', { slug, name }),

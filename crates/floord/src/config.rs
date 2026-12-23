@@ -237,8 +237,8 @@ pub struct DeploysSection {
     /// docs/deploys.md, Project addresses. Unset: projects get no address until they're given one.
     pub projects_domain: Option<String>,
     /// Every project on this Floor belongs to people you trust, so `projects_domain` may be the
-    /// domain Floor's own hostname is under (`usefloor.dev` for `app.usefloor.dev`). Off by
-    /// default: a stranger's page there could set cookies that Floor gets too.
+    /// domain Floor's own hostname is under (`usefloor.dev` for `app.usefloor.dev`), or that
+    /// hostname. Off by default: a stranger's page there could set cookies that Floor gets too.
     pub trusted_projects: bool,
     /// `https` when the gateway serves the hostnames with certificates.
     pub scheme: String,
@@ -890,19 +890,34 @@ impl Config {
         let Some(domain) = &self.deploys.projects_domain else {
             return Ok(None);
         };
-        let floors: Vec<String> = [
-            Some(&self.server.public_url),
-            self.server.admin_url.as_ref(),
+        let public = hostname_of(&self.server.public_url);
+        let admin = self.server.admin_url.as_deref().and_then(hostname_of);
+        // Where else browsers reach Floor: stored files and video.
+        let others: Vec<String> = [
+            self.data
+                .blob
+                .as_ref()
+                .map(|b| b.public_endpoint.as_ref().unwrap_or(&b.endpoint)),
+            self.media.as_ref().map(|m| &m.whep_base),
         ]
         .into_iter()
         .flatten()
         .filter_map(|url| hostname_of(url))
         .collect();
-        let floors: Vec<&str> = floors.iter().map(String::as_str).collect();
-        let domain = ProjectsDomain::new(domain, &floors, self.deploys.trusted_projects)
-            .map_err(|e| anyhow::anyhow!("deploys.projects_domain: {e}"))?;
+        let domain = ProjectsDomain::new(
+            domain,
+            public.as_deref(),
+            admin.as_deref(),
+            self.deploys.trusted_projects,
+        )
+        .map_err(|e| anyhow::anyhow!("deploys.projects_domain: {e}"))?
+        .keeping(others.iter().map(String::as_str));
+        // Trusted projects under Floor's own hostname always share its passkeys' name, set or
+        // not. Asking for one there gets them nothing: Floor takes a passkey's answer only from
+        // its own pages (`webauthn`).
         if let Some(rp) = &self.sign_in.passkey_rp_id
             && domain.reaches(rp)
+            && public.as_ref() != Some(rp)
         {
             bail!(
                 "sign_in.passkey_rp_id {rp:?} covers deploys.projects_domain ({}): a project's \
@@ -1004,7 +1019,7 @@ mod tests {
                 let e = Config::load(None).unwrap_err().to_string();
                 assert!(e.contains("deploys.projects_domain"), "{own}: {e}");
             }
-            // With only trusted projects, the domain above Floor's is fine; Floor's isn't.
+            // With only trusted projects, the domain above Floor's is fine; one under it isn't.
             jail.set_env("FLOORD_DEPLOYS__TRUSTED_PROJECTS", "true");
             jail.set_env("FLOORD_DEPLOYS__PROJECTS_DOMAIN", "x.app.floor.example");
             assert!(Config::load(None).is_err(), "under Floor's own");
@@ -1017,6 +1032,12 @@ mod tests {
             assert!(e.contains("passkey_rp_id"), "{e}");
             jail.set_env("FLOORD_SIGN_IN__PASSKEY_RP_ID", "app.floor.example");
             assert!(Config::load(None).is_ok());
+            // So is Floor's own hostname, but not the admin panel's.
+            jail.set_env("FLOORD_DEPLOYS__PROJECTS_DOMAIN", "app.floor.example");
+            let domain = Config::load(None).unwrap().projects_domain().unwrap();
+            assert_eq!(domain.unwrap().address("gate"), "gate.app.floor.example");
+            jail.set_env("FLOORD_DEPLOYS__PROJECTS_DOMAIN", "admin.other.example");
+            assert!(Config::load(None).is_err(), "the admin panel's");
             Ok(())
         });
     }

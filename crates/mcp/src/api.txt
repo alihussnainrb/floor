@@ -1,0 +1,261 @@
+GET /v1/projects  your projects
+POST /v1/projects  make a project: {slug, name}
+GET /v1/projects/{slug}
+PATCH /v1/projects/{slug}  {name?, hostnames?, color?, timezone?}
+DELETE /v1/projects/{slug}  deletes the project; refused to AI tools that signed in: do it in the console
+POST /v1/projects/{slug}/ai/chat
+GET /v1/projects/{slug}/ai/usage
+GET /v1/projects/{slug}/alerts
+POST /v1/projects/{slug}/alerts/{id}/acknowledge
+POST /v1/projects/{slug}/alerts/{id}/silence  {minutes}
+GET /v1/projects/{slug}/auth/events
+GET /v1/projects/{slug}/auth/keys
+POST /v1/projects/{slug}/auth/keys/roll
+GET /v1/projects/{slug}/auth/org-stats
+GET /v1/projects/{slug}/auth/orgs
+POST /v1/projects/{slug}/auth/orgs
+GET /v1/projects/{slug}/auth/orgs/{org}
+PATCH /v1/projects/{slug}/auth/orgs/{org}
+DELETE /v1/projects/{slug}/auth/orgs/{org}
+GET /v1/projects/{slug}/auth/orgs/{org}/domains
+POST /v1/projects/{slug}/auth/orgs/{org}/domains
+PATCH /v1/projects/{slug}/auth/orgs/{org}/domains/{id}
+DELETE /v1/projects/{slug}/auth/orgs/{org}/domains/{id}
+GET /v1/projects/{slug}/auth/orgs/{org}/invitations
+POST /v1/projects/{slug}/auth/orgs/{org}/invitations
+DELETE /v1/projects/{slug}/auth/orgs/{org}/invitations/{id}
+GET /v1/projects/{slug}/auth/orgs/{org}/members
+POST /v1/projects/{slug}/auth/orgs/{org}/members
+PATCH /v1/projects/{slug}/auth/orgs/{org}/members/{user}
+DELETE /v1/projects/{slug}/auth/orgs/{org}/members/{user}
+POST /v1/projects/{slug}/auth/permissions
+DELETE /v1/projects/{slug}/auth/permissions/{key}
+PUT /v1/projects/{slug}/auth/redirect-urls
+GET /v1/projects/{slug}/auth/roles
+POST /v1/projects/{slug}/auth/roles
+PATCH /v1/projects/{slug}/auth/roles/{key}
+DELETE /v1/projects/{slug}/auth/roles/{key}
+GET /v1/projects/{slug}/auth/settings
+PUT /v1/projects/{slug}/auth/settings
+GET /v1/projects/{slug}/auth/stats
+GET /v1/projects/{slug}/auth/users  the project's own users
+POST /v1/projects/{slug}/auth/users  {email? or username? or phone?, name?, org?, role?}
+GET /v1/projects/{slug}/auth/users/{id}
+PATCH /v1/projects/{slug}/auth/users/{id}
+DELETE /v1/projects/{slug}/auth/users/{id}
+GET /v1/projects/{slug}/auth/users/{id}/memberships
+POST /v1/projects/{slug}/auth/users/{id}/reset
+POST /v1/projects/{slug}/auth/users/{id}/sessions/end
+GET /v1/projects/{slug}/backends  the running backends: functions, triggers, health
+POST /v1/projects/{slug}/backends/tokens
+GET /v1/projects/{slug}/blob-rules
+PUT /v1/projects/{slug}/blob-rules
+GET /v1/projects/{slug}/blob-store
+GET /v1/projects/{slug}/blobs
+POST /v1/projects/{slug}/blobs/download-url  {key, expires_in?}
+POST /v1/projects/{slug}/blobs/multipart
+POST /v1/projects/{slug}/blobs/multipart/abort
+POST /v1/projects/{slug}/blobs/multipart/complete
+POST /v1/projects/{slug}/blobs/multipart/parts
+POST /v1/projects/{slug}/blobs/multipart/sign
+DELETE /v1/projects/{slug}/blobs/objects/{*key}
+POST /v1/projects/{slug}/blobs/upload-url  {key, size?, content_type?}
+GET /v1/projects/{slug}/build-env  secret values: refused to AI tools that signed in
+GET /v1/projects/{slug}/bundles
+GET /v1/projects/{slug}/bundles/{release}
+GET /v1/projects/{slug}/cache
+POST /v1/projects/{slug}/cache
+DELETE /v1/projects/{slug}/cache
+GET /v1/projects/{slug}/cache/connection  secret values: refused to AI tools that signed in
+POST /v1/projects/{slug}/cache/rotate-password
+GET /v1/projects/{slug}/caches
+GET /v1/projects/{slug}/certificate-authorities
+POST /v1/projects/{slug}/certificate-authorities
+PATCH /v1/projects/{slug}/certificate-authorities/{id}
+DELETE /v1/projects/{slug}/certificate-authorities/{id}
+GET /v1/projects/{slug}/claim-codes
+POST /v1/projects/{slug}/claim-codes  codes new devices join with: {count?, label?, auto_approve?, max_uses?, expires_in_days?}
+DELETE /v1/projects/{slug}/claim-codes/{id}
+GET /v1/projects/{slug}/clients
+POST /v1/projects/{slug}/clients
+DELETE /v1/projects/{slug}/clients/{client_id}
+POST /v1/projects/{slug}/clients/{client_id}/secret
+GET /v1/projects/{slug}/connect/sessions
+GET /v1/projects/{slug}/cron
+GET /v1/projects/{slug}/cron/{name}
+PUT /v1/projects/{slug}/cron/{name}  {schedule, queue, payload?, timezone?, enabled?}
+DELETE /v1/projects/{slug}/cron/{name}
+POST /v1/projects/{slug}/cron/{name}/run  run it now
+GET /v1/projects/{slug}/database
+POST /v1/projects/{slug}/database  make its database: {extensions?, connection_limit?}
+PATCH /v1/projects/{slug}/database  {add_extensions?, connection_limit?}
+DELETE /v1/projects/{slug}/database
+GET /v1/projects/{slug}/database/connection  secret values: refused to AI tools that signed in
+POST /v1/projects/{slug}/database/rotate-password
+GET /v1/projects/{slug}/databases
+GET /v1/projects/{slug}/deploy-variables
+PUT /v1/projects/{slug}/deploy-variables/{environment}/{name}  a variable for builds: {value, secret?}
+DELETE /v1/projects/{slug}/deploy-variables/{environment}/{name}
+GET /v1/projects/{slug}/deployments  ?limit=
+GET /v1/projects/{slug}/deployments/{id}
+POST /v1/projects/{slug}/deployments/{id}/activate  serve this deployment again: a rollback
+POST /v1/projects/{slug}/deployments/{id}/promote  put a preview in production
+GET /v1/projects/{slug}/device-types
+GET /v1/projects/{slug}/device-types/{kind}
+PUT /v1/projects/{slug}/device-types/{kind}
+DELETE /v1/projects/{slug}/device-types/{kind}
+POST /v1/projects/{slug}/device-types/{kind}/check
+GET /v1/projects/{slug}/device-types/{kind}/position
+PUT /v1/projects/{slug}/device-types/{kind}/position
+GET /v1/projects/{slug}/device-types/{kind}/versions/{version}
+GET /v1/projects/{slug}/devices
+GET /v1/projects/{slug}/devices/{hw}
+PATCH /v1/projects/{slug}/devices/{hw}  {name?, kind?, labels?}
+DELETE /v1/projects/{slug}/devices/{hw}
+POST /v1/projects/{slug}/devices/{hw}/admit
+POST /v1/projects/{slug}/devices/{hw}/approve
+GET /v1/projects/{slug}/devices/{hw}/commands  commands sent, and what the device answered
+POST /v1/projects/{slug}/devices/{hw}/commands  {name, args?, timeout_secs?}; then read the list for its answer
+GET /v1/projects/{slug}/devices/{hw}/config
+PATCH /v1/projects/{slug}/devices/{hw}/config  {set: {key: value}, remove: [key]}
+POST /v1/projects/{slug}/devices/{hw}/connect
+GET /v1/projects/{slug}/devices/{hw}/connection
+PUT /v1/projects/{slug}/devices/{hw}/org  {org: slug or null}
+PUT /v1/projects/{slug}/devices/{hw}/position  {lat, lon}
+DELETE /v1/projects/{slug}/devices/{hw}/position
+POST /v1/projects/{slug}/devices/{hw}/reject
+POST /v1/projects/{slug}/devices/{hw}/revoke
+GET /v1/projects/{slug}/devices/{hw}/trail  where it has been
+GET /v1/projects/{slug}/devices/{hw}/updates  its firmware updates
+GET /v1/projects/{slug}/enrollment-groups
+POST /v1/projects/{slug}/enrollment-groups
+PATCH /v1/projects/{slug}/enrollment-groups/{id}
+DELETE /v1/projects/{slug}/enrollment-groups/{id}
+GET /v1/projects/{slug}/enrollments
+POST /v1/projects/{slug}/environments  a copy of the setup with its own data, at <project>-<name>: {name, hostnames?}
+GET /v1/projects/{slug}/fleet/online  how many were online over time: ?hours=
+GET /v1/projects/{slug}/geofences
+POST /v1/projects/{slug}/geofences
+GET /v1/projects/{slug}/geofences/crossings
+GET /v1/projects/{slug}/geofences/{name}
+PUT /v1/projects/{slug}/geofences/{name}
+DELETE /v1/projects/{slug}/geofences/{name}
+GET /v1/projects/{slug}/ingest
+GET /v1/projects/{slug}/ingest/{name}
+PUT /v1/projects/{slug}/ingest/{name}
+DELETE /v1/projects/{slug}/ingest/{name}
+POST /v1/projects/{slug}/ingest/{name}/test
+GET /v1/projects/{slug}/jobs/{id}
+DELETE /v1/projects/{slug}/jobs/{id}
+POST /v1/projects/{slug}/jobs/{id}/retry
+GET /v1/projects/{slug}/kv
+GET /v1/projects/{slug}/kv-prefixes
+GET /v1/projects/{slug}/kv-usage
+GET /v1/projects/{slug}/kv/{*key}  one value
+PUT /v1/projects/{slug}/kv/{*key}  the body is the value
+DELETE /v1/projects/{slug}/kv/{*key}
+GET /v1/projects/{slug}/logs  ?query=&levels=error,warn&sources=&minutes=&limit=
+GET /v1/projects/{slug}/logs/hits  log lines over time, same query as logs
+GET /v1/projects/{slug}/map
+GET /v1/projects/{slug}/map/settings
+PUT /v1/projects/{slug}/map/settings
+GET /v1/projects/{slug}/media/cameras
+POST /v1/projects/{slug}/media/cameras
+GET /v1/projects/{slug}/media/cameras/{name}
+PATCH /v1/projects/{slug}/media/cameras/{name}
+DELETE /v1/projects/{slug}/media/cameras/{name}
+GET /v1/projects/{slug}/media/cameras/{name}/recordings
+GET /v1/projects/{slug}/media/cameras/{name}/snapshot
+GET /v1/projects/{slug}/media/leases
+POST /v1/projects/{slug}/media/leases  a link to watch a camera
+DELETE /v1/projects/{slug}/media/leases/{id}
+POST /v1/projects/{slug}/media/leases/{id}/renew
+GET /v1/projects/{slug}/messages  messages sent, and whether they arrived
+POST /v1/projects/{slug}/messages  really sends: {channel, to, template? or text?, subject?, html?, vars?, lang?, from?}
+GET /v1/projects/{slug}/messages/stats
+GET /v1/projects/{slug}/messages/{id}
+POST /v1/projects/{slug}/messages/{id}/retry
+GET /v1/projects/{slug}/messaging  providers and senders
+GET /v1/projects/{slug}/messaging/media/{id}
+GET /v1/projects/{slug}/messaging/media/{id}/info
+POST /v1/projects/{slug}/messaging/providers
+GET /v1/projects/{slug}/messaging/providers/{id}
+PATCH /v1/projects/{slug}/messaging/providers/{id}
+DELETE /v1/projects/{slug}/messaging/providers/{id}
+POST /v1/projects/{slug}/messaging/providers/{id}/test
+GET /v1/projects/{slug}/messaging/providers/{id}/whatsapp
+POST /v1/projects/{slug}/messaging/providers/{id}/whatsapp/check
+DELETE /v1/projects/{slug}/previews/{pr}  a pull request's previews
+GET /v1/projects/{slug}/push/tokens
+PUT /v1/projects/{slug}/push/tokens
+DELETE /v1/projects/{slug}/push/tokens/{token}
+GET /v1/projects/{slug}/quarantine
+GET /v1/projects/{slug}/queues
+GET /v1/projects/{slug}/queues/{queue}/jobs  jobs, and why they failed
+POST /v1/projects/{slug}/queues/{queue}/jobs  {payload, delay_secs?, max_attempts?, dedupe_key?}
+POST /v1/projects/{slug}/realtime/publish  to an app: channel
+GET /v1/projects/{slug}/realtime/settings
+PUT /v1/projects/{slug}/realtime/settings
+GET /v1/projects/{slug}/releases
+POST /v1/projects/{slug}/releases
+GET /v1/projects/{slug}/releases/{id}
+DELETE /v1/projects/{slug}/releases/{id}
+POST /v1/projects/{slug}/releases/{id}/rollout  {rings?: [5,25,100], soak_minutes?, fail_percent?, install_minutes?, devices?}
+POST /v1/projects/{slug}/releases/{id}/rollout/abort
+POST /v1/projects/{slug}/releases/{id}/rollout/advance
+POST /v1/projects/{slug}/releases/{id}/rollout/pause
+POST /v1/projects/{slug}/releases/{id}/rollout/resume
+POST /v1/projects/{slug}/releases/{id}/verify
+GET /v1/projects/{slug}/repos
+POST /v1/projects/{slug}/repos  deploy from GitHub: {repository, production_branch?}
+DELETE /v1/projects/{slug}/repos/{owner}/{name}
+GET /v1/projects/{slug}/roles
+PUT /v1/projects/{slug}/roles
+GET /v1/projects/{slug}/rules  alert rules on device data
+POST /v1/projects/{slug}/rules/check  whether a rule is right, without saving it
+POST /v1/projects/{slug}/rules/test  try a rule on past data
+GET /v1/projects/{slug}/rules/{name}
+PUT /v1/projects/{slug}/rules/{name}
+PATCH /v1/projects/{slug}/rules/{name}
+DELETE /v1/projects/{slug}/rules/{name}
+GET /v1/projects/{slug}/rules/{name}/versions/{version}
+GET /v1/projects/{slug}/secrets  names, and the values of those that are not secret
+PUT /v1/projects/{slug}/secrets/{name}  set one for the backend: {value, secret?: true}
+DELETE /v1/projects/{slug}/secrets/{name}
+GET /v1/projects/{slug}/signing-keys
+POST /v1/projects/{slug}/signing-keys
+DELETE /v1/projects/{slug}/signing-keys/{name}
+POST /v1/projects/{slug}/sql/explain  {sql}
+GET /v1/projects/{slug}/sql/history  ?limit=
+POST /v1/projects/{slug}/sql/pending/{id}/commit  keep a write from sql/run
+POST /v1/projects/{slug}/sql/pending/{id}/rollback  undo a write from sql/run
+GET /v1/projects/{slug}/sql/queries
+POST /v1/projects/{slug}/sql/queries
+PUT /v1/projects/{slug}/sql/queries/{id}
+DELETE /v1/projects/{slug}/sql/queries/{id}
+POST /v1/projects/{slug}/sql/run  {sql, write?: false}; a write answers with pending.id and waits 60 s for its commit
+GET /v1/projects/{slug}/sql/schema  tables and columns
+DELETE /v1/projects/{slug}/targets/{name}  stop serving a site or app
+GET /v1/projects/{slug}/telemetry/catalog  which fields devices report
+POST /v1/projects/{slug}/telemetry/query  {field, agg?, range?: 1h|24h|7d|30d, group_by?: type|device|label:<key>, type?, labels?, devices?}; only reads, but needs a token that may change things
+GET /v1/projects/{slug}/telemetry/retention
+PUT /v1/projects/{slug}/telemetry/retention
+GET /v1/projects/{slug}/templates
+GET /v1/projects/{slug}/templates/{name}
+PUT /v1/projects/{slug}/templates/{name}
+DELETE /v1/projects/{slug}/templates/{name}
+POST /v1/projects/{slug}/templates/{name}/test
+GET /v1/projects/{slug}/webhook-deliveries  what was sent, and the answers
+POST /v1/projects/{slug}/webhook-deliveries/redeliver-failed
+GET /v1/projects/{slug}/webhook-deliveries/{id}
+POST /v1/projects/{slug}/webhook-deliveries/{id}/redeliver
+GET /v1/projects/{slug}/webhooks
+POST /v1/projects/{slug}/webhooks  {url, description?, events?}
+GET /v1/projects/{slug}/webhooks/{id}
+PATCH /v1/projects/{slug}/webhooks/{id}  {url?, description?, events?, enabled?}
+DELETE /v1/projects/{slug}/webhooks/{id}
+POST /v1/projects/{slug}/webhooks/{id}/secret
+POST /v1/projects/{slug}/webhooks/{id}/test
+GET /v1/team  your team and its people
+GET /v1/team/billing  the plan and bill (owners)
+GET /v1/team/usage  what the team used this month
