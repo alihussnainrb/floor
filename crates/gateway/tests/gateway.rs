@@ -175,6 +175,18 @@ async fn wait_for_certs(app: &Router, n: usize) {
     panic!("certificates were not issued");
 }
 
+/// The gateway listens a moment after its workers start, which may have the certificates first.
+async fn wait_for_ports(ports: &Ports) {
+    for addr in [ports.http, ports.https, ports.mqtts] {
+        for _ in 0..100 {
+            if tokio::net::TcpStream::connect(addr).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn routes_tls_limits_and_mqtts(db: PgPool) {
     floor_core::projects::create(
@@ -271,6 +283,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     gw.spawn_workers();
     let server = tokio::spawn(gw.clone().serve(stop_rx));
     wait_for_certs(&app, 4).await;
+    wait_for_ports(&ports).await;
     let (_, certs) = call(
         &app,
         Method::GET,
@@ -683,6 +696,7 @@ async fn a_project_with_devices_and_no_deploy(db: PgPool) {
     .unwrap();
     gw.reload().await.unwrap();
     wait_for_certs(&app, 1).await;
+    wait_for_ports(&ports).await;
     assert_eq!(certificates().await, ["sl.apps.test"]);
 
     let c = reqwest::Client::builder()
