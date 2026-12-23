@@ -14,13 +14,21 @@ impl Authenticator for TestAuth {
         _client_id: &str,
         username: Option<&str>,
         password: Option<&[u8]>,
+        at: &At,
     ) -> AuthFuture {
         let username = username.map(str::to_owned);
+        let at = at.project.clone();
         let ok = password == Some(b"ok".as_slice());
         Box::pin(async move {
             let username = username.ok_or(Refused::NotAuthorized)?;
+            if username.starts_with("away:") {
+                return Err(Refused::Unavailable);
+            }
             if !ok {
                 return Err(Refused::BadCredentials);
+            }
+            if at.is_some_and(|p| username.split(':').next() != Some(p.as_str())) {
+                return Err(Refused::NotAuthorized);
             }
             let topic = match username.split_once(':') {
                 Some((p, hw)) => format!("{p}/{hw}/#"),
@@ -54,9 +62,14 @@ async fn broker() -> (Broker, u16, Arc<Heard>) {
 }
 
 async fn broker_with(config: Config) -> (Broker, u16, Arc<Heard>) {
+    broker_taking(config, None).await
+}
+
+async fn broker_taking(config: Config, take: Option<TakeHook>) -> (Broker, u16, Arc<Heard>) {
     let heard = Arc::new(Heard::default());
     let (h1, h2, h3) = (heard.clone(), heard.clone(), heard.clone());
     let hooks = Hooks {
+        take,
         message: Some(Arc::new(move |m: &Message| {
             h1.messages
                 .lock()
@@ -392,6 +405,48 @@ async fn proxy_header_from_the_gateway_gives_the_device_address() {
     assert_eq!(addrs, [Some("203.0.113.5:4242".parse().unwrap())]);
 }
 
+/// The gateway also says at whose address the device connected, and the authenticator hears it.
+#[tokio::test]
+async fn proxy_header_says_whose_address_it_is() {
+    use rumqttc::mqttbytes::v4::{Connect, Login};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (_b, port, _) = broker().await;
+    // The first bytes of the answer to `sl:GW-1` behind these fields; nothing when closed.
+    let ask = async |fields: &[u8]| {
+        let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let mut header = b"\r\n\r\n\0\r\nQUIT\n\x21\x11".to_vec();
+        header.extend_from_slice(&(12 + fields.len() as u16).to_be_bytes());
+        header.extend_from_slice(&[203, 0, 113, 5, 10, 0, 0, 1, 0x10, 0x92, 0x22, 0xb3]);
+        header.extend_from_slice(fields);
+        let mut connect = Connect::new("gw1");
+        connect.login = Some(Login::new("sl:GW-1", "ok"));
+        let mut buf = bytes::BytesMut::new();
+        connect.write(&mut buf).unwrap();
+        header.extend_from_slice(&buf);
+        tcp.write_all(&header).await.unwrap();
+        let mut ack = [0u8; 4];
+        match tokio::time::timeout(Duration::from_secs(5), tcp.read_exact(&mut ack))
+            .await
+            .unwrap()
+        {
+            Ok(_) => ack.to_vec(),
+            Err(_) => vec![],
+        }
+    };
+    let (accepted, refused) = ([0x20, 2, 0, 0], [0x20, 2, 0, 5]);
+    assert_eq!(ask(b"\x02\x00\x07sl.test\xe0\x00\x02sl").await, accepted);
+    assert_eq!(ask(b"\x02\x00\x07wt.test\xe0\x00\x02wt").await, refused);
+    // Floor's own address, and fields Floor doesn't know.
+    assert_eq!(ask(b"\x02\x00\x0afloor.test").await, accepted);
+    assert_eq!(ask(b"\x04\x00\x01x\xe0\x00\x02sl").await, accepted);
+    // Cut off: not taken for a connection at Floor's own address.
+    assert!(ask(b"\xe0\x00\x09wt").await.is_empty());
+    assert!(ask(b"\xe0\x00").await.is_empty());
+}
+
 /// Another token naming a device's client id gets a session of its own: it can't close the
 /// device's connection, resume its session or read what was queued for it.
 #[tokio::test]
@@ -688,4 +743,131 @@ async fn proxy_headers_ignored_when_not_expected() {
         .unwrap_or(0);
     assert_eq!(n, 0, "closed: not MQTT");
     assert!(heard.addresses.lock().unwrap().is_empty());
+}
+
+/// The packets that come in within `wait`: acknowledged packet ids, and whether a ping was
+/// answered.
+async fn acks(el: &mut EventLoop, wait: Duration) -> (Vec<u16>, bool) {
+    let (mut ids, mut pinged) = (Vec::new(), false);
+    let end = tokio::time::Instant::now() + wait;
+    while let Ok(Ok(ev)) = tokio::time::timeout_at(end, el.poll()).await {
+        match ev {
+            Event::Incoming(Packet::PubAck(a)) => ids.push(a.pkid),
+            Event::Incoming(Packet::PingResp) => pinged = true,
+            _ => {}
+        }
+    }
+    (ids, pinged)
+}
+
+#[tokio::test]
+async fn a_taken_message_is_acknowledged_once_its_safe_and_in_order() {
+    let (safe, wait) = tokio::sync::watch::channel(false);
+    let take: TakeHook = Arc::new(move |m: &Message| {
+        let mut wait = wait.clone();
+        m.topic.ends_with("/telemetry").then(|| Taking {
+            units: 1,
+            done: Box::pin(async move { wait.wait_for(|safe| *safe).await.is_ok() }),
+        })
+    });
+    let (_b, port, heard) = broker_taking(Config::default(), Some(take)).await;
+    let mut o = MqttOptions::new("gw", "127.0.0.1", port);
+    o.set_credentials("sl:GW-1", "ok");
+    o.set_keep_alive(Duration::from_secs(1));
+    let (c, mut el) = AsyncClient::new(o, 32);
+    connect(&mut el).await.unwrap();
+    for (topic, body) in [("telemetry", "{}"), ("events", "{}"), ("telemetry", "{}")] {
+        c.publish(format!("sl/GW-1/{topic}"), QoS::AtLeastOnce, false, body)
+            .await
+            .unwrap();
+    }
+    // Not safe yet: nothing is acknowledged, not even the event behind it, but floord and its
+    // subscribers have heard all three, and pings are answered.
+    let (ids, pinged) = acks(&mut el, Duration::from_millis(1500)).await;
+    assert_eq!(ids, Vec::<u16>::new());
+    assert!(pinged);
+    assert_eq!(heard.messages.lock().unwrap().len(), 3);
+    safe.send(true).unwrap();
+    let (ids, _) = acks(&mut el, Duration::from_millis(300)).await;
+    assert_eq!(ids, vec![1, 2, 3]);
+    // With nothing being taken, the next is acknowledged at once.
+    c.publish("sl/GW-1/events", QoS::AtLeastOnce, false, "{}")
+        .await
+        .unwrap();
+    let (ids, _) = acks(&mut el, Duration::from_millis(300)).await;
+    assert_eq!(ids, vec![4]);
+}
+
+#[tokio::test]
+async fn what_floord_cant_take_isnt_acknowledged() {
+    let take: TakeHook = Arc::new(|_m: &Message| {
+        Some(Taking {
+            units: 1,
+            done: Box::pin(async { false }),
+        })
+    });
+    let (_b, port, _) = broker_taking(Config::default(), Some(take)).await;
+    let (c, mut el) = client(port, "gw", "sl:GW-1", "ok");
+    connect(&mut el).await.unwrap();
+    c.publish("sl/GW-1/telemetry", QoS::AtLeastOnce, false, "{}")
+        .await
+        .unwrap();
+    // The connection closes instead, so the client keeps the message and sends it again.
+    let end = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match tokio::time::timeout_at(end, el.poll()).await.unwrap() {
+            Ok(Event::Incoming(Packet::PubAck(_))) => panic!("acknowledged"),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_backlog_is_slowed_and_bounded() {
+    let config = Config {
+        take_rate: 100,
+        take_burst: 100,
+        max_taking: 2,
+        ..Config::default()
+    };
+    // 50 readings a message, taken at once.
+    let take: TakeHook = Arc::new(|_m: &Message| {
+        Some(Taking {
+            units: 50,
+            done: Box::pin(async { true }),
+        })
+    });
+    let (_b, port, heard) = broker_taking(config, Some(take)).await;
+    let (c, mut el) = client(port, "gw", "sl:GW-1", "ok");
+    connect(&mut el).await.unwrap();
+    for _ in 0..6 {
+        c.publish("sl/GW-1/telemetry/batch", QoS::AtLeastOnce, false, "[]")
+            .await
+            .unwrap();
+    }
+    // Two fit the burst; the rest are paid off at 100 a second. Nothing is dropped, and no
+    // more than two wait at once: the rest isn't read yet.
+    let (ids, _) = acks(&mut el, Duration::from_millis(250)).await;
+    assert_eq!(ids, vec![1, 2]);
+    assert!(heard.messages.lock().unwrap().len() <= 4);
+    let (ids, _) = acks(&mut el, Duration::from_millis(2300)).await;
+    assert_eq!(ids, vec![3, 4, 5, 6]);
+}
+
+#[tokio::test]
+async fn floords_own_trouble_isnt_held_against_an_address() {
+    let (_b, port, _) = broker().await;
+    // More than an address may fail in a minute, were it the devices' fault.
+    for i in 0..40 {
+        let (_c, mut el) = client(port, &format!("gw{i}"), &format!("away:GW-{i}"), "ok");
+        assert!(
+            connect(&mut el)
+                .await
+                .unwrap_err()
+                .contains("ServiceUnavailable")
+        );
+    }
+    let (_c, mut el) = client(port, "gw", "sl:GW-1", "ok");
+    connect(&mut el).await.unwrap();
 }

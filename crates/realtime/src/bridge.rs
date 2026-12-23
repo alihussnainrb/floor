@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -16,13 +16,22 @@ use floor_core::{Error, Result};
 use floor_devices::control;
 use floor_devices::presence::{self, Change};
 use floor_identity::{IdentityState, keys};
-use floor_mqtt::{AuthFuture, Authenticator, Broker, Grant, Hooks, Refused, Rule, WeakBroker};
+use floor_mqtt::{
+    At, AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Refused, Rule, Taking, WeakBroker,
+};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::RealtimeState;
 
 const FLUSH_SEEN_EVERY: Duration = Duration::from_secs(15);
+/// Readings in one `telemetry/batch` message; the rest are counted as rejected.
+pub const MAX_BATCH_READINGS: usize = 500;
+/// Bytes of device messages waiting to be stored, everyone's together. Past this a device's
+/// connection is closed without acknowledging: it keeps its readings and comes back later.
+const TAKING_BYTES: usize = 256 * 1024 * 1024;
+/// How long a batch's readings wait for a project's backend that has no room for them.
+const WAIT_FOR_BACKEND: Duration = Duration::from_secs(30);
 const RECONCILE_EVERY: Duration = Duration::from_secs(60);
 
 /// Devices sign in to the broker with their Floor device token as the password: signed by
@@ -36,8 +45,10 @@ impl Authenticator for DeviceAuth {
         _client_id: &str,
         username: Option<&str>,
         password: Option<&[u8]>,
+        at: &At,
     ) -> AuthFuture {
         let identity = self.0.clone();
+        let at = at.clone();
         let username = username.map(str::to_owned);
         let password = password
             .and_then(|p| std::str::from_utf8(p).ok())
@@ -48,11 +59,25 @@ impl Authenticator for DeviceAuth {
             };
             let claims = keys::verify(&identity.db, &token, &identity.issuer)
                 .await
-                .map_err(|_| Refused::BadCredentials)?;
+                .map_err(|e| {
+                    if e.is_unavailable() {
+                        Refused::Unavailable
+                    } else {
+                        Refused::BadCredentials
+                    }
+                })?;
             if claims["token_use"] != "device"
                 || claims["mqtt_username"].as_str() != Some(username.as_str())
             {
                 return Err(Refused::BadCredentials);
+            }
+            // A project's own address is for its devices.
+            if at
+                .project
+                .as_deref()
+                .is_some_and(|p| claims["project"].as_str() != Some(p))
+            {
+                return Err(Refused::NotAuthorized);
             }
             // A revoked or deleted device's token stays valid until it expires: ask the
             // registry, so it can't sign in again after being disconnected.
@@ -65,14 +90,26 @@ impl Authenticator for DeviceAuth {
                 })
                 .and_then(|d| uuid::Uuid::parse_str(d).ok())
                 .ok_or(Refused::BadCredentials)?;
-            let status: Option<String> =
-                sqlx::query_scalar("SELECT status FROM devices.devices WHERE id = $1")
+            let device: Option<(String, Option<String>)> =
+                sqlx::query_as("SELECT status, mqtt_host FROM devices.devices WHERE id = $1")
                     .bind(device_id)
                     .fetch_optional(&identity.db)
                     .await
-                    .map_err(|_| Refused::NotAuthorized)?;
-            if status.as_deref() != Some("active") {
+                    .map_err(|_| Refused::Unavailable)?;
+            let Some((_, was_at)) = device.filter(|(status, _)| status == "active") else {
                 return Err(Refused::NotAuthorized);
+            };
+            // Which addresses devices still use: written when it changes, seldom. Not worth
+            // refusing the device over.
+            if at.host != was_at
+                && let Err(e) =
+                    sqlx::query("UPDATE devices.devices SET mqtt_host = $2 WHERE id = $1")
+                        .bind(device_id)
+                        .bind(&at.host)
+                        .execute(&identity.db)
+                        .await
+            {
+                tracing::warn!(error = %e, "noting a device's MQTT address failed");
             }
             // Every rule must be readable: dropping one (a deny, say) would allow more.
             let rules: Vec<Rule> = claims["acl"]
@@ -116,6 +153,15 @@ pub struct BridgeStatus {
     saving: Arc<tokio::sync::Semaphore>,
     /// Device messages dropped because saving was saturated.
     pub dropped: AtomicU64,
+    /// Readings that came in `telemetry/batch` messages and went on as `telemetry`.
+    pub batch_readings: AtomicU64,
+    /// Readings (or whole batches) refused: not a JSON array of objects, or over
+    /// [`MAX_BATCH_READINGS`].
+    pub batch_rejected: AtomicU64,
+    /// Room for messages being stored ([`TAKING_BYTES`]).
+    taking: Arc<tokio::sync::Semaphore>,
+    /// Projects whose backend has no room, and since when.
+    backend_full: Mutex<HashMap<String, Instant>>,
 }
 
 impl Default for BridgeStatus {
@@ -130,6 +176,10 @@ impl Default for BridgeStatus {
             client: Mutex::default(),
             saving: Arc::new(tokio::sync::Semaphore::new(SAVING_AT_ONCE)),
             dropped: AtomicU64::default(),
+            batch_readings: AtomicU64::default(),
+            batch_rejected: AtomicU64::default(),
+            taking: Arc::new(tokio::sync::Semaphore::new(TAKING_BYTES)),
+            backend_full: Mutex::default(),
         }
     }
 }
@@ -270,6 +320,7 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
             }
         });
     }
+    let on_take = s.clone();
     let event = |connected: bool| {
         let events = events.clone();
         move |_client: &str, username: &str, addr: Option<std::net::SocketAddr>| {
@@ -279,15 +330,113 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
     };
     Hooks {
         // Live messages: not retained replays (the broker only replays to subscribers).
-        message: Some(Arc::new(move |m: &floor_mqtt::Message| {
-            on_message(&on_msg, &m.topic, &m.payload, false);
-        })),
+        message: Some(Arc::new(move |m: &Message| on_message(&on_msg, m, false))),
+        take: Some(Arc::new(move |m: &Message| take(&on_take, m))),
         connected: Some(Arc::new(event(true))),
         disconnected: Some(Arc::new(event(false))),
     }
 }
 
-fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
+/// Telemetry is acknowledged once it's stored, so what a device drops from its outbox Floor
+/// has: a QoS 1 reading, or a `telemetry/batch` message. A batch's readings then go on as
+/// ordinary `telemetry` messages, so ingest rules, backend triggers, MQTT subscribers and the
+/// realtime hub see them as they see any reading; while a rule's database or the backend is
+/// behind, the batch waits, and the device with it.
+fn take(s: &RealtimeState, m: &Message) -> Option<Taking> {
+    let mut levels = m.topic.splitn(3, '/');
+    let (project, hw, rest) = (levels.next()?, levels.next()?, levels.next()?);
+    let batch = match rest {
+        "telemetry" if m.qos > 0 && s.telemetry.is_some() => false,
+        "telemetry/batch" => true,
+        _ => return None,
+    };
+    let (readings, rejected) = if batch {
+        split_batch(&m.payload)
+    } else {
+        (vec![m.payload.to_vec()], 0)
+    };
+    if rejected > 0 {
+        s.bridge
+            .batch_rejected
+            .fetch_add(rejected, Ordering::Relaxed);
+        metrics::counter!("floor_mqtt_batch_rejected_total").increment(rejected);
+        tracing::debug!(topic = %m.topic, rejected, "refused readings in a telemetry batch");
+    }
+    let units = u32::try_from(readings.len()).unwrap_or(u32::MAX).max(1);
+    let size = u32::try_from(m.payload.len()).unwrap_or(u32::MAX);
+    let Ok(room) = s.bridge.taking.clone().try_acquire_many_owned(size) else {
+        metrics::counter!("floor_mqtt_take_refused_total").increment(1);
+        tracing::warn!(topic = %m.topic, "too many device messages waiting to be stored; the device will send this again");
+        return Some(Taking {
+            units,
+            done: Box::pin(async { false }),
+        });
+    };
+    let (s, project, hw, qos) = (s.clone(), project.to_owned(), hw.to_owned(), m.qos);
+    let received = OffsetDateTime::now_utc();
+    let done = Box::pin(async move {
+        let _room = room;
+        if !batch {
+            return match &s.telemetry {
+                Some(t) => t.keep(&project, &hw, readings, received).await,
+                None => true,
+            };
+        }
+        if let Some(t) = &s.telemetry
+            && !t.keep(&project, &hw, readings.clone(), received).await
+        {
+            return false;
+        }
+        let topic = format!("{project}/{hw}/telemetry");
+        let n = readings.len();
+        if let Some(data) = &s.data {
+            floor_data::ingest::wait_for_room(data, &project, &topic, n).await;
+        }
+        wait_for_backend(&s, &project, &topic, n).await;
+        // Nothing waits from here on, so the readings go on together or not at all.
+        if let Some(broker) = s.bridge.broker() {
+            for r in readings {
+                broker
+                    .publish_taken(&topic, bytes::Bytes::from(r), qos)
+                    .await;
+            }
+        }
+        s.bridge
+            .batch_readings
+            .fetch_add(n as u64, Ordering::Relaxed);
+        metrics::counter!("floor_mqtt_batch_readings_total").increment(n as u64);
+        true
+    });
+    Some(Taking { units, done })
+}
+
+/// Wait while the project's backend has no room for `n` more messages, up to
+/// [`WAIT_FOR_BACKEND`]. One that has been full for that long isn't waited for again until it
+/// has room: a backend that can't keep up loses its oldest triggers, as ever, and doesn't hold
+/// up the devices' telemetry.
+async fn wait_for_backend(s: &RealtimeState, project: &str, topic: &str, n: usize) {
+    let Some(has_room) = s.room.get() else {
+        return;
+    };
+    loop {
+        {
+            let room = has_room(topic, n);
+            let mut full = s.bridge.backend_full.lock().expect("bridge lock");
+            if room {
+                full.remove(project);
+                return;
+            }
+            let since = *full.entry(project.to_owned()).or_insert_with(Instant::now);
+            if since.elapsed() > WAIT_FOR_BACKEND {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn on_message(s: &RealtimeState, m: &Message, retained: bool) {
+    let (topic, payload) = (m.topic.as_str(), m.payload.as_ref());
     s.bridge.messages.fetch_add(1, Ordering::Relaxed);
     if crate::connect::is_ring(topic) {
         return;
@@ -307,10 +456,16 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
             .lock()
             .expect("seen lock")
             .insert((project.to_owned(), hw.to_owned()), now);
-        if let Some(data) = &s.data {
+        // A batch's readings come by themselves, once it's stored ([`take`]).
+        if let Some(data) = &s.data
+            && rest != Some("telemetry/batch")
+        {
             floor_data::ingest::offer(data, project, topic, payload, now);
         }
+        // Stored by [`take`] already: a batch's readings, and a device's own at QoS 1.
+        let stored = m.taken || (m.qos > 0 && m.from.is_some());
         if rest == Some("telemetry")
+            && !stored
             && let Some(t) = &s.telemetry
         {
             t.offer(project, hw, payload, now);
@@ -336,6 +491,23 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
             json!({ "topic": topic, "payload": payload_value(payload) }),
         );
     }
+}
+
+/// The readings of a batch, each as its own JSON object, and how many were refused.
+pub fn split_batch(payload: &[u8]) -> (Vec<Vec<u8>>, u64) {
+    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(payload) else {
+        return (Vec::new(), 1);
+    };
+    let mut rejected = items.len().saturating_sub(MAX_BATCH_READINGS) as u64;
+    let mut out = Vec::with_capacity(items.len().min(MAX_BATCH_READINGS));
+    for item in items.into_iter().take(MAX_BATCH_READINGS) {
+        if item.is_object() {
+            out.push(item.to_string().into_bytes());
+        } else {
+            rejected += 1;
+        }
+    }
+    (out, rejected)
 }
 
 fn on_health(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: OffsetDateTime) {
@@ -542,5 +714,15 @@ mod tests {
         assert_eq!(payload_value(br#"{"lux":40}"#), json!({ "lux": 40 }));
         assert_eq!(payload_value(b"online"), json!("online"));
         assert_eq!(payload_value(&[0xff, 0x00]), json!({ "base64": "/wA=" }));
+    }
+
+    #[test]
+    fn batches_split_into_readings() {
+        let (r, bad) = split_batch(br#"[{"a":1},2,{"b":2}]"#);
+        assert_eq!((r.len(), bad), (2, 1));
+        assert_eq!(split_batch(b"{}").1, 1);
+        let big = serde_json::to_vec(&vec![json!({"a": 1}); MAX_BATCH_READINGS + 7]).unwrap();
+        let (r, bad) = split_batch(&big);
+        assert_eq!((r.len(), bad), (MAX_BATCH_READINGS, 7));
     }
 }

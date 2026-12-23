@@ -48,6 +48,38 @@ impl Error {
         Self::Forbidden(why.into())
     }
 
+    /// A database failure worth trying again: Postgres is restarting, unreachable or full of
+    /// connections, not a row that will never fit.
+    pub fn is_transient(&self) -> bool {
+        let Self::Internal(err) = self else {
+            return false;
+        };
+        match err.downcast_ref::<sqlx::Error>() {
+            Some(
+                sqlx::Error::Io(_)
+                | sqlx::Error::Tls(_)
+                // A connection that was taken and closed by something in front of Postgres while
+                // it restarts (a pooler, a load balancer, Docker's port forwarding).
+                | sqlx::Error::Protocol(_)
+                | sqlx::Error::PoolTimedOut
+                | sqlx::Error::PoolClosed
+                | sqlx::Error::WorkerCrashed,
+            ) => true,
+            // 08: connection exception; 53: insufficient resources (too many connections, a full
+            // disk); 57P: the server is shutting down or starting; 25006: it's the old primary,
+            // read-only since a failover; 40001/40P01: serialization, deadlock.
+            Some(sqlx::Error::Database(d)) => d.code().is_some_and(|c| {
+                c.starts_with("08")
+                    || c.starts_with("53")
+                    || c.starts_with("57P")
+                    || c == "25006"
+                    || c == "40001"
+                    || c == "40P01"
+            }),
+            _ => false,
+        }
+    }
+
     fn status_and_code(&self) -> (StatusCode, &'static str) {
         match self {
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),

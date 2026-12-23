@@ -43,6 +43,13 @@ floor_signer_t floor_mbedtls_signer(floor_mbedtls_key_t *key);
 
 void floor_mbedtls_free(floor_mbedtls_key_t *key);
 
+/* Check a release offer's signature before installing it: `signature_b64` (the offer's
+ * `signature`, base64 DER ECDSA) over the file's SHA-256 `digest` (floor_sha256_*, compared
+ * with the offer's `sha256` too), by the release key built into the firmware, `pub_xy` (its X
+ * and Y, 32 bytes each). Returns FLOOR_OK only when it matches. */
+int floor_mbedtls_verify_digest(const uint8_t pub_xy[64], const uint8_t digest[32],
+                                const char *signature_b64);
+
 #ifdef __cplusplus
 }
 #endif

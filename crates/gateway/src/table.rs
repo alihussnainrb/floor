@@ -140,9 +140,19 @@ pub(crate) fn prefix_covers(prefix: &str, path: &str) -> bool {
             && (prefix.ends_with('/') || path.as_bytes().get(prefix.len()) == Some(&b'/')))
 }
 
+/// The hostname of a project with devices, which talk to Floor there.
+#[derive(Debug)]
+pub(crate) struct Address {
+    /// To floord. Not one in `gateway.routes`: its id is nil.
+    pub route: Arc<Route>,
+    /// On Floor's own domain (`sl.floor.example`), not one of the customer's.
+    pub on_floors: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct RouteTable {
     hosts: HashMap<String, Vec<Arc<Route>>>,
+    addresses: HashMap<String, Address>,
 }
 
 impl RouteTable {
@@ -157,7 +167,52 @@ impl RouteTable {
         for list in hosts.values_mut() {
             list.sort_by_key(|r| std::cmp::Reverse(r.path_prefix.len()));
         }
-        Self { hosts }
+        Self {
+            hosts,
+            addresses: HashMap::new(),
+        }
+    }
+
+    /// With the hostnames devices use: (hostname, project, whether it's on Floor's domain).
+    pub fn with_addresses(mut self, list: Vec<(String, String, bool)>) -> Self {
+        self.addresses = list
+            .into_iter()
+            .map(|(hostname, project, on_floors)| {
+                let route = Arc::new(Route::new(
+                    Uuid::nil(),
+                    hostname.clone(),
+                    "/".into(),
+                    Some(project),
+                    RouteKind::Floor,
+                    vec![],
+                    None,
+                    false,
+                    None,
+                ));
+                (hostname, Address { route, on_floors })
+            })
+            .collect();
+        self
+    }
+
+    pub fn address(&self, host: &str) -> Option<&Address> {
+        self.addresses.get(host)
+    }
+
+    /// Where a request goes that `floors` says is one Floor itself answers on a project's
+    /// hostname, or any other. On a customer's own hostname an app of theirs that covers the
+    /// path keeps it: it may well sign its devices in itself, and did before Floor could.
+    pub fn route_for(&self, host: &str, path: &str, floors: bool) -> Option<Arc<Route>> {
+        let found = self.find(host, path);
+        if floors && let Some(a) = self.addresses.get(host) {
+            let theirs = found
+                .as_ref()
+                .is_some_and(|r| matches!(r.kind, RouteKind::Upstream | RouteKind::Redirect));
+            if a.on_floors || !theirs {
+                return Some(a.route.clone());
+            }
+        }
+        found
     }
 
     pub fn find(&self, host: &str, path: &str) -> Option<Arc<Route>> {
@@ -175,7 +230,14 @@ impl RouteTable {
     }
 
     pub fn hostnames(&self) -> Vec<String> {
-        self.hosts.keys().cloned().collect()
+        let mut out: Vec<String> = self.hosts.keys().cloned().collect();
+        out.extend(
+            self.addresses
+                .keys()
+                .filter(|h| !self.hosts.contains_key(*h))
+                .cloned(),
+        );
+        out
     }
 
     pub fn routes(&self) -> impl Iterator<Item = &Arc<Route>> {
@@ -238,6 +300,26 @@ mod tests {
             "/"
         );
         assert!(table.find("b.example.com", "/").is_none());
+    }
+
+    #[test]
+    fn floors_paths_on_a_projects_address() {
+        let addresses = |on_floors| vec![("a.example.com".into(), "sl".into(), on_floors)];
+        let app = || vec![route("/", false)];
+        let kind = |t: &RouteTable, floors| t.route_for("a.example.com", "/mqtt", floors);
+        // On Floor's domain Floor answers its own paths, whatever is deployed there.
+        let t = RouteTable::new(app()).with_addresses(addresses(true));
+        assert_eq!(kind(&t, true).unwrap().kind, RouteKind::Floor);
+        assert_eq!(kind(&t, false).unwrap().kind, RouteKind::Upstream);
+        // On a customer's own hostname their app comes first.
+        let t = RouteTable::new(app()).with_addresses(addresses(false));
+        assert_eq!(kind(&t, true).unwrap().kind, RouteKind::Upstream);
+        // With nothing deployed only Floor's paths answer, and it still needs a certificate.
+        let t = RouteTable::new(vec![]).with_addresses(addresses(false));
+        assert_eq!(kind(&t, true).unwrap().project.as_deref(), Some("sl"));
+        assert!(kind(&t, false).is_none());
+        assert_eq!(t.hostnames(), ["a.example.com"]);
+        assert!(t.route_for("b.example.com", "/mqtt", true).is_none());
     }
 
     #[test]

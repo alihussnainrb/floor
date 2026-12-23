@@ -401,6 +401,12 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
                 .map_or_else(String::new, |e| e.listen.clone()),
         ),
     );
+    {
+        let engine = engine.clone();
+        realtime.set_room(std::sync::Arc::new(move |topic, n| {
+            engine.has_mqtt_room(topic, n)
+        }));
+    }
     // The MQTT broker, in this process: devices sign in with their Floor tokens.
     let broker = floor_mqtt::Broker::new(
         floor_mqtt::Config {
@@ -480,6 +486,22 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
              cookies Floor gets too. Give projects a domain of their own, or set \
              deploys.trusted_projects if every project belongs to people you trust"
         );
+    }
+    if let Some(domain) = projects_domain.clone() {
+        let db = db.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                match floor_devices::addresses::give(&db, &domain).await {
+                    Ok(given) if given.is_empty() => {}
+                    Ok(given) => {
+                        tracing::info!(addresses = ?given, "projects with devices have an address now")
+                    }
+                    Err(e) => tracing::warn!(error = %e, "giving projects their address failed"),
+                }
+            }
+        });
     }
     let deploys = floor_deploys::DeploysState::new(
         db.clone(),
@@ -745,6 +767,7 @@ fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> 
             .map(|d| format!("*.{}", d.trim_start_matches("*.")))
             .chain(cfg.projects_domain()?.and_then(|d| d.wildcard()))
             .collect(),
+        projects_domain: cfg.projects_domain()?,
         server_hostname: floor_gateway::domains::hostname_of(&cfg.server.public_url),
         public_ips: g.public_ips.clone(),
     })

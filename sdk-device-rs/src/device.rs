@@ -30,6 +30,10 @@ pub struct Claim {
     /// The enrollment group that admitted it, if one did.
     #[serde(default)]
     pub group: Option<String>,
+    /// The Auth organization (a customer, a site) it belongs to, by slug: set by the claim
+    /// code it used, or by an operator. `None` on floord before 2026-12-19 too.
+    #[serde(default)]
+    pub org: Option<String>,
 }
 
 /// A device token: the MQTT password, and the bearer token for the product's device routes.
@@ -73,6 +77,10 @@ pub(crate) fn unix_now() -> i64 {
         .unwrap_or_default()
 }
 
+/// To reach Floor, and to get an answer from it. (Downloads take as long as they take.)
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(45);
+
 struct Inner {
     config: Config,
     key: DeviceKey,
@@ -86,7 +94,7 @@ struct Inner {
 /// use floor_device::{Config, Device, DeviceKey, Event};
 ///
 /// let (key, _) = DeviceKey::load_or_create("/var/lib/floor/device.key")?;
-/// let config = Config::new("https://usefloor.dev", "sl", "SL-GW-0142")
+/// let config = Config::new("https://sl.floor.example", "sl", "SL-GW-0142")
 ///     .claim_code("K4M7-77Q2-X9AB")
 ///     .kind("sl-gateway")
 ///     .firmware_version("3.0.11");
@@ -129,10 +137,17 @@ struct ApiErrorDetail {
 impl Device {
     pub fn new(config: Config, key: DeviceKey) -> Result<Self> {
         config.validate()?;
-        let http = reqwest::Client::builder()
+        // A bad root certificate shows here, not at the first connection.
+        crate::connection::tls_client(&config.root_certificates)?;
+        let mut http = reqwest::Client::builder()
             .user_agent(concat!("floor-device-rs/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(20))
-            .build()?;
+            .connect_timeout(CONNECT_TIMEOUT);
+        for pem in &config.root_certificates {
+            for cert in reqwest::Certificate::from_pem_bundle(pem.as_bytes())? {
+                http = http.add_root_certificate(cert);
+            }
+        }
+        let http = http.build()?;
         Ok(Self {
             inner: Arc::new(Inner { config, key, http }),
         })
@@ -167,6 +182,7 @@ impl Device {
             .inner
             .http
             .post(format!("{}/v1/devices/claim", c.url))
+            .timeout(ANSWER_TIMEOUT)
             .json(&body)
             .send()
             .await?;
@@ -200,6 +216,7 @@ impl Device {
             .inner
             .http
             .post(c.token_url())
+            .timeout(ANSWER_TIMEOUT)
             .json(&json!({ "assertion": assertion, "firmware_version": c.firmware_version }))
             .send()
             .await?;
@@ -213,7 +230,8 @@ impl Device {
         Err(match status {
             401 => Error::Unauthorized,
             403 if message.contains("waiting for approval") => Error::Pending,
-            403 => Error::Revoked,
+            403 if message.contains("revoked") => Error::Revoked,
+            // Any other 403 isn't Floor's: a captive portal or a proxy on the way. It passes.
             _ => Error::Api {
                 status,
                 code,
@@ -244,17 +262,17 @@ impl Device {
     /// the device waits for approval.
     pub async fn connect(&self) -> Result<Connection> {
         let token = self.token().await?;
-        Ok(connection::spawn_single(self.clone(), Some(token)))
+        connection::spawn_single(self.clone(), Some(token)).await
     }
 
     /// [`Device::connect`], waiting for approval first if need be.
     pub async fn connect_when_approved(&self) -> Result<Connection> {
         let token = self.token_when_approved().await?;
-        Ok(connection::spawn_single(self.clone(), Some(token)))
+        connection::spawn_single(self.clone(), Some(token)).await
     }
 
-    pub(crate) fn spawn_into(&self, sink: Sink) -> connection::Handle {
-        connection::spawn(self.clone(), None, sink)
+    pub(crate) async fn spawn_into(&self, sink: Sink) -> Result<connection::Handle> {
+        connection::spawn(self.clone(), None, sink).await
     }
 }
 

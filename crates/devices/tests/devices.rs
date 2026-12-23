@@ -339,6 +339,7 @@ async fn pre_registered_codes_auto_approve_once(db: PgPool) {
     )
     .await;
     assert_eq!(body["status"], "active", "auto-approved: {body}");
+    assert_eq!(body["org"], Value::Null, "no organization: {body}");
     let (status, _) = call(
         &app,
         Method::POST,
@@ -348,6 +349,49 @@ async fn pre_registered_codes_auto_approve_once(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+
+    // A code made for an organization says so in the claim's answer, and again on a re-claim.
+    sqlx::query(
+        "INSERT INTO auth.orgs (id, project_id, slug, name, created_via)
+         SELECT $1, id, 'acme', 'Acme', 'backend' FROM core.projects WHERE slug = 'sac'",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .execute(&db)
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/projects/sac/claim-codes",
+        true,
+        json!({ "count": 1, "label": "Acme", "auto_approve": true, "org": "acme" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let acme_code = body["codes"][0].as_str().unwrap().to_owned();
+    let acme = Sim::new("sac", "SAC-GATE-07", 5);
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        "/devices/claim",
+        false,
+        acme.claim(Some(&acme_code)),
+    )
+    .await;
+    assert_eq!(
+        (body["status"].as_str(), body["org"].as_str()),
+        (Some("active"), Some("acme")),
+        "{body}"
+    );
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        "/devices/claim",
+        false,
+        acme.claim(None),
+    )
+    .await;
+    assert_eq!(body["org"], "acme", "{body}");
 
     // Single use: a second device with the same code goes to review.
     let other = Sim::new("sac", "SAC-GATE-06", 4);
@@ -375,7 +419,8 @@ async fn pre_registered_codes_auto_approve_once(db: PgPool) {
         .iter()
         .map(|c| c["uses"].as_i64().unwrap())
         .collect();
-    assert_eq!(uses.iter().sum::<i64>(), 1);
+    // One use of the G-10 code, one of Acme's.
+    assert_eq!(uses.iter().sum::<i64>(), 2);
 
     // Claims are validated.
     let mut bad = gate.claim(None);
@@ -688,4 +733,154 @@ async fn a_device_named_after_anothers_id_does_not_stand_in_for_it(db: PgPool) {
     let (_, device) = ask(Method::GET, at(&odd)).await;
     assert_eq!(device["id"], odd.as_str());
     assert_eq!(device["hardware_id"], real.as_str());
+}
+
+/// At a project's own address devices claim and sign in for that project only, and Floor notes
+/// where, for Floor Connect.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn devices_sign_in_at_their_projects_address(db: PgPool) {
+    use floor_core::ProjectAddress;
+    use floor_core::addresses::project_at;
+    for slug in ["sl", "wt"] {
+        floor_core::projects::create(
+            &db,
+            CreateProject {
+                slug: slug.into(),
+                name: slug.into(),
+                hostnames: vec![format!("{slug}.floor-apps.test")],
+            },
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(project_at(&db, "nobody.test").await.unwrap(), None);
+    let at = project_at(&db, "sl.floor-apps.test")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(at.project, "sl");
+    let floors = app(db.clone());
+    // As floord's layer hands it on.
+    let there = |at: &ProjectAddress| floors.clone().layer(axum::Extension(at.clone()));
+    let sl = there(&at);
+    let wt = there(
+        &project_at(&db, "wt.floor-apps.test")
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+
+    let gw = Sim::new("sl", "SL-1", 7);
+    let claim =
+        async |app: &Router| call(app, Method::POST, "/devices/claim", false, gw.claim(None)).await;
+    let (status, body) = claim(&wt).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = claim(&sl).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["device_id"].as_str().unwrap().to_owned();
+    let approve = format!("/admin/devices/{id}/approve");
+    call(&floors, Method::POST, &approve, true, Value::Null).await;
+
+    let sign_in = async |app: &Router, aud: &str| {
+        let body = json!({ "assertion": gw.assertion(&format!("{aud}/v1/devices/token"), 120) });
+        call(app, Method::POST, "/devices/token", false, body)
+            .await
+            .0
+    };
+    let address = async || -> Option<String> {
+        let path = format!("/admin/devices/{id}");
+        let (_, body) = call(&floors, Method::GET, &path, true, Value::Null).await;
+        body["address"].as_str().map(str::to_owned)
+    };
+    let (own, others) = ("https://sl.floor-apps.test", "https://wt.floor-apps.test");
+    assert_eq!(sign_in(&sl, own).await, StatusCode::OK);
+    assert_eq!(address().await.as_deref(), Some(own));
+    // Refused, and nothing noted: another project's address, signed for either; another
+    // project's audience at this one; the project's audience at Floor's own address.
+    assert_eq!(sign_in(&wt, own).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in(&wt, others).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in(&wt, ISSUER).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in(&sl, others).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in(&floors, own).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(address().await.as_deref(), Some(own));
+    // Floor's own address goes on working.
+    assert_eq!(sign_in(&floors, ISSUER).await, StatusCode::OK);
+    assert_eq!(address().await.as_deref(), Some(ISSUER));
+}
+
+/// A project from before Floor had a domain gets its address once it has devices.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn projects_with_devices_get_an_address(db: PgPool) {
+    use floor_core::ProjectsDomain;
+    let app = app(db.clone());
+    for (slug, hostnames) in [
+        ("sl", vec!["lights.example.com".to_owned()]),
+        ("web", vec![]),
+        ("app", vec![]),
+        ("wt", vec![]),
+        ("other", vec!["wt.usefloor.test".to_owned()]),
+    ] {
+        floor_core::projects::create(
+            &db,
+            CreateProject {
+                slug: slug.into(),
+                name: slug.into(),
+                hostnames,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let domain =
+        ProjectsDomain::new("usefloor.test", Some("app.usefloor.test"), None, true).unwrap();
+    let give = async || floor_devices::addresses::give(&db, &domain).await.unwrap();
+    assert!(give().await.is_empty(), "nobody has devices yet");
+    // `app` is Floor's own name, and `wt`'s address is someone else's: they stay without.
+    for (seed, project) in [(21, "sl"), (22, "app"), (23, "wt")] {
+        let sim = Sim::new(project, "GW-1", seed);
+        let (status, body) =
+            call(&app, Method::POST, "/devices/claim", false, sim.claim(None)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    assert_eq!(give().await, ["sl.usefloor.test"]);
+    assert!(give().await.is_empty());
+    let hostnames = floor_core::projects::get(&db, "sl")
+        .await
+        .unwrap()
+        .hostnames;
+    assert_eq!(hostnames, ["lights.example.com", "sl.usefloor.test"]);
+
+    // Floor moves to another domain: devices keep the address they have, and it's still known as
+    // one Floor gave, also once the project's hostnames are edited.
+    let next =
+        ProjectsDomain::new("floor-apps.test", Some("app.usefloor.test"), None, false).unwrap();
+    let given = floor_devices::addresses::give(&db, &next).await.unwrap();
+    assert_eq!(given, ["sl.floor-apps.test", "wt.floor-apps.test"]);
+    let change = floor::api::UpdateProject {
+        hostnames: Some(vec![
+            "sl.floor-apps.test".into(),
+            "sl.usefloor.test".into(),
+            "new.example.com".into(),
+        ]),
+        ..Default::default()
+    };
+    floor_core::projects::update(&db, "sl", change)
+        .await
+        .unwrap();
+    let kept: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT h.hostname, h.from_floor FROM core.project_hostnames h
+           JOIN core.projects p ON p.id = h.project_id WHERE p.slug = 'sl' ORDER BY 1",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let of = |host: &str, from_floor| (host.to_owned(), from_floor);
+    assert_eq!(
+        kept,
+        [
+            of("new.example.com", false),
+            of("sl.floor-apps.test", true),
+            of("sl.usefloor.test", true),
+        ]
+    );
 }

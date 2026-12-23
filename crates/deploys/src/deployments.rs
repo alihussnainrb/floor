@@ -7,7 +7,7 @@ use floor::api::{
     CreateDeployment, DeployEnvironment, DeployEvent, DeployKind, DeployStatus, DeployTargetSpec,
     Deployment, DeploymentDetail, Project,
 };
-use floor_core::{Error, Result, projects};
+use floor_core::{Error, Result, addresses, projects};
 use floor_identity::Principal;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -294,10 +294,61 @@ async fn address(
             }
         }
     }
+    if kind == DeployKind::App
+        && let Some((path, _)) = addresses::FLOORS.iter().find(|(p, _)| *p == prefix)
+        && on_floors_domain(s, project, &host).await?
+    {
+        return Err(Error::invalid(format!(
+            "Floor itself answers {path} on {host}, for {slug}'s devices: mount {} somewhere else",
+            target.name
+        )));
+    }
     Ok(if prefix == "/" {
         host
     } else {
         format!("{host}{prefix}")
+    })
+}
+
+/// Whether `host` is the project's address on Floor's domain, or on one Floor had before, where what Floor answers itself
+/// comes before the project's apps. On a customer's own hostname it's the other way round.
+async fn on_floors_domain(s: &DeploysState, project: &Project, host: &str) -> Result<bool> {
+    let domain = s.config.projects_domain.as_ref();
+    if domain.is_some_and(|d| d.address(&project.slug) == host) {
+        return Ok(true);
+    }
+    let from_floor = "SELECT from_floor FROM core.project_hostnames
+                       WHERE hostname = $1 AND project_id = $2";
+    Ok(sqlx::query_scalar(from_floor)
+        .bind(host)
+        .bind(project.id)
+        .fetch_optional(&s.db)
+        .await?
+        .unwrap_or(false))
+}
+
+/// What an app that answers at `address` (`host` or `host/path`) never gets, because Floor
+/// answers it for the project's devices.
+fn kept_by_floor(address: &str) -> Option<String> {
+    let (host, prefix) = routing::split_mount(address).ok()?;
+    let under = |path: &str| {
+        path.strip_prefix(prefix.trim_end_matches('/'))
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    let paths: Vec<String> = addresses::FLOORS
+        .iter()
+        .filter(|(path, _)| under(path))
+        .map(|(path, asks)| match asks {
+            addresses::Asks::Post => format!("POST {path}"),
+            addresses::Asks::WebSocket => format!("WebSockets at {path}"),
+        })
+        .collect();
+    (!paths.is_empty()).then(|| {
+        format!(
+            "On {host} Floor answers these itself, for the project's devices, and the app doesn't \
+             get them: {}",
+            paths.join(", ")
+        )
     })
 }
 
@@ -490,6 +541,12 @@ pub async fn create(
         ),
     )
     .await;
+    if kind == DeployKind::App
+        && let Some(kept) = kept_by_floor(&hostname)
+        && on_floors_domain(s, &project, hostname.split('/').next().unwrap_or_default()).await?
+    {
+        event(s, id, "info", kept).await;
+    }
     github::report(s, id);
     get(s, slug, id).await
 }

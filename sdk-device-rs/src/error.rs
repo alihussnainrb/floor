@@ -38,6 +38,9 @@ pub enum Error {
     Closed,
     #[error("bad configuration: {0}")]
     Config(String),
+    /// A reading or message Floor wouldn't take: not a JSON object, or over 64 KiB.
+    #[error("reading: {0}")]
+    Reading(String),
     #[error("device key: {0}")]
     Key(String),
     #[error("update: {0}")]

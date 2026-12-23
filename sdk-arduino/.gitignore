@@ -1,0 +1,5 @@
+# Copied from ../sdk-c by tools/vendor.sh
+src/floor/
+src/floor_c/
+src/floor_mbedtls.*
+src/floor_esp.*

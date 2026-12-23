@@ -1035,14 +1035,165 @@ async fn devices_on_floords_broker(db: PgPool) {
     spin.abort();
 }
 
-/// MQTT over WebSocket at `/mqtt` (subprotocol `mqtt`), as Smart Access Control's devices use it.
+/// `telemetry/batch`: a device's backlog in one message comes out as ordinary readings.
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn mqtt_over_websocket(db: PgPool) {
+async fn telemetry_batches_become_readings(db: PgPool) {
+    use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+    use std::sync::atomic::Ordering;
+
+    project(&db, "sl").await;
+    let id = device(&db, "sl", "GW-1").await;
+    let state = RealtimeState::new(identity(&db));
+    let broker = floor_mqtt::Broker::new(
+        floor_mqtt::Config::default(),
+        std::sync::Arc::new(floor_realtime::DeviceAuth(state.identity.clone())),
+        floor_realtime::hooks(&state),
+        Some(db.clone()),
+    );
+    broker.start().await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let b = broker.clone();
+    tokio::spawn(async move { b.serve(listener).await });
+    state.spawn_bridge(broker.clone());
+
+    let key = keys::active(&db, &state.identity.secrets).await.unwrap();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let token = keys::sign(
+        &key,
+        &json!({
+            "iss": ISSUER, "sub": format!("device:{id}"), "aud": "floor-device",
+            "iat": now, "exp": now + 3600, "token_use": "device", "mqtt_username": "sl:GW-1",
+            "acl": [{ "permission": "allow", "action": "all", "topic": "sl/GW-1/#" }],
+        }),
+    )
+    .unwrap();
+    let mut o = MqttOptions::new("gw-1", "127.0.0.1", port);
+    o.set_credentials("sl:GW-1", token);
+    let (gw, mut el) = AsyncClient::new(o, 16);
+    gw.subscribe("sl/GW-1/telemetry", QoS::AtLeastOnce)
+        .await
+        .unwrap();
+    // Wait for the SUBACK before publishing.
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), el.poll())
+            .await
+            .unwrap()
+        {
+            Ok(Event::Incoming(Packet::SubAck(_))) => break,
+            Ok(_) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+    let batch = json!([
+        { "ts": now - 120, "temp_c": 20.5 },
+        { "ts": now - 60, "temp_c": 21.0 },
+        "not an object",
+        { "ts": now, "temp_c": 21.5 },
+    ]);
+    gw.publish(
+        "sl/GW-1/telemetry/batch",
+        QoS::AtLeastOnce,
+        false,
+        batch.to_string(),
+    )
+    .await
+    .unwrap();
+    let mut got = Vec::new();
+    while got.len() < 3 {
+        match tokio::time::timeout(Duration::from_secs(5), el.poll())
+            .await
+            .expect("the readings")
+        {
+            Ok(Event::Incoming(Packet::Publish(p))) => {
+                assert_eq!(p.topic, "sl/GW-1/telemetry");
+                got.push(serde_json::from_slice::<Value>(&p.payload).unwrap());
+            }
+            Ok(_) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+    // In the order the device sent them.
+    let temps: Vec<f64> = got.iter().map(|v| v["temp_c"].as_f64().unwrap()).collect();
+    assert_eq!(temps, [20.5, 21.0, 21.5]);
+    assert_eq!(got[0]["ts"], now - 120);
+    assert_eq!(state.bridge.batch_readings.load(Ordering::Relaxed), 3);
+    assert_eq!(state.bridge.batch_rejected.load(Ordering::Relaxed), 1);
+
+    // Not an array at all: refused whole, nothing goes on.
+    gw.publish(
+        "sl/GW-1/telemetry/batch",
+        QoS::AtLeastOnce,
+        false,
+        r#"{"temp_c":1}"#,
+    )
+    .await
+    .unwrap();
+    let none = tokio::time::timeout(Duration::from_millis(500), async {
+        loop {
+            if let Ok(Event::Incoming(Packet::Publish(p))) = el.poll().await {
+                return p;
+            }
+        }
+    })
+    .await;
+    assert!(
+        none.is_err(),
+        "nothing should come of a batch that isn't an array"
+    );
+    assert_eq!(state.bridge.batch_rejected.load(Ordering::Relaxed), 2);
+}
+
+/// MQTT over WebSocket at `/mqtt` (subprotocol `mqtt`), as Smart Access Control's devices use it.
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Sign in to MQTT over a WebSocket, calling `host`: the socket and the broker's answer.
+async fn mqtt_ws(
+    port: u16,
+    host: &str,
+    username: &str,
+    token: &str,
+) -> (Ws, rumqttc::ConnectReturnCode) {
     use bytes::BytesMut;
     use futures_util::{SinkExt, StreamExt};
     use rumqttc::mqttbytes::v4::{Connect, Login, Packet};
     use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
+    let mut req = format!("ws://127.0.0.1:{port}/mqtt")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("sec-websocket-protocol", "mqtt".parse().unwrap());
+    req.headers_mut().insert("host", host.parse().unwrap());
+    let (mut ws, res) = tokio_tungstenite::connect_async(req).await.unwrap();
+    assert_eq!(res.headers()["sec-websocket-protocol"], "mqtt");
+    let mut connect = Connect::new("dev-1");
+    connect.login = Some(Login::new(username, token));
+    let mut buf = BytesMut::new();
+    connect.write(&mut buf).unwrap();
+    ws.send(Message::Binary(buf.to_vec().into())).await.unwrap();
+    let mut got = BytesMut::new();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+        {
+            Some(Ok(Message::Binary(b))) => {
+                got.extend_from_slice(&b);
+                match Packet::read(&mut got, 1024) {
+                    Ok(Packet::ConnAck(a)) => return (ws, a.code),
+                    Ok(other) => panic!("{other:?}"),
+                    Err(_) => {}
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn mqtt_over_websocket(db: PgPool) {
     project(&db, "sac").await;
     let id = device(&db, "sac", "dev-1").await;
     let state = RealtimeState::new(identity(&db));
@@ -1070,37 +1221,8 @@ async fn mqtt_over_websocket(db: PgPool) {
     )
     .unwrap();
 
-    let mut req = format!("ws://127.0.0.1:{port}/mqtt")
-        .into_client_request()
-        .unwrap();
-    req.headers_mut()
-        .insert("sec-websocket-protocol", "mqtt".parse().unwrap());
-    let (mut ws, res) = tokio_tungstenite::connect_async(req).await.unwrap();
-    assert_eq!(res.headers()["sec-websocket-protocol"], "mqtt");
-    let mut connect = Connect::new("dev-1");
-    connect.login = Some(Login::new("sac:dev-1", token));
-    let mut buf = BytesMut::new();
-    connect.write(&mut buf).unwrap();
-    ws.send(Message::Binary(buf.to_vec().into())).await.unwrap();
-    let mut got = BytesMut::new();
-    let packet = loop {
-        match tokio::time::timeout(Duration::from_secs(5), ws.next())
-            .await
-            .unwrap()
-        {
-            Some(Ok(Message::Binary(b))) => {
-                got.extend_from_slice(&b);
-                if let Ok(p) = Packet::read(&mut got, 1024) {
-                    break p;
-                }
-            }
-            other => panic!("{other:?}"),
-        }
-    };
-    match packet {
-        Packet::ConnAck(a) => assert_eq!(a.code, rumqttc::ConnectReturnCode::Success),
-        other => panic!("{other:?}"),
-    }
+    let (ws, code) = mqtt_ws(port, "floor.test", "sac:dev-1", &token).await;
+    assert_eq!(code, rumqttc::ConnectReturnCode::Success);
     assert!(
         broker
             .connected_usernames()
@@ -1125,6 +1247,74 @@ async fn mqtt_over_websocket(db: PgPool) {
         gone,
         "the WebSocket session should end when its socket does"
     );
+}
+
+/// At a project's own address the broker takes that project's devices only, and Floor notes
+/// which address each one uses.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn mqtt_at_a_projects_address(db: PgPool) {
+    use rumqttc::ConnectReturnCode::{NotAuthorized, Success};
+
+    for slug in ["sl", "wt"] {
+        project(&db, slug).await;
+    }
+    let id = device(&db, "sl", "GW-1").await;
+    let state = RealtimeState::new(identity(&db));
+    let broker = floor_mqtt::Broker::new(
+        floor_mqtt::Config::default(),
+        std::sync::Arc::new(floor_realtime::DeviceAuth(state.identity.clone())),
+        floor_realtime::hooks(&state),
+        None,
+    );
+    state.spawn_bridge(broker.clone());
+    // As floord hands it on: whose address it is, unless it's Floor's own.
+    let serve = async |at: Option<&str>| {
+        let mut app = floor_realtime::mqtt_ws::router(state.clone());
+        if let Some(slug) = at {
+            app = app.layer(axum::Extension(floor_core::ProjectAddress {
+                hostname: format!("{slug}.apps.test"),
+                project: slug.into(),
+                project_id: Uuid::nil(),
+            }));
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        port
+    };
+    let (floors, sl, wt) = (
+        serve(None).await,
+        serve(Some("sl")).await,
+        serve(Some("wt")).await,
+    );
+
+    let key = keys::active(&db, &state.identity.secrets).await.unwrap();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let token = keys::sign(
+        &key,
+        &json!({
+            "iss": ISSUER, "sub": format!("device:{id}"), "iat": now, "exp": now + 3600,
+            "token_use": "device", "project": "sl", "mqtt_username": "sl:GW-1",
+            "acl": [{ "permission": "allow", "action": "all", "topic": "sl/GW-1/#" }],
+        }),
+    )
+    .unwrap();
+    let mqtt_host = async || -> Option<String> {
+        sqlx::query_scalar("SELECT mqtt_host FROM devices.devices WHERE id = $1")
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    let (_ws, code) = mqtt_ws(sl, "sl.apps.test", "sl:GW-1", &token).await;
+    assert_eq!(code, Success);
+    assert_eq!(mqtt_host().await.as_deref(), Some("sl.apps.test"));
+    let (_ws, code) = mqtt_ws(wt, "wt.apps.test", "sl:GW-1", &token).await;
+    assert_eq!(code, NotAuthorized);
+    assert_eq!(mqtt_host().await.as_deref(), Some("sl.apps.test"));
+    let (_ws, code) = mqtt_ws(floors, "floor.test:443", "sl:GW-1", &token).await;
+    assert_eq!(code, Success);
+    assert_eq!(mqtt_host().await.as_deref(), Some("floor.test"));
 }
 
 /// Floor Connect: a person starts a session, the device hears the ring on MQTT, both sides
@@ -1246,6 +1436,12 @@ async fn connect_pairs_a_person_and_a_device(db: PgPool) {
     }
     assert!(online, "the device should be online");
 
+    // It signed in at its project's own address, so it's rung there.
+    sqlx::query("UPDATE devices.devices SET address = 'https://sl.apps.test' WHERE id = $1")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
     let (status, started) = post(&app, start, &session_token, body).await;
     assert_eq!(status, StatusCode::CREATED, "{started}");
     let ring: Value = loop {
@@ -1262,7 +1458,7 @@ async fn connect_pairs_a_person_and_a_device(db: PgPool) {
     };
     assert_eq!(ring["session"], started["session"]);
     assert_eq!(ring["cols"], 80);
-    assert!(ring["url"].as_str().unwrap().ends_with("/v1/connect/agent"));
+    assert_eq!(ring["url"], "https://sl.apps.test/v1/connect/agent");
 
     // A wrong ticket is refused before the upgrade.
     let base = format!("ws://127.0.0.1:{port}");
@@ -1278,6 +1474,21 @@ async fn connect_pairs_a_person_and_a_device(db: PgPool) {
         ring["session"].as_str().unwrap(),
         ring["ticket"].as_str().unwrap()
     );
+    // Not at another project's address: refused there, and the ticket still works.
+    let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let elsewhere = agent.replace(
+        &port.to_string(),
+        &other.local_addr().unwrap().port().to_string(),
+    );
+    let at_wt = app
+        .clone()
+        .layer(axum::Extension(floor_core::ProjectAddress {
+            hostname: "wt.apps.test".into(),
+            project: "wt".into(),
+            project_id: Uuid::nil(),
+        }));
+    tokio::spawn(async move { axum::serve(other, at_wt).await.unwrap() });
+    assert!(tokio_tungstenite::connect_async(elsewhere).await.is_err());
     let (mut dev, _) = tokio_tungstenite::connect_async(agent.clone())
         .await
         .unwrap();

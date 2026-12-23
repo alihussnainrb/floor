@@ -335,6 +335,25 @@ impl EngineState {
         }
     }
 
+    /// Whether `n` more messages on `topic` can wait for the project's backend without pushing
+    /// others out. True when nothing there wants them one by one, and when no backend is up
+    /// (they wait, and the oldest go, as ever).
+    pub fn has_mqtt_room(&self, topic: &str, n: usize) -> bool {
+        let Some(project) = topic.split('/').next() else {
+            return true;
+        };
+        let projects = self.inner.projects.lock().expect("engine lock");
+        let Some(slot) = projects.get(project) else {
+            return true;
+        };
+        slot.live.is_none()
+            || !slot
+                .specs
+                .iter()
+                .any(|s| matches!(s, Spec::Mqtt(f) if floor_mqtt::topic::matches(f, topic)))
+            || slot.parked.len() + n <= self.inner.config.max_parked
+    }
+
     /// An MQTT message: to the project's live backend if one of its filters matches.
     pub fn on_mqtt(&self, topic: &str, payload: &[u8], retain: bool) {
         if floor_realtime::connect::is_ring(topic) {

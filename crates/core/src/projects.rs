@@ -232,11 +232,24 @@ pub async fn update(db: &PgPool, slug: &str, input: UpdateProject) -> Result<Pro
     .ok_or_else(|| Error::not_found(format!("project {slug:?} not found")))?;
 
     if let Some(hostnames) = hostnames {
-        sqlx::query("DELETE FROM core.project_hostnames WHERE project_id = $1")
+        // Those that stay keep what's known about them (`from_floor`).
+        let gone = "DELETE FROM core.project_hostnames
+                     WHERE project_id = $1 AND hostname <> ALL($2)";
+        sqlx::query(gone)
             .bind(id)
+            .bind(&hostnames)
             .execute(&mut *tx)
             .await?;
-        insert_hostnames(&mut tx, id, &hostnames).await?;
+        let kept: Vec<String> =
+            sqlx::query_scalar("SELECT hostname FROM core.project_hostnames WHERE project_id = $1")
+                .bind(id)
+                .fetch_all(&mut *tx)
+                .await?;
+        let new: Vec<String> = hostnames
+            .into_iter()
+            .filter(|h| !kept.contains(h))
+            .collect();
+        insert_hostnames(&mut tx, id, &new).await?;
     }
     tx.commit().await?;
     get(db, slug).await
@@ -332,7 +345,8 @@ pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
 }
 
 /// Give a project the address on Floor's domain it would have got when it was made: one from
-/// before Floor had a domain, say. Returns the address.
+/// before Floor had a domain, say. Returns the address. It stays Floor's to answer devices at
+/// when Floor's domain changes later.
 pub async fn claim_address(
     db: &PgPool,
     project: &Project,
@@ -340,11 +354,19 @@ pub async fn claim_address(
 ) -> Result<String> {
     domain.check_slug(&project.slug)?;
     let address = domain.address(&project.slug);
+    let mut tx = db.begin().await?;
     if !project.hostnames.contains(&address) {
-        let mut tx = db.begin().await?;
         insert_hostnames(&mut tx, project.id, std::slice::from_ref(&address)).await?;
-        tx.commit().await?;
     }
+    sqlx::query(
+        "UPDATE core.project_hostnames SET from_floor = true
+          WHERE hostname = $1 AND project_id = $2",
+    )
+    .bind(&address)
+    .bind(project.id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(address)
 }
 

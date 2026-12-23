@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include <mbedtls/base64.h>
 #include <mbedtls/ecdsa.h>
 #include <mbedtls/md.h>
 
@@ -87,4 +88,32 @@ void floor_mbedtls_free(floor_mbedtls_key_t *key)
     mbedtls_ctr_drbg_free(&key->drbg);
     mbedtls_entropy_free(&key->entropy);
     key->ready = 0;
+}
+
+int floor_mbedtls_verify_digest(const uint8_t pub_xy[64], const uint8_t digest[32],
+                                const char *signature_b64)
+{
+    mbedtls_ecp_keypair kp;
+    mbedtls_ecp_group grp;
+    mbedtls_ecp_point q;
+    uint8_t point[65], der[MBEDTLS_ECDSA_MAX_LEN];
+    size_t der_len = 0;
+    int ok;
+    if (!pub_xy || !digest || !signature_b64 ||
+        mbedtls_base64_decode(der, sizeof der, &der_len, (const unsigned char *)signature_b64,
+                              strlen(signature_b64)) != 0)
+        return FLOOR_ERR_ARG;
+    point[0] = 0x04;
+    memcpy(point + 1, pub_xy, 64);
+    mbedtls_ecp_keypair_init(&kp);
+    mbedtls_ecp_group_init(&grp);
+    mbedtls_ecp_point_init(&q);
+    ok = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
+         mbedtls_ecp_point_read_binary(&grp, &q, point, sizeof point) == 0 &&
+         mbedtls_ecp_set_public_key(MBEDTLS_ECP_DP_SECP256R1, &kp, &q) == 0 &&
+         mbedtls_ecdsa_read_signature(&kp, digest, 32, der, der_len) == 0;
+    mbedtls_ecp_point_free(&q);
+    mbedtls_ecp_group_free(&grp);
+    mbedtls_ecp_keypair_free(&kp);
+    return ok ? FLOOR_OK : FLOOR_ERR_CRYPTO;
 }

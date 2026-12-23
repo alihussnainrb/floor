@@ -25,6 +25,7 @@
     "./ship/self-host",
     "---Floor's services---",
     "./services/devices-and-mqtt",
+    "./services/device-sdk-esp32",
     "./services/device-sdk-c",
     "./services/device-sdk-rust",
     "./services/maps-and-geofences",

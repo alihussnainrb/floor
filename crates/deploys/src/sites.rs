@@ -302,19 +302,7 @@ fn auth_project(path: &str) -> Option<&str> {
 
 /// The host a request is for, lowercase and without its port.
 pub fn host_of(req: &Request) -> Option<String> {
-    let raw = req
-        .headers()
-        .get("x-forwarded-host")
-        .or_else(|| req.headers().get(header::HOST))?
-        .to_str()
-        .ok()?;
-    let host = raw.split(',').next()?.trim();
-    // Drop a port, but keep IPv6 literals whole.
-    let host = match host.rsplit_once(':') {
-        Some((h, p)) if !h.contains(':') && p.chars().all(|c| c.is_ascii_digit()) => h,
-        _ => host,
-    };
-    Some(host.to_ascii_lowercase())
+    floor_core::addresses::host_of(req.headers())
 }
 
 async fn fetch(s: &DeploysState, site: &SiteRef, path: &str) -> Result<Option<Arc<Cached>>> {
@@ -339,6 +327,14 @@ async fn fetch(s: &DeploysState, site: &SiteRef, path: &str) -> Result<Option<Ar
 
 /// The layer: serve the site that owns this host, or pass the request on.
 pub async fn serve(State(s): State<DeploysState>, req: Request, next: Next) -> Response {
+    // What Floor itself answers on a project's hostnames, for its devices.
+    if req
+        .extensions()
+        .get::<floor_core::ProjectAddress>()
+        .is_some()
+    {
+        return next.run(req).await;
+    }
     let site = host_of(&req).and_then(|h| s.sites.read().ok()?.get(&h).cloned());
     let Some(site) = site else {
         return next.run(req).await;
