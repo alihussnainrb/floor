@@ -15,12 +15,17 @@ pub struct ProjectsDomain {
 }
 
 impl ProjectsDomain {
-    /// `floors` are the hostnames people reach Floor itself at. The domain can't be one of them,
-    /// nor above or below one: a project could take a name of Floor's, or set cookies on it.
-    /// When every project is `trusted`, it can be above one (`usefloor.dev` for a Floor at
-    /// `app.usefloor.dev`); no project gets a name that leads to Floor. Only `localhost` may be
-    /// both, in development.
-    pub fn new(domain: &str, floors: &[&str], trusted: bool) -> Result<Self> {
+    /// `public` and `admin` are the hostnames people reach Floor itself at, when they're names.
+    /// The domain can't be one of them, nor above or below one: a project could take a name of
+    /// Floor's, or set cookies on it. When every project is `trusted`, it can be `public` itself
+    /// (`gate.app.usefloor.dev` for a Floor at `app.usefloor.dev`) or above either; no project
+    /// gets a name that leads to Floor. Only `localhost` may be both, in development.
+    pub fn new(
+        domain: &str,
+        public: Option<&str>,
+        admin: Option<&str>,
+        trusted: bool,
+    ) -> Result<Self> {
         let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
         if domain == "localhost" {
             return Ok(Self {
@@ -29,32 +34,42 @@ impl ProjectsDomain {
             });
         }
         validate::hostname(&domain)?;
-        if let Some(own) = floors.iter().find(|own| at_or_under(&domain, own)) {
+        let floors = || public.into_iter().chain(admin);
+        // Never the admin panel's hostname, nor a name under either.
+        let under_public = public.filter(|own| domain != *own && at_or_under(&domain, own));
+        let under_admin = admin.filter(|own| at_or_under(&domain, own));
+        if let Some(own) = under_public.or(under_admin) {
             return Err(Error::invalid(format!(
                 "projects_domain {domain:?} is Floor's own ({own}): give projects a domain of \
                  their own"
             )));
         }
-        let mut names = Vec::new();
-        for own in floors.iter().filter(|own| at_or_under(own, &domain)) {
-            if !trusted {
-                return Err(Error::invalid(format!(
-                    "projects_domain {domain:?} is Floor's own ({own}): give projects a domain \
-                     of their own, or set trusted_projects if every project on this Floor \
-                     belongs to people you trust"
-                )));
-            }
-            names.extend(
-                own[..own.len() - domain.len() - 1]
-                    .rsplit('.')
-                    .next()
-                    .map(str::to_owned),
-            );
+        // `public` itself, or above either: only while every project is trusted.
+        if !trusted && let Some(own) = floors().find(|own| at_or_under(own, &domain)) {
+            return Err(Error::invalid(format!(
+                "projects_domain {domain:?} is Floor's own ({own}): give projects a domain of \
+                 their own, or set trusted_projects if every project on this Floor belongs to \
+                 people you trust"
+            )));
         }
         Ok(Self {
             domain: domain.into(),
-            floors: names.into(),
-        })
+            floors: Arc::default(),
+        }
+        .keeping(floors()))
+    }
+
+    /// Keep these hostnames of Floor's from projects (`files.app.usefloor.dev`, where stored
+    /// files are), when they're under the domain.
+    pub fn keeping<'a>(self, hostnames: impl IntoIterator<Item = &'a str>) -> Self {
+        let names = hostnames.into_iter().filter_map(|h| {
+            let under = h.strip_suffix(&*self.domain)?.strip_suffix('.')?;
+            under.rsplit('.').next().map(str::to_owned)
+        });
+        Self {
+            floors: self.floors.iter().cloned().chain(names).collect(),
+            domain: self.domain.clone(),
+        }
     }
 
     /// Whether the domain is `floord`'s neighbour (`projects.example.com` beside
@@ -114,8 +129,11 @@ mod tests {
 
     #[test]
     fn projects_stay_off_floors_own_domain() {
-        let floors = ["app.usefloor.dev", "admin.floor.example"];
-        let d = ProjectsDomain::new("Floor-Apps.example.", &floors, false).unwrap();
+        let new = |domain: &str, trusted: bool| {
+            let (public, admin) = ("app.usefloor.dev", "admin.floor.example");
+            ProjectsDomain::new(domain, Some(public), Some(admin), trusted)
+        };
+        let d = new("Floor-Apps.example.", false).unwrap();
         assert_eq!(d.address("gate"), "gate.floor-apps.example");
         assert_eq!(d.wildcard().as_deref(), Some("*.floor-apps.example"));
         for own in [
@@ -124,51 +142,82 @@ mod tests {
             "x.app.usefloor.dev",
             "admin.floor.example",
         ] {
-            assert!(ProjectsDomain::new(own, &floors, false).is_err(), "{own}");
+            assert!(new(own, false).is_err(), "{own}");
         }
         // A name that only ends alike is another domain.
-        assert!(ProjectsDomain::new("floor.dev", &floors, false).is_ok());
+        assert!(new("floor.dev", false).is_ok());
         assert!(!d.beside("app.usefloor.dev"));
-        let beside =
-            ProjectsDomain::new("projects.example.com", &["floor.example.com"], false).unwrap();
+        let beside = ProjectsDomain::new(
+            "projects.example.com",
+            Some("floor.example.com"),
+            None,
+            false,
+        )
+        .unwrap();
         assert!(beside.beside("floor.example.com"));
         assert!(!beside.beside("example.org"));
-        assert!(ProjectsDomain::new("localhost", &["localhost"], false).is_ok());
-        assert!(ProjectsDomain::new("not a domain", &floors, true).is_err());
+        assert!(ProjectsDomain::new("localhost", Some("localhost"), None, false).is_ok());
+        assert!(new("not a domain", true).is_err());
     }
 
     #[test]
     fn trusted_projects_may_share_floors_domain() {
-        let floors = ["my-floor.usefloor.dev", "ops.eu.usefloor.dev"];
-        let d = ProjectsDomain::new("usefloor.dev", &floors, true).unwrap();
+        let (public, admin) = ("my-floor.usefloor.dev", "ops.eu.usefloor.dev");
+        let new = |domain: &str| ProjectsDomain::new(domain, Some(public), Some(admin), true);
+        let d = new("usefloor.dev").unwrap();
         assert_eq!(d.address("gate"), "gate.usefloor.dev");
         assert!(d.check_slug("gate").is_ok());
         // No project answers where Floor does, or above it.
         for own in ["my-floor", "eu", "login"] {
             assert!(d.check_slug(own).is_err(), "{own}");
         }
-        assert!(d.beside(floors[0]));
-        // Floor's own hostname, and anything under it, stays Floor's.
-        for own in ["my-floor.usefloor.dev", "x.my-floor.usefloor.dev"] {
-            assert!(ProjectsDomain::new(own, &floors, true).is_err(), "{own}");
+        assert!(d.beside(public));
+        // The admin panel's hostname, and anything under either, stays Floor's.
+        for own in [admin, "x.ops.eu.usefloor.dev", "x.my-floor.usefloor.dev"] {
+            assert!(new(own).is_err(), "{own}");
         }
     }
 
     #[test]
+    fn trusted_projects_may_be_under_floors_own_hostname() {
+        let (public, admin) = ("app.usefloor.dev", "ops.app.usefloor.dev");
+        let new = |trusted| ProjectsDomain::new(public, Some(public), Some(admin), trusted);
+        // The refusal says how to allow it.
+        let why = new(false).unwrap_err().to_string();
+        assert!(why.contains("trusted_projects"), "{why}");
+        let d = new(true).unwrap();
+        assert_eq!(d.address("gate"), "gate.app.usefloor.dev");
+        assert_eq!(d.wildcard().as_deref(), Some("*.app.usefloor.dev"));
+        assert!(d.check_slug("ops").is_err());
+        // One hostname for both: the admin panel's stays Floor's.
+        assert!(ProjectsDomain::new(public, Some(public), Some(public), true).is_err());
+        assert!(ProjectsDomain::new(public, Some(public), Some("usefloor.dev"), true).is_err());
+    }
+
+    #[test]
+    fn floors_other_hostnames_are_kept() {
+        let d = ProjectsDomain::new("app.usefloor.dev", Some("app.usefloor.dev"), None, true)
+            .unwrap()
+            .keeping(["store.app.usefloor.dev", "gate.example.com"]);
+        assert!(d.check_slug("store").is_err());
+        assert!(d.check_slug("gate").is_ok());
+    }
+
+    #[test]
     fn what_projects_pages_can_use() {
-        let d = ProjectsDomain::new("usefloor.dev", &["app.usefloor.dev"], true).unwrap();
+        let d = ProjectsDomain::new("usefloor.dev", Some("app.usefloor.dev"), None, true).unwrap();
         assert!(d.reaches("usefloor.dev"));
         assert!(!d.reaches("app.usefloor.dev"));
-        let beside = ProjectsDomain::new("projects.example.com", &[], false).unwrap();
+        let beside = ProjectsDomain::new("projects.example.com", None, None, false).unwrap();
         assert!(beside.reaches("example.com"));
         assert!(!beside.reaches("example.org"));
-        let local = ProjectsDomain::new("localhost", &[], false).unwrap();
+        let local = ProjectsDomain::new("localhost", None, None, false).unwrap();
         assert!(!local.reaches("localhost"));
     }
 
     #[test]
     fn some_names_are_floors() {
-        let d = ProjectsDomain::new("localhost", &[], false).unwrap();
+        let d = ProjectsDomain::new("localhost", None, None, false).unwrap();
         assert!(d.check_slug("login").is_err());
         assert!(d.check_slug("gate").is_ok());
     }
