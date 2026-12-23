@@ -16,8 +16,7 @@ import { paths } from '@/lib/paths'
 import { useProjectRoles, usePutAuthSettings, useSetRoleDefs } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 
-// No '-': permissions.rs names roles as Rust words, so it could never name this one.
-const roleOk = (r: string) => /^[a-z][a-z0-9_]{0,31}$/.test(r)
+const roleOk = (r: string) => /^[a-z][a-z0-9_-]{0,31}$/.test(r)
 const people = (n: number) => `${n.toLocaleString('en-GB')} ${n === 1 ? 'person' : 'people'}`
 
 /** The project's own roles: a person holds one, in the whole app. Removing one that people hold asks which they get instead. */
@@ -47,7 +46,7 @@ export function ProjectRolesCard({ project, title, about }: { project: Project; 
   function add(e: React.FormEvent) {
     e.preventDefault()
     const role = name.trim().toLowerCase()
-    if (!roleOk(role)) return setNameError("Lowercase letters, digits and '_', starting with a letter, so permissions.rs can name it.")
+    if (!roleOk(role)) return setNameError("Lowercase letters, digits, '_' and '-', starting with a letter.")
     if (roles.some((r) => r.role === role)) return setNameError('That role is here already.')
     // Taken off and put back before saving: its people never left it.
     edit([...roles, before.find((r) => r.role === role) ?? { role, description: '', users: 0 }])
@@ -217,7 +216,7 @@ function WhoUsesIt({ project, settings }: { project: Project; settings: AuthSett
 /** Auth › Roles and permissions for an app one organization uses: a role per person, and what each may do in the code. */
 export function SingleOrgRoles({ project, settings }: { project: Project; settings: AuthSettings }) {
   const roles = useProjectRoles(project.slug)
-  const [first = 'admin', second = 'guard'] = (roles.data ?? []).map((r) => r.role).filter(roleOk)
+  const [first = 'admin', second = 'guard'] = (roles.data ?? []).map((r) => (r.role.includes('-') ? `"${r.role}"` : r.role))
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Roles and permissions" description={`Each person who signs in to ${project.name} has one role. Your code says what each role may do.`} />

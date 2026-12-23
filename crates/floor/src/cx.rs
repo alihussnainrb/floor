@@ -276,7 +276,8 @@ impl Cx {
     }
 
     /// Whether the caller may `resource:action`: their project roles allow it (the backend's
-    /// permissions), or their role in their active organization does.
+    /// permissions), or their role in their active organization does. `false` for a role that
+    /// may only on some records (`user(own)`): ask [`Cx::limit`] which.
     pub fn can(&self, perm: &str) -> bool {
         self.user.as_deref().is_some_and(|u| {
             self.shared.permissions.allows(&u.roles, perm)
@@ -1001,7 +1002,8 @@ impl Cx {
         self.call(Call::Audit { json }).await.map(|_| ())
     }
 
-    /// What the caller's roles allow, from the backend's permissions (for a `/me` answer).
+    /// What the caller's roles allow on every record, from the backend's permissions (for a `/me`
+    /// answer).
     pub fn permissions(&self) -> Vec<&str> {
         self.user
             .as_deref()

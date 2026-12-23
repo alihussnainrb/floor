@@ -97,6 +97,14 @@ pub fn sign_in(&self, roles: &[&str]) -> String
 A bearer token for a new user with `roles`, in the organization `test-org`. Each call is a
 different user.
 
+### `t.sign_in_user`
+
+```rust
+pub fn sign_in_user(&self, id: &str, roles: &[&str]) -> String
+```
+
+The same for the user whose id is `id`: insert a record they own, then test that they reach it and nobody else's.
+
 ### `t.sign_in_device`
 
 ```rust

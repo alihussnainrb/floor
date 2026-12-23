@@ -873,9 +873,15 @@ impl TestApp {
 
     /// A bearer token for a user with `roles` in the organization `test-org`.
     pub fn sign_in(&self, roles: &[&str]) -> String {
+        let n = self.users.load(Ordering::Relaxed);
+        self.sign_in_user(&format!("00000000-0000-0000-0000-{n:012}"), roles)
+    }
+
+    /// The same for the user whose id is `id`, to test what they may do with their own records.
+    pub fn sign_in_user(&self, id: &str, roles: &[&str]) -> String {
         let n = self.users.fetch_add(1, Ordering::Relaxed);
         self.sign_in_as(User {
-            sub: format!("00000000-0000-0000-0000-{n:012}"),
+            sub: id.to_owned(),
             kind: "user".into(),
             org: Some("test-org".into()),
             roles: roles.iter().map(|r| (*r).to_owned()).collect(),
