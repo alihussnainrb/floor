@@ -410,6 +410,11 @@ pub(crate) async fn supervise(
         child.kill().await;
         return why;
     }
+    // Its project is gone, and nobody waits for what it was doing.
+    if why == Why::Deleted {
+        child.kill().await;
+        return why;
+    }
     child.terminate().await;
     if tokio::time::timeout(times.stop_within, child.wait())
         .await

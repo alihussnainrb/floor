@@ -21,7 +21,6 @@ pub(crate) struct Place<'a> {
     pub project_id: Uuid,
     pub target: Uuid,
     pub environment: &'a str,
-    pub pr: i32,
     pub hostname: Option<&'a str>,
     pub settings: &'a Value,
 }
@@ -68,7 +67,7 @@ pub(crate) async fn forget(_: &DeploysState, _: &str, _: &[Uuid]) -> Result<()> 
 
 pub(crate) async fn prepare(s: &DeploysState, p: &Place<'_>) -> Result<Arc<Version>> {
     let _ = (p.deployment, p.project, p.project_id, p.target);
-    let _ = (p.environment, p.pr, p.hostname, p.settings);
+    let _ = (p.environment, p.hostname, p.settings);
     match **s.functions()? {}
 }
 

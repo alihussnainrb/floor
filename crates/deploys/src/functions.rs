@@ -64,9 +64,6 @@ struct Serving {
     version: Arc<Version>,
     /// None when it has no address.
     route: Option<Uuid>,
-    target: Uuid,
-    environment: String,
-    pr: i32,
 }
 
 /// What a deployment of functions is for.
@@ -76,7 +73,6 @@ pub(crate) struct Place<'a> {
     pub project_id: Uuid,
     pub target: Uuid,
     pub environment: &'a str,
-    pub pr: i32,
     /// `host` or `host/path`.
     pub hostname: Option<&'a str>,
     pub settings: &'a Value,
@@ -290,9 +286,6 @@ impl Functions {
             Serving {
                 version: v.clone(),
                 route,
-                target: p.target,
-                environment: p.environment.to_owned(),
-                pr: p.pr,
             },
         );
         if p.environment == "production" {
@@ -307,7 +300,7 @@ impl Functions {
             .lock()
             .expect("serving lock")
             .remove(&deployment);
-        let Some(Serving { version, route, .. }) = was else {
+        let Some(Serving { version, route }) = was else {
             return;
         };
         let its = |v: Option<Arc<Version>>| v.is_some_and(|v| Arc::ptr_eq(&v, &version));
@@ -376,6 +369,14 @@ pub(crate) async fn prepare(s: &DeploysState, p: &Place<'_>) -> Result<Arc<Versi
             )
             .await;
         }
+    } else if !v.manifest.routes.is_empty() {
+        event(
+            s,
+            p.deployment,
+            "warn",
+            "It has routes and no address, so no request reaches them: set `mount` in floor.toml",
+        )
+        .await;
     }
     migrate(s, p).await?;
     let started = Instant::now();
@@ -708,7 +709,6 @@ struct Active {
     project_id: Uuid,
     target: Uuid,
     environment: String,
-    pr: i32,
     route: Option<Uuid>,
     settings: Value,
 }
@@ -721,7 +721,6 @@ impl Active {
             project_id: self.project_id,
             target: self.target,
             environment: &self.environment,
-            pr: self.pr,
             hostname: None,
             settings: &self.settings,
         }
@@ -731,7 +730,7 @@ impl Active {
 async fn active(s: &DeploysState) -> Result<Vec<Active>> {
     Ok(sqlx::query_as(
         "SELECT d.id AS deployment, p.slug AS project, p.id AS project_id, t.id AS target,
-                a.environment, a.pr, a.route_id AS route, coalesce(d.settings, t.settings) AS settings
+                a.environment, a.route_id AS route, coalesce(d.settings, t.settings) AS settings
            FROM deploys.active a
            JOIN deploys.deployments d ON d.id = a.deployment_id
            JOIN deploys.targets t ON t.id = a.target_id
