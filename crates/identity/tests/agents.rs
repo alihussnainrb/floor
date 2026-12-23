@@ -406,7 +406,7 @@ async fn ai_tools_register_and_sign_in_customers_only(db: PgPool) {
     // Registration: public clients with safe redirects only.
     for bad in [
         json!({ "redirect_uris": ["http://evil.example/cb"] }),
-        json!({ "redirect_uris": [REDIRECT], "token_endpoint_auth_method": "client_secret_basic" }),
+        json!({ "redirect_uris": [REDIRECT], "grant_types": ["client_credentials"] }),
         json!({ "redirect_uris": [] }),
     ] {
         let r = call(&app, Method::POST, "/oauth/register", None, bad).await;
@@ -577,6 +577,90 @@ async fn ai_tools_register_and_sign_in_customers_only(db: PgPool) {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     let r = call(&app, Method::GET, "/v1/auth/me", Some(&token), Value::Null).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+/// What today's AI tools send when they register, each as its own client does.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ai_tools_register_as_they_come(db: PgPool) {
+    let app = app(db.clone());
+    let register = |body: Value| {
+        let app = app.clone();
+        async move { call(&app, Method::POST, "/oauth/register", None, body).await }
+    };
+    let grants = json!(["authorization_code", "refresh_token"]);
+    for (name, uris) in [
+        ("Claude", json!(["https://claude.ai/api/mcp/auth_callback"])),
+        (
+            "ChatGPT",
+            json!(["https://chatgpt.com/connector/oauth/aB3x9"]),
+        ),
+        (
+            "Cursor",
+            json!([
+                "cursor://anysphere.cursor-mcp/oauth/callback",
+                "https://www.cursor.com/agents/mcp/oauth/callback",
+                "http://localhost:8787/callback"
+            ]),
+        ),
+        (
+            "Visual Studio Code",
+            json!([
+                "https://insiders.vscode.dev/redirect",
+                "https://vscode.dev/redirect",
+                "http://localhost/",
+                "http://127.0.0.1/",
+                "http://localhost:33418/",
+                "http://127.0.0.1:33418/"
+            ]),
+        ),
+    ] {
+        let r = register(json!({
+            "client_name": name, "redirect_uris": uris, "grant_types": grants,
+            "response_types": ["code"], "token_endpoint_auth_method": "none"
+        }))
+        .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{name}: {}", r.json);
+        assert_eq!(r.json["redirect_uris"], uris, "{name}");
+    }
+
+    // An address Floor doesn't allow is left out, and a secret isn't given: the answer says so.
+    let r = register(json!({
+        "client_name": "New tool",
+        "redirect_uris": ["https://evil.example/cb", "http://localhost/callback"],
+        "token_endpoint_auth_method": "client_secret_post",
+        "grant_types": ["authorization_code", "urn:ietf:params:oauth:grant-type:device_code"]
+    }))
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    assert_eq!(
+        r.json["redirect_uris"],
+        json!(["http://localhost/callback"])
+    );
+    assert_eq!(r.json["token_endpoint_auth_method"], "none");
+    assert!(r.json.get("client_secret").is_none());
+    let client_id = r.json["client_id"].as_str().unwrap().to_owned();
+
+    // It signs in from whichever port it listens on today, and never to the one left out.
+    let authorize = |redirect: &str| {
+        let uri = format!(
+            "/oauth/authorize?client_id={client_id}&redirect_uri={}&response_type=code\
+             &code_challenge={CHALLENGE}&code_challenge_method=S256&state=s",
+            enc(redirect)
+        );
+        let app = app.clone();
+        async move { call(&app, Method::GET, &uri, None, Value::Null).await }
+    };
+    let r = authorize("http://localhost:51234/callback").await;
+    assert!(r.location.starts_with("/ai/allow?request="), "{}", r.json);
+    for other in [
+        "https://evil.example/cb",
+        "http://localhost:51234/elsewhere",
+        "http://127.0.0.1:51234/callback",
+    ] {
+        let r = authorize(other).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{other}");
+        assert!(r.location.is_empty(), "{other}: {}", r.location);
+    }
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
