@@ -29,7 +29,7 @@ floor::permissions! {
 }
 ```
 
-That defines `visits:read`, `visits:remark`, `visits:reopen`, `gates:open`, `vehicles:read` and `vehicles:write`, and which roles have each. A role not listed doesn't have it.
+That defines `visits:read`, `visits:remark`, `visits:reopen`, `gates:open`, `vehicles:read` and `vehicles:write`, and which roles have each. A role not listed doesn't have it. Name roles with `_`, not `-`: `group_admin` can be written here, `group-admin` can't.
 
 ## On a route: `can`
 

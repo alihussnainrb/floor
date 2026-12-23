@@ -15,7 +15,7 @@ function Switch({
       )}
       {...props}
     >
-      <SwitchThumb className="block size-[18px] translate-x-px rounded-full bg-card shadow transition-transform data-checked:translate-x-[17px]" />
+      <SwitchThumb className="block size-[18px] translate-x-px rounded-full bg-white shadow transition-transform data-checked:translate-x-[17px]" />
     </SwitchPrimitive>
   )
 }

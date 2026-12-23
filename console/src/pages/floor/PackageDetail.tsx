@@ -29,7 +29,7 @@ function VersionRow({
 }) {
   const dot = v.yanked ? 'bg-warning' : latest ? 'bg-success' : 'bg-border'
   return (
-    <li className="flex gap-3.5 border-t border-divider px-5 py-3.5">
+    <li className="flex gap-3.5 border-t border-divider px-4 py-3.5">
       <span aria-hidden="true" className={`mt-1.5 size-2.5 shrink-0 rounded-full ${dot}`} />
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3.5 gap-y-1.5">
         <span className="font-mono text-sm break-all text-ink">{v.version}</span>
@@ -123,11 +123,11 @@ export function PackageDetailPage() {
                 />
               ))}
             </ul>
-            <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-subtle">
+            <p className="m-0 border-t border-divider px-4 py-3 text-[14px] text-subtle">
               A yanked version still downloads by name, but the installers no longer pick it.
             </p>
           </Card>
-          <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">
+          <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-4 py-[18px]">
             <div className="min-w-0 flex-[1_1_300px]">
               <h2 className="m-0 text-base font-medium">Delete this program</h2>
               <p className="m-0 mt-0.5 text-subtle">

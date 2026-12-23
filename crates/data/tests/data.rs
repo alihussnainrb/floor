@@ -67,7 +67,12 @@ fn app(db: PgPool) -> Router {
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
     let v1 = floor_core::http::router(CoreState { db, secrets })
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
+        .nest("/admin", floor_data::http::admin_router(data.clone()))
         .merge(floor_data::http::operator_router(data))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -241,6 +246,26 @@ async fn database_lifecycle(db: PgPool) {
         .await
         .unwrap();
     assert!(sim > 0.5);
+    // A function with a built-in's name could run as the admin while an extension installs: none
+    // is added until it's gone. Any other function is fine.
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.touched() RETURNS int LANGUAGE sql AS 'SELECT 1';
+         CREATE FUNCTION public.quote_ident(varchar) RETURNS text LANGUAGE sql AS 'SELECT $1::text'",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let more = json!({ "add_extensions": ["citext"] });
+    let (status, body) = call(&app, Method::PATCH, &base, Some(ADMIN), more.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("quote_ident"), "{body}");
+    sqlx::raw_sql("DROP FUNCTION public.quote_ident(varchar)")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let (status, body) = call(&app, Method::PATCH, &base, Some(ADMIN), more).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["extensions"], json!(["pg_trgm", "citext"]));
     let is_super: bool =
         sqlx::query_scalar("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
             .fetch_one(&mut c)
@@ -628,7 +653,7 @@ async fn kv_lifecycle(db: PgPool) {
 
     let (status, _, _) = raw(&app, Method::DELETE, &format!("{base}/list/a"), "", vec![]).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, ns) = call(&app, Method::GET, "/v1/kv", Some(ADMIN), json!(null)).await;
+    let (_, ns) = call(&app, Method::GET, "/v1/admin/kv", Some(ADMIN), json!(null)).await;
     let mine = ns
         .as_array()
         .unwrap()
@@ -636,6 +661,69 @@ async fn kv_lifecycle(db: PgPool) {
         .find(|n| n["project"] == slug.as_str())
         .unwrap();
     assert_eq!(mine["keys"], 3);
+
+    // The live keys by how they start: list/b and list/c, config/…; the expired one isn't counted.
+    let (status, groups) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/kv-prefixes"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{groups}");
+    assert_eq!(
+        groups,
+        json!([
+            { "prefix": "list/", "keys": 2, "bytes": 2, "expiring": 0 },
+            { "prefix": "config/", "keys": 1, "bytes": 10, "expiring": 0 },
+        ])
+    );
+}
+
+/// A deleted project's files and unfinished uploads go; another's, whose name starts alike, stay.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_deleted_projects_files_go(db: PgPool) {
+    use floor_data::blob;
+
+    if s3_env().is_none() {
+        eprintln!("S3_* not set; skipping");
+        return;
+    }
+    let s = test_state(&db);
+    let slug = project(&db).await;
+    let other = format!("{slug}-2");
+    let input = CreateProject {
+        slug: other.clone(),
+        name: "Another".into(),
+        hostnames: vec![],
+    };
+    floor_core::projects::create(&db, input).await.unwrap();
+    for project in [&slug, &other] {
+        for key in ["a.txt", "photos/b.txt"] {
+            blob::put_bytes(&s, project, key, b"x".to_vec(), "text/plain")
+                .await
+                .unwrap();
+        }
+    }
+    let part = serde_json::from_value(json!({ "key": "clip.mp4", "size": 5 * 1024 * 1024 }));
+    let up = blob::create_multipart(&s, &slug, part.unwrap())
+        .await
+        .unwrap();
+
+    floor_core::projects::delete(&db, &slug).await.unwrap();
+    let due = floor_core::projects::leftovers(&db).await.unwrap();
+    let uploads = &due[0].leftovers.uploads;
+    assert_eq!(uploads, &[(up.upload_id, "clip.mp4".to_owned())]);
+    assert_eq!(blob::forget_project(&s, &slug, uploads).await.unwrap(), 2);
+    // Done over (floord was restarted half way): nothing left, and no error.
+    assert_eq!(blob::forget_project(&s, &slug, uploads).await.unwrap(), 0);
+    // Never the whole bucket.
+    assert!(blob::forget_project(&s, "", &[]).await.is_err());
+
+    let kept = blob::list(&s, &other, None, None, None).await.unwrap();
+    assert_eq!(kept.objects.len(), 2);
+    assert_eq!(blob::forget_project(&s, &other, &[]).await.unwrap(), 2);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -840,7 +928,7 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
     let (status, store) = call(
         &app,
         Method::POST,
-        "/v1/blobs/scan",
+        "/v1/admin/blobs/scan",
         Some(ADMIN),
         json!(null),
     )
@@ -898,13 +986,20 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
 async fn backups_off_and_drill_reports(db: PgPool) {
     let app = app(db.clone());
     // This test app has no data.backups settings.
-    let (status, s) = call(&app, Method::GET, "/v1/backups", Some(ADMIN), json!(null)).await;
+    let (status, s) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/backups",
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{s}");
     assert_eq!(s["configured"], false);
     let (status, _) = call(
         &app,
         Method::POST,
-        "/v1/backups",
+        "/v1/admin/backups",
         Some(ADMIN),
         json!({ "kind": "full" }),
     )
@@ -915,7 +1010,7 @@ async fn backups_off_and_drill_reports(db: PgPool) {
     let (status, d) = call(
         &app,
         Method::POST,
-        "/v1/backups/drills",
+        "/v1/admin/backups/drills",
         Some(ADMIN),
         json!({ "ok": true, "duration_secs": 14, "backup_label": "20261112-075310F",
                 "notes": "restored projects [sac,sl]" }),
@@ -924,12 +1019,19 @@ async fn backups_off_and_drill_reports(db: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{d}");
     assert_eq!(d["target"], "latest");
     assert_eq!(d["recorded_by"], "admin token");
-    let (_, s) = call(&app, Method::GET, "/v1/backups", Some(ADMIN), json!(null)).await;
+    let (_, s) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/backups",
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
     assert_eq!(s["drills"][0]["duration_secs"], 14);
     let (status, _) = call(
         &app,
         Method::POST,
-        "/v1/backups/drills",
+        "/v1/admin/backups/drills",
         Some(ADMIN),
         json!({ "ok": true, "duration_secs": -1 }),
     )
@@ -1283,9 +1385,9 @@ async fn customers_see_only_their_projects_data(db: PgPool) {
     for path in [
         format!("/v1/projects/{theirs}/databases"),
         format!("/v1/projects/{theirs}/kv-usage"),
-        "/v1/databases".to_string(),
-        "/v1/kv".to_string(),
-        "/v1/blobs".to_string(),
+        "/v1/admin/databases".to_string(),
+        "/v1/admin/kv".to_string(),
+        "/v1/admin/blobs".to_string(),
     ] {
         let (status, o) = call(&app, Method::GET, &path, Some(&kim), Value::Null).await;
         assert!(
@@ -1707,15 +1809,41 @@ async fn sql_editor_reads_writes_and_holds_writes_for_a_commit(db: PgPool) {
     .await;
     assert_eq!(body["rows"][0][0], "1200");
 
-    // The schema the role sees.
-    let (status, body) = call(
+    // The schema the role sees, which doesn't wait for a table someone else has locked: a long
+    // `ALTER TABLE` holds this lock too.
+    let (_, conn) = call(
         &app,
         Method::GET,
-        &format!("{base}/sql/schema"),
+        &format!("{base}/database/connection"),
         Some(ADMIN),
         json!(null),
     )
     .await;
+    let mut c = PgConnection::connect(conn["url"].as_str().unwrap())
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE outages (id int, day date) PARTITION BY RANGE (day);
+         CREATE TABLE outages_2026 PARTITION OF outages FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+         INSERT INTO outages SELECT i, '2026-12-22' FROM generate_series(1, 5000) i;
+         CREATE TABLE fresh (id int);
+         ANALYZE lights; ANALYZE outages",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sqlx::raw_sql("BEGIN; LOCK TABLE lights, outages IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let schema = format!("{base}/sql/schema");
+    let (status, body) = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        call(&app, Method::GET, &schema, Some(ADMIN), json!(null)),
+    )
+    .await
+    .expect("the list of tables waited for a locked table");
+    sqlx::raw_sql("ROLLBACK").execute(&mut c).await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
     let t = body
         .as_array()
@@ -1727,6 +1855,27 @@ async fn sql_editor_reads_writes_and_holds_writes_for_a_commit(db: PgPool) {
         t["columns"][0],
         json!({ "name": "id", "type": "integer", "nullable": false, "primary_key": true })
     );
+    // Postgres's estimates, which an analyze brings up to date: for a partitioned table, its
+    // partitions'. A table that was never analyzed has none yet.
+    let table = |name: &str| {
+        let all = body.as_array().unwrap();
+        all.iter().find(|t| t["name"] == name).unwrap().clone()
+    };
+    for name in ["lights", "outages"] {
+        let exact: i64 = sqlx::query_scalar(
+            "SELECT coalesce((SELECT sum(pg_total_relation_size(t.relid)) FROM pg_partition_tree($1::regclass) t),
+                             pg_total_relation_size($1::regclass))::bigint",
+        )
+        .bind(name)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        let size = table(name)["size_bytes"].as_i64().unwrap();
+        assert!(size > 0 && size <= exact, "{name}: {size} of {exact}");
+        assert!(size * 2 > exact, "{name}: {size} of {exact}");
+    }
+    assert_eq!(table("outages")["rows_estimate"], 5000);
+    assert_eq!(table("fresh")["size_bytes"], json!(null));
 
     // Saved queries, one name each.
     let (status, q) = call(
@@ -1807,4 +1956,103 @@ async fn sql_editor_reads_writes_and_holds_writes_for_a_commit(db: PgPool) {
         json!(null),
     )
     .await;
+}
+
+/// One project's SQL can't fill Floor's memory or take every place there is to run a statement.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn sql_editor_keeps_one_project_within_its_share(db: PgPool) {
+    let app = app(db.clone());
+    let slug = project(&db).await;
+    let base = format!("/v1/projects/{slug}");
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/database"),
+        Some(ADMIN),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let run = |sql: &str, write: bool| {
+        let (app, url) = (app.clone(), format!("{base}/sql/run"));
+        let body = json!({ "sql": sql, "write": write });
+        async move { call(&app, Method::POST, &url, Some(ADMIN), body).await }
+    };
+
+    // Postgres writes errors and warnings to its own log too, and GitHub's runner prints that log
+    // when the job ends: for hours, with these in it.
+    let quiet = format!("ALTER ROLE \"{slug}_app\" SET log_min_messages = 'panic'");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(quiet))
+        .execute(&db)
+        .await
+        .unwrap();
+
+    // One value of 200 MB: refused, whatever carries it. A long one that fits is cut.
+    let huge = "repeat('x', 200000000)";
+    for sql in [
+        format!("select {huge}"),
+        format!("do $$ begin raise exception '%', {huge}; end $$"),
+        format!("do $$ begin raise warning '%', {huge}; end $$"),
+    ] {
+        let (status, body) = run(&sql, false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let e = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(e.contains("more than 32 MB"), "{sql}: {e}");
+    }
+    let (_, body) = run("select repeat('x', 20000000)", false).await;
+    assert_eq!(
+        body["rows"][0][0].as_str().unwrap().chars().count(),
+        10_001,
+        "{}",
+        body["error"]
+    );
+
+    // A long table: its first rows, and that there are more.
+    let (_, body) = run(
+        "select g, repeat('y', 1000) from generate_series(1, 200000) g",
+        false,
+    )
+    .await;
+    assert_eq!(body["rows"].as_array().unwrap().len(), 1000);
+    assert_eq!(body["truncated"], true);
+    assert_eq!(body["more"], true);
+    let counted = body["row_count"].as_u64().unwrap();
+    assert!((1000..200_000).contains(&counted), "{counted}");
+
+    // A write cut that way changes nothing.
+    let (_, body) = run("create table notes (body text)", true).await;
+    let id = body["pending"]["id"].as_str().unwrap().to_owned();
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/pending/{id}/commit"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = run(
+        &format!("insert into notes select {huge} returning body"),
+        true,
+    )
+    .await;
+    assert!(body["error"].is_object(), "{}", body["error"]);
+    assert!(body["pending"].is_null());
+    let (_, body) = run("select count(*) from notes", false).await;
+    assert_eq!(body["rows"][0][0], "0");
+
+    // Three at once, and the fourth waits its turn.
+    let slow: Vec<_> = (0..3)
+        .map(|_| tokio::spawn(run("select pg_sleep(3)", false)))
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let (status, body) = run("select 1", false).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    for s in slow {
+        let (status, body) = s.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["error"].is_null(), "{body}");
+    }
+    let (status, _) = run("select 1", false).await;
+    assert_eq!(status, StatusCode::OK);
 }

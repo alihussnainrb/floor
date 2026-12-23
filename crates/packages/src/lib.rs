@@ -3,7 +3,7 @@
 //! `curl -fsSL https://usefloor.dev/install.sh | sh`. Floor's crates and npm packages are on
 //! crates.io and npmjs, not here.
 //!
-//! The console's CLI page reads `/v1/packages`. Everything is in Postgres, the files too: they
+//! The console's CLI page reads `/v1/admin/packages`. Everything is in Postgres, the files too: they
 //! go out with the database's backups and need no blob storage.
 //!
 //! Downloads are public. Who may publish, yank and delete: operators (a session, or an access

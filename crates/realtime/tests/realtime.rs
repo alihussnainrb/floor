@@ -297,12 +297,14 @@ async fn new_projects_scope_channels_by_organization(db: PgPool) {
                 roles: vec!["admin".into()],
                 permission: Some("alerts:read".into()),
                 org: true,
+                from_settings: false,
             },
             floor_realtime::access::ChannelAccess {
                 name: "lanes".into(),
                 roles: vec![],
                 permission: None,
                 org: false,
+                from_settings: false,
             },
         ],
     )
@@ -352,6 +354,258 @@ async fn new_projects_scope_channels_by_organization(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+/// A backend that isn't on the framework: its channels come from the settings, and it publishes
+/// into an organization over HTTP.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn channels_declared_in_settings_keep_organizations_apart(db: PgPool) {
+    use floor_realtime::access::{ChannelAccess, declare_channels, set_channels};
+
+    project(&db, "desk").await;
+    let (app, state) = app(&db);
+    let mut orgs = Vec::new();
+    for slug in ["acme", "globex"] {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO auth.orgs (id, project_id, slug, name)
+             SELECT $1, id, $2, $2 FROM core.projects WHERE slug = 'desk'",
+        )
+        .bind(id)
+        .bind(slug)
+        .execute(&db)
+        .await
+        .unwrap();
+        orgs.push(id.to_string());
+    }
+    let tickets = ChannelAccess {
+        name: "tickets".into(),
+        roles: vec![],
+        permission: Some("tickets:read".into()),
+        org: true,
+        from_settings: true,
+    };
+    let settings = declare_channels(&state, "desk", std::slice::from_ref(&tickets))
+        .await
+        .unwrap();
+    assert_eq!(settings.channels, std::slice::from_ref(&tickets));
+    for bad in [
+        ChannelAccess {
+            name: "app:tickets".into(),
+            ..tickets.clone()
+        },
+        ChannelAccess {
+            name: "Tickets ".into(),
+            ..tickets.clone()
+        },
+        ChannelAccess {
+            permission: Some("tickets".into()),
+            ..tickets.clone()
+        },
+    ] {
+        assert!(
+            declare_channels(&state, "desk", std::slice::from_ref(&bad))
+                .await
+                .is_err(),
+            "{bad:?}"
+        );
+    }
+
+    // One listener in each organization, and someone whose role doesn't allow it.
+    let listen = async |org: &str, permissions: Value| {
+        let token = user_token_with(
+            &db,
+            "desk",
+            json!({ "org_id": org, "org_permissions": permissions }),
+        )
+        .await;
+        let uri =
+            format!("/v1/projects/desk/realtime/sse?channels=app:tickets&access_token={token}");
+        sse(&app, &uri).await
+    };
+    let (status, _) = listen(&orgs[0], json!([])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, mut acme) = listen(&orgs[0], json!(["tickets:read"])).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, mut globex) = listen(&orgs[1], json!(["tickets:read"])).await;
+    assert_eq!(next_event(&mut acme).await["channel"], "_ready");
+    assert_eq!(next_event(&mut globex).await["channel"], "_ready");
+
+    // Published by slug, then by id: each reaches only its organization.
+    let publish = async |org: &str, n: u32| {
+        post(
+            &app,
+            "/v1/projects/desk/realtime/publish",
+            ADMIN,
+            json!({ "channel": "app:tickets", "org": org, "data": { "n": n } }),
+        )
+        .await
+    };
+    let (status, r) = publish("acme", 1).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    let (status, r) = publish(&orgs[1], 2).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(next_event(&mut acme).await["data"]["n"], 1);
+    assert_eq!(next_event(&mut globex).await["data"]["n"], 2);
+    assert!(maybe_event(&mut acme).await.is_none());
+    let (status, _) = publish("initech", 3).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "an organization that isn't there"
+    );
+
+    // A framework backend going live replaces its own channels, not these; and a name it
+    // declares is its own from then on.
+    let lanes = ChannelAccess {
+        name: "lanes".into(),
+        roles: vec![],
+        permission: None,
+        org: false,
+        from_settings: false,
+    };
+    set_channels(&state, "desk", vec![lanes.clone()])
+        .await
+        .unwrap();
+    let now = floor_realtime::access::settings(&state, "desk")
+        .await
+        .unwrap();
+    assert_eq!(now.channels, [lanes.clone(), tickets]);
+    let taken = declare_channels(&state, "desk", std::slice::from_ref(&lanes))
+        .await
+        .unwrap_err();
+    assert!(matches!(taken, floor_core::Error::Conflict(_)), "{taken:?}");
+    let cleared = declare_channels(&state, "desk", &[]).await.unwrap();
+    assert_eq!(cleared.channels, [lanes]);
+}
+
+/// Someone signed in to the project's own auth, in organization `org`: their id and a token.
+async fn org_member(db: &PgPool, org: Uuid, role: &str) -> (Uuid, String) {
+    let (id, session) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO auth.users (id, project_id, email, role, status)
+         SELECT '{id}', id, '{id}@example.pk', '{role}', 'active' FROM core.projects WHERE slug = 'sl';
+         INSERT INTO auth.orgs (id, project_id, slug, name)
+         SELECT '{org}', id, 'org-{org}', 'Org' FROM core.projects WHERE slug = 'sl'
+         ON CONFLICT DO NOTHING;
+         INSERT INTO auth.roles (project_id, key, name)
+         SELECT id, 'member', 'Member' FROM core.projects WHERE slug = 'sl' ON CONFLICT DO NOTHING;
+         INSERT INTO auth.memberships (org_id, user_id, project_id, role)
+         SELECT '{org}', '{id}', id, 'member' FROM core.projects WHERE slug = 'sl';
+         INSERT INTO auth.sessions (id, project_id, user_id, refresh_hash, method, expires_at)
+         SELECT '{session}', id, '{id}', '\\x{}', 'email_password', now() + interval '1 day'
+           FROM core.projects WHERE slug = 'sl'",
+        session.simple()
+    )))
+    .execute(db)
+    .await
+    .unwrap();
+    let ident = identity(db);
+    let key = keys::active(db, &ident.secrets).await.unwrap();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let claims = json!({ "iss": ISSUER, "sub": id, "aud": "sl", "iat": now, "exp": now + 600,
+                 "token_use": "access", "pool": "project", "project": "sl", "sid": session,
+                 "roles": [role], "org_id": org, "org_permissions": [] });
+    (id, keys::sign(&key, &claims).unwrap())
+}
+
+/// The stream's end, within 5 s.
+async fn ends(body: &mut Body) {
+    let end = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(f) = body.frame().await {
+            f.unwrap();
+        }
+    });
+    end.await.expect("the stream ends");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn open_streams_follow_roles_organizations_and_rules(db: PgPool) {
+    use floor_realtime::access::{ChannelAccess, set_channels, set_settings};
+
+    project(&db, "sl").await;
+    let state = RealtimeState::new(identity(&db)).rechecked_every(Duration::from_millis(200));
+    let app = Router::new().nest("/v1", floor_realtime::http::router(state.clone()));
+    let org = Uuid::now_v7();
+    state
+        .hub
+        .set_device_org("sl", "GW-A", Some(&org.to_string()));
+    let channel = |roles: &[&str]| ChannelAccess {
+        name: "alerts".into(),
+        roles: roles.iter().map(|r| (*r).to_owned()).collect(),
+        permission: None,
+        org: false,
+        from_settings: false,
+    };
+    set_channels(&state, "sl", vec![channel(&["guard"])])
+        .await
+        .unwrap();
+    let uri = |channels: &str, token: &str| {
+        format!("/v1/projects/sl/realtime/sse?channels={channels}&access_token={token}")
+    };
+    let open = async |channels: &str, token: &str| {
+        let (status, mut body) = sse(&app, &uri(channels, token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(next_event(&mut body).await["channel"], "_ready");
+        body
+    };
+    let alert = || {
+        state
+            .hub
+            .publish("sl", "app:alerts".into(), json!({ "n": 1 }))
+    };
+
+    // Someone who loses the role stops hearing the channel, and can't come back to it with the
+    // token they have.
+    let (id, token) = org_member(&db, org, "guard").await;
+    let mut alerts = open("app:alerts", &token).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    alert();
+    assert_eq!(next_event(&mut alerts).await["channel"], "app:alerts");
+    sqlx::query("UPDATE auth.users SET role = 'viewer' WHERE id = $1")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    ends(&mut alerts).await;
+    let (status, _) = sse(&app, &uri("app:alerts", &token)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A changed rule counts from the next message.
+    let mut devices = open("devices", &token).await;
+    let online = || {
+        state.hub.publish(
+            "sl",
+            "devices".into(),
+            json!({ "device": "GW-A", "online": true }),
+        )
+    };
+    online();
+    assert_eq!(next_event(&mut devices).await["channel"], "devices");
+    set_settings(&state, "sl", Some("none"), None)
+        .await
+        .unwrap();
+    online();
+    ends(&mut devices).await;
+    set_settings(&state, "sl", Some("org"), None).await.unwrap();
+
+    // So does leaving the organization, and signing out.
+    let mut devices = open("devices", &token).await;
+    sqlx::query("DELETE FROM auth.memberships WHERE user_id = $1")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    ends(&mut devices).await;
+    let (_, token) = org_member(&db, org, "guard").await;
+    let mut devices = open("devices", &token).await;
+    sqlx::query("UPDATE auth.sessions SET revoked_at = now()")
+        .execute(&db)
+        .await
+        .unwrap();
+    ends(&mut devices).await;
+    let (status, _) = sse(&app, &uri("devices", &token)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 async fn post(app: &Router, uri: &str, token: &str, body: Value) -> (StatusCode, Value) {
@@ -901,9 +1155,13 @@ async fn connect_pairs_a_person_and_a_device(db: PgPool) {
     let project_api = floor_realtime::connect::project_router(state.clone()).layer(
         axum::middleware::from_fn_with_state(ident.clone(), floor_identity::require_project_caller),
     );
-    let operator_api = floor_identity::http::operator_router(ident.clone()).layer(
-        axum::middleware::from_fn_with_state(ident.clone(), floor_identity::require_operator),
-    );
+    let operator_api = Router::new()
+        .nest("/admin", floor_identity::http::admin_router(ident.clone()))
+        .merge(floor_identity::http::operator_router(ident.clone()))
+        .layer(axum::middleware::from_fn_with_state(
+            ident.clone(),
+            floor_identity::require_operator,
+        ));
     let app = Router::new().nest(
         "/v1",
         project_api

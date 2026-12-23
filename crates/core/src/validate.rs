@@ -20,6 +20,88 @@ pub fn slug(s: &str) -> Result<()> {
     }
 }
 
+/// Names a customer's project can't have: addresses and mailboxes people take for Floor's own, and
+/// names that programs ask a domain for by themselves (mail settings, proxies).
+const RESERVED_SLUGS: &[&str] = &[
+    "abuse",
+    "account",
+    "accounts",
+    "admin",
+    "api",
+    "app",
+    "apps",
+    "assets",
+    "auth",
+    "autoconfig",
+    "autodiscover",
+    "billing",
+    "blog",
+    "cdn",
+    "connect",
+    "console",
+    "dashboard",
+    "docs",
+    "email",
+    "files",
+    "floor",
+    "floord",
+    "ftp",
+    "help",
+    "hostmaster",
+    "imap",
+    "install",
+    "internal",
+    "legal",
+    "link",
+    "login",
+    "mail",
+    "media",
+    "mqtt",
+    "mta-sts",
+    "ns1",
+    "ns2",
+    "oauth",
+    "packages",
+    "pay",
+    "payments",
+    "pop",
+    "postgres",
+    "postmaster",
+    "preview",
+    "projects",
+    "public",
+    "root",
+    "secure",
+    "security",
+    "sign-in",
+    "signin",
+    "signup",
+    "smtp",
+    "sso",
+    "staging",
+    "static",
+    "status",
+    "support",
+    "system",
+    "usefloor",
+    "webhooks",
+    "webmaster",
+    "wpad",
+    "ws",
+    "www",
+];
+
+/// Whether a customer may name a project `s` ([`slug`] says whether anyone may). An `xn--` name
+/// shows in other letters in a browser, so it could look like any site's.
+pub fn free_slug(s: &str) -> Result<()> {
+    if RESERVED_SLUGS.contains(&s) || s.starts_with("xn--") {
+        return Err(Error::invalid(format!(
+            "{s:?} is kept for Floor itself; pick another name for the project"
+        )));
+    }
+    Ok(())
+}
+
 pub fn project_name(s: &str) -> Result<()> {
     let len = s.chars().count();
     if (1..=100).contains(&len) && !s.trim().is_empty() {
@@ -60,6 +142,20 @@ pub fn color(s: &str) -> Result<()> {
     } else {
         Err(Error::invalid("color must look like #0e92ae"))
     }
+}
+
+/// An IANA time zone, in its own spelling: `europe/berlin` is `Europe/Berlin`.
+pub fn timezone(s: &str) -> Result<String> {
+    jiff::tz::TimeZone::get(s.trim())
+        .ok()
+        .and_then(|tz| tz.iana_name().map(str::to_owned))
+        .ok_or_else(|| unknown_zone(s))
+}
+
+pub fn unknown_zone(s: &str) -> Error {
+    Error::invalid(format!(
+        "{s:?} isn't a time zone; use one like Europe/Berlin, America/New_York or UTC"
+    ))
 }
 
 /// Lowercased DNS hostname, e.g. `street-lights.example.com`. No wildcards, ports or schemes.
@@ -120,6 +216,20 @@ mod tests {
     }
 
     #[test]
+    fn timezones() {
+        for (given, name) in [
+            ("Europe/Berlin", "Europe/Berlin"),
+            (" asia/karachi", "Asia/Karachi"),
+            ("utc", "UTC"),
+        ] {
+            assert_eq!(timezone(given).unwrap(), name);
+        }
+        for bad in ["", "Berlin", "+05:00", "Mars/Olympus"] {
+            assert!(timezone(bad).is_err(), "{bad:?} passed");
+        }
+    }
+
+    #[test]
     fn colors() {
         assert!(color("#0e92ae").is_ok());
         for bad in [
@@ -143,6 +253,15 @@ mod tests {
         for bad in ["s", "Sl", "1sl", "sl-", "s_l", "", &"a".repeat(33)] {
             assert!(slug(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn names_kept_for_floor() {
+        for bad in ["admin", "api", "www", "floor", "xn--pple-43d"] {
+            assert!(slug(bad).is_ok() && free_slug(bad).is_err(), "{bad}");
+        }
+        assert!(free_slug("admin-portal").is_ok());
+        assert!(RESERVED_SLUGS.is_sorted());
     }
 
     #[test]

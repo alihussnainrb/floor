@@ -4,7 +4,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 use axum::Router;
@@ -26,10 +26,12 @@ const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 fn api(db: PgPool, gw: GatewayState) -> Router {
     let secrets = SecretBox::from_base64(KEY).unwrap();
     let identity = IdentityState::new(db, AdminToken::new(ADMIN), secrets, "http://floor.test");
-    let v1 = floor_gateway::http::operator_router(gw).layer(axum::middleware::from_fn_with_state(
-        identity,
-        require_operator,
-    ));
+    let v1 = Router::new()
+        .nest("/admin", floor_gateway::http::admin_router(gw))
+        .layer(axum::middleware::from_fn_with_state(
+            identity,
+            require_operator,
+        ));
     Router::new().nest("/v1", v1)
 }
 
@@ -50,9 +52,18 @@ async fn call(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCo
     )
 }
 
+/// A port for the gateway to listen on. It's let go of here and bound again later, so it's none
+/// that a test running beside this one gets from `127.0.0.1:0`: systems hand those out from
+/// 32768 up.
 fn free_port() -> SocketAddr {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap()
+    static NEXT: AtomicU16 = AtomicU16::new(21000);
+    loop {
+        let addr = SocketAddr::from(([127, 0, 0, 1], NEXT.fetch_add(1, SeqCst)));
+        assert!(addr.port() < 32768, "no free port");
+        if std::net::TcpListener::bind(addr).is_ok() {
+            return addr;
+        }
+    }
 }
 
 /// An upstream that answers with the path and headers it got.
@@ -145,7 +156,13 @@ fn client(ports: &Ports) -> reqwest::Client {
 
 async fn wait_for_certs(app: &Router, n: usize) {
     for _ in 0..100 {
-        let (_, certs) = call(app, Method::GET, "/v1/gateway/certificates", Value::Null).await;
+        let (_, certs) = call(
+            app,
+            Method::GET,
+            "/v1/admin/domains/certificates",
+            Value::Null,
+        )
+        .await;
         let active = certs
             .as_array()
             .map(|a| a.iter().filter(|c| c["status"] == "active").count())
@@ -181,6 +198,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     config.http = Some(ports.http);
     config.https = Some(ports.https);
     config.mqtts = Some(ports.mqtts);
+    config.server_hostname = Some("floor.test".into());
     config.mqtt_upstream = Some(broker);
     config.media_upstream = Some(mediamtx().await);
     config.upstream_timeout = Duration::from_secs(5);
@@ -191,7 +209,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        "/v1/gateway/routes",
+        "/v1/admin/domains/routes",
         json!({"hostname": "sl.test", "kind": "upstream", "upstreams": [up]}),
     )
     .await;
@@ -205,7 +223,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        "/v1/gateway/routes",
+        "/v1/admin/domains/routes",
         json!({"hostname": "other.test", "project": "sl", "kind": "upstream", "upstreams": [up]}),
     )
     .await;
@@ -215,7 +233,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, route) = call(
         &app,
         Method::POST,
-        "/v1/gateway/routes",
+        "/v1/admin/domains/routes",
         json!({"hostname": "sl.test", "project": "sl", "kind": "upstream", "upstreams": [up]}),
     )
     .await;
@@ -223,7 +241,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        "/v1/gateway/routes",
+        "/v1/admin/domains/routes",
         json!({"hostname": "sl.test", "path_prefix": "/api", "project": "sl", "kind": "upstream",
                "upstreams": [up], "strip_prefix": true, "rate_limit": 2}),
     )
@@ -232,7 +250,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        "/v1/gateway/routes",
+        "/v1/admin/domains/routes",
         json!({"hostname": "sl.test", "path_prefix": "/api", "project": "sl", "kind": "upstream",
                "upstreams": [up]}),
     )
@@ -245,7 +263,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
         json!({"hostname": "floor.test", "kind": "floor"}),
         json!({"hostname": "mqtt.test", "kind": "mqtt"}),
     ] {
-        let (status, r) = call(&app, Method::POST, "/v1/gateway/routes", body).await;
+        let (status, r) = call(&app, Method::POST, "/v1/admin/domains/routes", body).await;
         assert_eq!(status, StatusCode::CREATED, "{r}");
     }
 
@@ -253,7 +271,13 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     gw.spawn_workers();
     let server = tokio::spawn(gw.clone().serve(stop_rx));
     wait_for_certs(&app, 4).await;
-    let (_, certs) = call(&app, Method::GET, "/v1/gateway/certificates", Value::Null).await;
+    let (_, certs) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/domains/certificates",
+        Value::Null,
+    )
+    .await;
     assert_eq!(certs[0]["issuer"], "self-signed (development)");
 
     let c = client(&ports);
@@ -372,7 +396,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::PATCH,
-        &format!("/v1/gateway/routes/{id}"),
+        &format!("/v1/admin/domains/routes/{id}"),
         json!({"upstreams": [dead]}),
     )
     .await;
@@ -384,13 +408,14 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (_, r) = call(
         &app,
         Method::GET,
-        &format!("/v1/gateway/routes/{id}"),
+        &format!("/v1/admin/domains/routes/{id}"),
         Value::Null,
     )
     .await;
     assert_eq!(r["healthy"], json!([]));
 
-    // MQTTS: TLS for mqtt.test reaches the broker; another hostname's TLS is cut.
+    // MQTTS: TLS for mqtt.test and for floord's own hostname reaches the broker; another
+    // hostname's TLS is cut.
     let chain: String = sqlx::query_scalar(
         "SELECT chain_pem FROM gateway.certificates WHERE hostname = 'mqtt.test'",
     )
@@ -411,12 +436,21 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
             .await
             .unwrap();
     assert!(mqtts(ports.mqtts, "sl.test", &sl_chain).await.is_err());
+    let floor_chain: String = sqlx::query_scalar(
+        "SELECT chain_pem FROM gateway.certificates WHERE hostname = 'floor.test'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    mqtts(ports.mqtts, "floor.test", &floor_chain)
+        .await
+        .unwrap();
 
     // The access log and overview.
     let (_, recent) = call(
         &app,
         Method::GET,
-        "/v1/gateway/requests?host=sl.test",
+        "/v1/admin/domains/requests?host=sl.test",
         Value::Null,
     )
     .await;
@@ -430,7 +464,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (_, errors) = call(
         &app,
         Method::GET,
-        "/v1/gateway/requests?errors=true",
+        "/v1/admin/domains/requests?errors=true",
         Value::Null,
     )
     .await;
@@ -441,7 +475,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
             .iter()
             .all(|r| r["status"].as_u64().unwrap() >= 400)
     );
-    let (_, overview) = call(&app, Method::GET, "/v1/gateway", Value::Null).await;
+    let (_, overview) = call(&app, Method::GET, "/v1/admin/domains", Value::Null).await;
     assert_eq!(overview["routes"], 5);
     assert_eq!(overview["certificates_active"], 4);
     assert_eq!(overview["certificates"], "self_signed");
@@ -461,7 +495,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (_, routes) = call(
         &app,
         Method::GET,
-        "/v1/gateway/routes?project=sl",
+        "/v1/admin/domains/routes?project=sl",
         Value::Null,
     )
     .await;
@@ -493,7 +527,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     let (_, series) = call(
         &app,
         Method::GET,
-        "/v1/gateway/traffic?hours=1",
+        "/v1/admin/domains/traffic?hours=1",
         Value::Null,
     )
     .await;
@@ -560,7 +594,7 @@ async fn a_port_taken_by_another_app_gets_nothing(db: PgPool) {
     let app = api(db, gw.clone());
     let route = json!({"hostname": "sl.test", "project": "sl", "kind": "upstream",
                        "upstreams": [format!("http://127.0.0.1:{port}")]});
-    let (status, body) = call(&app, Method::POST, "/v1/gateway/routes", route).await;
+    let (status, body) = call(&app, Method::POST, "/v1/admin/domains/routes", route).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let server = tokio::spawn(gw.serve(stopped));

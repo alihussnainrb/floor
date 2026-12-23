@@ -16,7 +16,7 @@ use floor_core::{Error, Result};
 use floor_devices::control;
 use floor_devices::presence::{self, Change};
 use floor_identity::{IdentityState, keys};
-use floor_mqtt::{AuthFuture, Authenticator, Broker, Grant, Hooks, Refused, Rule};
+use floor_mqtt::{AuthFuture, Authenticator, Broker, Grant, Hooks, Refused, Rule, WeakBroker};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
@@ -110,8 +110,9 @@ pub struct BridgeStatus {
     pub last_error: Mutex<Option<String>>,
     /// Devices that sent something since the last flush: (project, hardware_id) → when.
     seen: Mutex<HashMap<(String, String), OffsetDateTime>>,
-    /// The broker, for publishing to devices.
-    client: Mutex<Option<Broker>>,
+    /// The broker, for publishing to devices. Its hooks hold this state, so not the other way
+    /// round too: neither would ever be let go.
+    client: Mutex<WeakBroker>,
     saving: Arc<tokio::sync::Semaphore>,
     /// Device messages dropped because saving was saturated.
     pub dropped: AtomicU64,
@@ -153,30 +154,48 @@ impl BridgeStatus {
 
     /// Publish bytes as they are; an empty retained message clears the topic's retained one.
     pub async fn publish_raw(&self, topic: &str, payload: &[u8], retain: bool) -> Result<()> {
-        let broker = self
-            .client
-            .lock()
-            .expect("bridge lock")
-            .clone()
-            .ok_or_else(|| Error::conflict("Floor's MQTT broker isn't running"))?;
-        broker
+        self.running()?
             .publish(topic, bytes::Bytes::copy_from_slice(payload), 1, retain)
             .await
             .map_err(|e| Error::Internal(e.context(format!("publishing to {topic}"))))
     }
 
+    /// The same for a project's backend, whose retained messages are its project's part.
+    pub async fn publish_for_backend(
+        &self,
+        topic: &str,
+        payload: &[u8],
+        retain: bool,
+    ) -> Result<()> {
+        let sent = self
+            .running()?
+            .publish_for_backend(topic, bytes::Bytes::copy_from_slice(payload), 1, retain)
+            .await
+            .map_err(|e| Error::Internal(e.context(format!("publishing to {topic}"))))?;
+        if sent {
+            Ok(())
+        } else {
+            Err(Error::TooManyRequests(
+                "this project keeps as many retained messages as it may: publish an empty retained \
+                 message to a topic to clear it"
+                    .into(),
+            ))
+        }
+    }
+
+    fn running(&self) -> Result<Broker> {
+        self.broker()
+            .ok_or_else(|| Error::conflict("Floor's MQTT broker isn't running"))
+    }
+
     /// The broker, once floord started it.
     pub fn broker(&self) -> Option<Broker> {
-        self.client.lock().expect("bridge lock").clone()
+        self.client.lock().expect("bridge lock").upgrade()
     }
 
     /// Close a device's connections (it was revoked or deleted).
     pub fn disconnect(&self, username: &str) -> usize {
-        self.client
-            .lock()
-            .expect("bridge lock")
-            .as_ref()
-            .map_or(0, |b| b.disconnect_username(username))
+        self.broker().map_or(0, |b| b.disconnect_username(username))
     }
 }
 
@@ -438,7 +457,7 @@ async fn flush_seen(s: &RealtimeState) -> Result<()> {
 /// timeouts, and desired config published again at start.
 pub fn spawn(s: RealtimeState, broker: Broker) {
     s.bridge.configured.store(true, Ordering::Relaxed);
-    *s.bridge.client.lock().expect("bridge lock") = Some(broker.clone());
+    *s.bridge.client.lock().expect("bridge lock") = broker.downgrade();
     s.bridge.connected.store(true, Ordering::Relaxed);
     *s.bridge.since.lock().expect("bridge lock") = Some(OffsetDateTime::now_utc());
 

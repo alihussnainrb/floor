@@ -42,20 +42,6 @@ export function PersonChip({ name, className }: { name: string; className?: stri
   )
 }
 
-/** One cell of a stats strip: a label, a big number and a line under it. */
-export function StatCell({ label, value, badge, foot }: { label: string; value: React.ReactNode; badge?: React.ReactNode; foot?: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r max-lg:[&:nth-child(2)]:border-r-0">
-      <span className="flex items-center justify-between gap-2 text-[12.5px] text-muted-foreground">
-        {label}
-        {badge}
-      </span>
-      <span className="text-[22px] leading-none font-semibold tracking-[-0.02em] text-ink tabular-nums">{value}</span>
-      {foot ? <span className="truncate text-[12px] text-faint">{foot}</span> : null}
-    </div>
-  )
-}
-
 /** A settings row: what it is and what it does on the left, its control on the right. */
 export function SettingRow({
   title,

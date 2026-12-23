@@ -40,6 +40,7 @@ function Select({
   placeholder,
   disabled,
   className,
+  pill = false,
   'aria-label': ariaLabel,
 }: {
   value: string
@@ -49,6 +50,8 @@ function Select({
   placeholder?: string
   disabled?: boolean
   className?: string
+  /** Pill-shaped and a little shorter, for a list's toolbar beside its search field. */
+  pill?: boolean
   'aria-label'?: string
 }) {
   // "" is a real choice only when an option has it; otherwise it means nothing chosen yet.
@@ -70,6 +73,7 @@ function Select({
         aria-label={ariaLabel}
         className={cn(
           'inline-flex min-h-9 cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-field px-3 py-1.5 text-left whitespace-nowrap text-heading data-placeholder:text-faint hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 data-disabled:cursor-not-allowed data-disabled:opacity-60 data-open:border-brand',
+          pill && 'min-h-8 rounded-full border-border py-1 pr-2.5 pl-3.5 text-[13px]',
           className,
         )}
       >

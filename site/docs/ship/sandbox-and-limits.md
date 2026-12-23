@@ -107,8 +107,9 @@ The backend's standard output and error go to the server's system journal, tagge
 floor::tracing::info!(lane = e.lane_id, plate = %e.plate, "gate opened");
 ```
 
-- **The level.** `FLOOR_LOG` sets the filter; the default is `info,sqlx=warn`. Set it as a variable: `floor deployments set-var sac FLOOR_LOG debug`.
-- **Where to read them.** The console's **Watch › Logs** pages read the journal. The journal keeps at most 1 GB and 14 days.
+- **Where to read them.** `floor logs sac` (add `--follow` to keep reading, `--level error`, or a term such as `route:/api/gates`), or the console's **Watch › Logs**. The journal keeps at most 1 GB and 14 days.
+- **What's in a line.** On a server the framework writes JSON, so each field can be searched. A line your handler writes carries its request's `request_id`, `method` and `route`, or its `trigger`. A backend of your own should print one JSON object per line, with `level` and `message`.
+- **The level.** `FLOOR_LOG` sets the filter; the default is `info,sqlx=warn`. Set it as a variable: `floor deployments set-var sac FLOOR_LOG debug`. It applies from the next deploy.
 - **During a deploy.** The deployment's own log (its console page, or `floor deployments show sac <id>`) has every step, the migration output, and the last lines of a backend that didn't start.
 - **While you develop.** `floor dev` streams the log with a line per request and trigger ([Dev loop](/docs/build/dev-loop)).
 

@@ -28,6 +28,9 @@ pub struct Project {
     /// The team (organization slug) it belongs to.
     #[serde(default)]
     pub org: Option<String>,
+    /// IANA zone its schedules and its days are read in, e.g. `Europe/Berlin`.
+    #[serde(default = "utc")]
+    pub timezone: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -44,6 +47,10 @@ pub struct CreateProject {
 
 fn production() -> String {
     "production".into()
+}
+
+fn utc() -> String {
+    "UTC".into()
 }
 
 /// A new environment of a project: a project of its own, `<project>-<name>`, with its own data.
@@ -66,6 +73,9 @@ pub struct UpdateProject {
     /// `#rrggbb`, or `""` to go back to the colour picked from the slug.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// IANA zone, e.g. `Europe/Berlin`. Schedules that name no zone move to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
 }
 
 /// A value apps read while they run. A secret one is write-only over the API (only Floor
@@ -485,8 +495,8 @@ pub struct ClientSecret {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthRequestInfo {
     pub client_name: String,
-    /// An AI tool (MCP client) asking to work with Floor itself, not a product's app: only
-    /// platform operators can sign it in. `project_*` are empty then.
+    /// An AI tool (MCP client) asking to work with Floor itself, not a product's app: answered on
+    /// the console's allow page, not here. `project_*` are empty then.
     #[serde(default)]
     pub platform: bool,
     /// For a platform client: `floor:read` or `floor:write`.
@@ -1945,6 +1955,17 @@ pub struct KvPage {
     pub next: Option<String>,
 }
 
+/// Keys that start the same way, up to the first `:` or `/`: `session:` for `session:ab12`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvPrefix {
+    /// Empty for the keys with neither.
+    pub prefix: String,
+    pub keys: i64,
+    pub bytes: i64,
+    /// How many of them expire.
+    pub expiring: i64,
+}
+
 /// A project's KV namespace with its durable keys, and the keys in its Valkey cache prefix.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KvNamespace {
@@ -2377,7 +2398,7 @@ pub struct RegisterPushToken {
     pub device: String,
 }
 
-/// Message counts by status over the log's 30 days, and today's sends.
+/// Message counts by status over the log's 30 days, and how many went out in the last day.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MessageStats {
     pub total: i64,
@@ -2387,6 +2408,9 @@ pub struct MessageStats {
     pub read: i64,
     pub failed: i64,
     pub received: i64,
+    /// Messages the project sent in the last 24 hours, whatever became of them.
+    #[serde(default)]
+    pub sent_24h: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3068,8 +3092,11 @@ pub struct CronEntry {
     pub name: String,
     /// Five-field cron (`*/5 * * * *`, `15 2 * * *`) or `@hourly` / `@daily`.
     pub schedule: String,
-    /// IANA zone the schedule is read in, e.g. `Asia/Karachi`.
+    /// IANA zone the schedule is read in, e.g. `Europe/Berlin`.
     pub timezone: String,
+    /// That is the project's zone (it names none of its own), and changes with it.
+    #[serde(default)]
+    pub follows_project: bool,
     /// The queue each run's job goes to.
     pub queue: String,
     pub payload: serde_json::Value,
@@ -3086,7 +3113,7 @@ pub struct CronEntry {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PutCron {
     pub schedule: String,
-    /// Default `Asia/Karachi`.
+    /// IANA zone; left out, the project's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
     pub queue: String,
@@ -3731,6 +3758,22 @@ pub struct RolloutDevice {
     pub updated_at: OffsetDateTime,
 }
 
+/// One release as one device met it: whether the rollout reached it, and how that went.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceUpdate {
+    pub release: Uuid,
+    pub version: String,
+    /// `firmware` or `model`.
+    pub kind: String,
+    /// `waiting`, `offered`, `downloading`, `installing`, `installed`, `failed`.
+    pub state: String,
+    pub progress: Option<i32>,
+    pub from_version: Option<String>,
+    pub error: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReleaseEvent {
     #[serde(with = "time::serde::rfc3339")]
@@ -3976,8 +4019,11 @@ pub struct Alert {
 pub struct AlertsOverview {
     /// Pending and firing, worst first.
     pub active: Vec<Alert>,
-    /// Resolved in the last 24 hours, newest first.
+    /// Resolved in the last 24 hours, the newest 50 first.
     pub recent: Vec<Alert>,
+    /// How many resolved in the last 24 hours in all.
+    #[serde(default)]
+    pub recent_total: i64,
     pub rules: Vec<AlertRule>,
     /// Who the ops messages go to, e.g. `SMS +92 333 5550188`, `email ops@example.com`.
     pub recipients: Vec<String>,
@@ -4052,6 +4098,10 @@ pub struct ConsoleConfig {
     pub admin_url: Option<String>,
     /// Floor's own hosted service (`[server] hosted`): early access is shown only there.
     pub hosted: bool,
+    /// Where projects get addresses of their own, `<project>.<domain>`
+    /// (`deploys.projects_domain`); none: they start without one.
+    #[serde(default)]
+    pub projects_domain: Option<String>,
 }
 
 // --- feature requests -----------------------------------------------------------------------
@@ -4095,7 +4145,7 @@ pub struct SetFeatureRequest {
 
 // --- rate limits ----------------------------------------------------------------------------
 
-/// One throttled key, as the admin panel lists it (`/v1/limits`).
+/// One throttled key, as the admin panel lists it (`/v1/admin/limits`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RateLimit {
     /// `ip:…`, an email, `ask:…`, `feature:…`, `link:…` or `cli-code:…`.
@@ -4137,7 +4187,8 @@ pub enum DeployEnvironment {
 pub struct DeployTargetSpec {
     pub name: String,
     pub kind: Option<DeployKind>,
-    /// Production hostname: one of the project's. Previews get their own.
+    /// Where production answers: one of the project's hostnames, and for an app a path under it
+    /// (`gates.example.com/api`). `/api` alone, or nothing, is the project's own address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
     /// Sites: answer unknown paths with index.html (client-side routing).
@@ -4380,6 +4431,38 @@ pub struct GithubBranch {
     pub floor_toml: Option<bool>,
 }
 
+/// What a branch's `floor.toml` says, for New project to fill itself in from
+/// (`GET /v1/github/repositories/{owner}/{name}/floor-toml?branch=main`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GithubFloorToml {
+    /// `owner/name`, as it was asked for.
+    pub repository: String,
+    pub branch: String,
+    /// Where the file is: `floor.toml`, or in a folder (`backend/floor.toml`).
+    pub path: String,
+    /// The file itself.
+    pub text: String,
+    /// The project it deploys to, by short name.
+    pub project: Option<String>,
+    /// What it deploys: the backend, then its sites, then its apps.
+    pub targets: Vec<FloorTomlTarget>,
+    /// Why the file couldn't be understood, when it couldn't; the deploy would refuse it too.
+    pub problem: Option<String>,
+}
+
+/// One thing a `floor.toml` deploys.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FloorTomlTarget {
+    pub name: String,
+    /// `backend`, `site` or `app`.
+    pub kind: String,
+    /// Where it answers: `lights.example.com`, or with a path (`lights.example.com/api`).
+    pub hostname: Option<String>,
+    /// The built files, for a site or an app.
+    pub dir: Option<String>,
+    pub memory_mb: Option<i64>,
+}
+
 /// A branch of a repository and the environment it deploys to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GithubRepoLink {
@@ -4455,6 +4538,7 @@ mod tests {
             parent: None,
             environment: "production".into(),
             org: None,
+            timezone: "UTC".into(),
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,
         };
@@ -4474,7 +4558,7 @@ pub enum PackageRegistry {
     Binaries,
 }
 
-/// A program Floor serves (`GET /v1/packages`).
+/// A program Floor serves (`GET /v1/admin/packages`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Package {
     pub registry: PackageRegistry,
@@ -4512,7 +4596,7 @@ pub struct PackageFile {
     pub sha256: String,
 }
 
-/// A package with every version, newest first (`GET /v1/packages/{registry}/{name}`).
+/// A package with every version, newest first (`GET /v1/admin/packages/{registry}/{name}`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackageDetail {
     pub package: Package,
@@ -4521,7 +4605,7 @@ pub struct PackageDetail {
     pub install: String,
 }
 
-/// `POST /v1/packages/{registry}/{name}/versions/{version}/yank`: yanked versions stay
+/// `POST /v1/admin/packages/{registry}/{name}/versions/{version}/yank`: yanked versions stay
 /// downloadable by name, but the installers no longer pick them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetYanked {
@@ -4708,7 +4792,11 @@ pub struct AuthUser {
     #[serde(default)]
     pub role: Option<String>,
     pub status: AuthUserStatus,
+    /// They showed the email is theirs, by a code or a link sent there.
     pub email_confirmed: bool,
+    /// The same for the phone number.
+    #[serde(default)]
+    pub phone_confirmed: bool,
     pub has_password: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -4726,6 +4814,18 @@ pub struct AuthUser {
     /// Only for the backend and the console; absent in the app's answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_metadata: Option<serde_json::Value>,
+    /// The console's list of users only: the organizations they belong to, with their role in each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orgs: Vec<AuthUserOrg>,
+}
+
+/// One of a user's organizations, in the console's list of users.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthUserOrg {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub role: String,
 }
 
 /// A signed-in session: an access token for the product's API and a refresh token for the next.
@@ -4947,6 +5047,9 @@ pub struct AuthUsers {
     pub users: Vec<AuthUser>,
     #[serde(default)]
     pub next: Option<String>,
+    /// Everyone the filters match, on this page or not.
+    #[serde(default)]
+    pub total: i64,
 }
 
 /// The Users page's numbers.
@@ -5486,6 +5589,9 @@ pub struct SqlResult {
     /// Rows the statement returned, beyond those in `rows` when `truncated`.
     pub row_count: u64,
     pub truncated: bool,
+    /// The answer was cut at 32 MB: there are more rows than `row_count`.
+    #[serde(default)]
+    pub more: bool,
     /// Rows an INSERT, UPDATE or DELETE touched.
     pub rows_affected: u64,
     pub ms: u64,
@@ -5529,6 +5635,10 @@ pub struct SqlTable {
     pub kind: String,
     /// Postgres's estimate (`reltuples`); `null` before the table was ever analyzed.
     pub rows_estimate: Option<i64>,
+    /// On disk, with its indexes and long values: Postgres's estimate too, so `null` before the
+    /// table was ever analyzed, and for what stores nothing (a view).
+    #[serde(default)]
+    pub size_bytes: Option<i64>,
     pub columns: Vec<SqlTableColumn>,
 }
 

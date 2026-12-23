@@ -82,8 +82,10 @@ change. Floor's tokens allow `<project>/<hardware_id>/#` and nothing else.
 - `publish_rate`: 50 messages a second per client, with bursts of 4× that. Past it, messages are
   dropped and counted.
 - 100 subscriptions per client, and up to 100 filters in one SUBSCRIBE.
-- **Retained messages:** 100,000 and 64 MiB in all, and 100 per username. floord's own (desired
-  config, release offers) are always kept.
+- **Retained messages:** 100,000 and 64 MiB in all, 40,000 and 24 MiB per project, and 100 per
+  username. A client's message past that is delivered and not kept; a backend's `mqtt_publish` is
+  refused with an error. floord's own (desired config, release offers) are always kept, and count
+  towards the project's.
 - **Reconnect throttling:** more than 15 sign-ins a minute by one client (username and client
   id) are refused for 5 minutes. They're counted only after the sign-in succeeds, so nobody can
   get a device locked out by connecting as it.
@@ -136,7 +138,7 @@ Metrics, on floord's metrics port:
 - `floor_mqtt_auth_failures_total`.
 
 The console's Metrics tab charts the messages. `floor realtime status` shows the bridge, and
-device presence is in the console and `GET /v1/devices/{id}`.
+device presence is in the console and `GET /v1/admin/devices/{id}`.
 
 ## Memory
 

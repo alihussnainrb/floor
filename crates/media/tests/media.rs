@@ -208,7 +208,8 @@ async fn cameras_leases_push_and_recording(db: PgPool) {
     let project = floor_media::http::project_router(media.clone()).layer(
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
-    let v1 = floor_media::http::operator_router(media.clone())
+    let v1 = Router::new()
+        .nest("/admin", floor_media::http::admin_router(media.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity,
             require_operator,
@@ -360,7 +361,7 @@ async fn cameras_leases_push_and_recording(db: PgPool) {
     tokio::time::sleep(Duration::from_millis(2200)).await;
     media.tick().await;
     assert_eq!(pushed(&db).await, json!(["cam1", "cam2"]));
-    let (_, open) = call(&app, Method::GET, "/v1/media/leases", Value::Null).await;
+    let (_, open) = call(&app, Method::GET, "/v1/admin/media/leases", Value::Null).await;
     assert_eq!(open.as_array().unwrap().len(), 1);
     assert_eq!(open[0]["token"], "", "listing never hands out tokens");
 
@@ -398,7 +399,7 @@ async fn cameras_leases_push_and_recording(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (_, o) = call(&app, Method::GET, "/v1/media", Value::Null).await;
+    let (_, o) = call(&app, Method::GET, "/v1/admin/media", Value::Null).await;
     assert_eq!(o["mediamtx"], true);
     assert_eq!(o["cameras"], 2);
     // Still "publishing" in the fake, but no new bytes: 0 kbps reads as a weak signal.

@@ -169,7 +169,7 @@ cx.notify(
 ## 4. Follow what happened
 
 ```bash
-floor messages list --project sl --status failed
+floor messages list sl --status failed
 floor messages show <id>             # its timeline, the provider and the bodies
 floor messages retry <id>            # a failed one, with fresh attempts
 ```

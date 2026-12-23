@@ -2,11 +2,11 @@
 //! the user may create databases (`#[sqlx::test]` makes a fresh one per test), e.g. the dev
 //! compose Postgres: `postgres://floor:floor@localhost:5432/floor`.
 
-use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
+use axum::{Extension, Router};
 use floor::api::{ErrorBody, Project, SecretInfo};
-use floor_core::{CoreState, MIGRATOR, SecretBox, secrets};
+use floor_core::{CoreState, MIGRATOR, ProjectsDomain, SecretBox, TeamScope, secrets};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -370,6 +370,119 @@ async fn app_values_can_be_plain_and_stay_secret_by_default(db: PgPool) {
     assert_eq!(v.as_deref(), Some("off"));
 }
 
+/// Projects on the domain Floor itself is under: nobody's project answers at Floor's address, not
+/// even one a super admin made with that name.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn projects_beside_floor_leave_its_address_alone(db: PgPool) {
+    let floor = ["portal.floor.test", "app.floor.test"];
+    let domain = ProjectsDomain::new("floor.test", &floor, true).unwrap();
+    let floors = app(db.clone()).layer(Extension(domain));
+    let org: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO identity.orgs (id, slug, name) VALUES (gen_random_uuid(), 'acme', 'Acme')
+         RETURNING id",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let theirs = floors
+        .clone()
+        .layer(Extension(TeamScope { org_id: Some(org) }));
+    let make = |app: &Router, slug: &str| {
+        let (app, body) = (app.clone(), json!({ "slug": slug, "name": slug }));
+        async move { call(&app, Method::POST, "/projects", Some(body)).await }
+    };
+
+    let (status, p) = make(&theirs, "gate").await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    assert_eq!(p["hostnames"], json!(["gate.floor.test"]));
+    for slug in ["portal", "app"] {
+        let (status, _) = make(&theirs, slug).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{slug}");
+        let (status, p) = make(&floors, slug).await;
+        assert_eq!(status, StatusCode::CREATED, "{p}");
+        assert_eq!(p["hostnames"], json!([]), "{slug}");
+    }
+}
+
+/// Where Floor has a domain for projects, each answers at an address of its own from the start,
+/// and a customer can't take another name on it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn projects_get_an_address_of_their_own(db: PgPool) {
+    let domain = ProjectsDomain::new("floor-apps.test", &["floor.test"], false).unwrap();
+    let floors = app(db.clone()).layer(Extension(domain));
+    let org: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO identity.orgs (id, slug, name) VALUES (gen_random_uuid(), 'acme', 'Acme')
+         RETURNING id",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let theirs = floors
+        .clone()
+        .layer(Extension(TeamScope { org_id: Some(org) }));
+    let make = |app: &Router, body: Value| {
+        let app = app.clone();
+        async move { call(&app, Method::POST, "/projects", Some(body)).await }
+    };
+
+    let (status, p) = make(&theirs, json!({ "slug": "gate", "name": "Gate" })).await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    assert_eq!(p["hostnames"], json!(["gate.floor-apps.test"]));
+    // An environment has its own beside it, not under it: one certificate covers both.
+    let (status, p) = call(
+        &theirs,
+        Method::POST,
+        "/projects/gate/environments",
+        Some(json!({ "name": "staging" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    assert_eq!(p["hostnames"], json!(["gate-staging.floor-apps.test"]));
+
+    // Names that would pass for Floor's, and anybody else's address, are refused.
+    for slug in ["login", "xn--pple-43d"] {
+        let (status, _) = make(&theirs, json!({ "slug": slug, "name": "x" })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{slug}");
+    }
+    let patch = |hostnames: Value| {
+        let body = json!({ "hostnames": hostnames });
+        call(&theirs, Method::PATCH, "/projects/gate", Some(body))
+    };
+    for taken in ["bank.floor-apps.test", "gate.example.com"] {
+        let (status, _) = patch(json!([taken])).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{taken}");
+    }
+    // They may drop the address and take it back.
+    let (status, p) = patch(json!([])).await;
+    assert_eq!((status, &p["hostnames"]), (StatusCode::OK, &json!([])));
+    let (status, p) = patch(json!(["Gate.floor-apps.test"])).await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(p["hostnames"], json!(["gate.floor-apps.test"]));
+
+    // Floor's own admins say which hostnames a project has, or take the default. An
+    // environment follows each hostname of its project, and has its own address too.
+    let (_, p) = make(
+        &floors,
+        json!({ "slug": "sac", "name": "SAC", "hostnames": ["sac.example.com"] }),
+    )
+    .await;
+    assert_eq!(p["hostnames"], json!(["sac.example.com"]));
+    let (_, p) = call(
+        &floors,
+        Method::POST,
+        "/projects/sac/environments",
+        Some(json!({ "name": "staging" })),
+    )
+    .await;
+    assert_eq!(
+        p["hostnames"],
+        json!(["sac-staging.floor-apps.test", "staging.sac.example.com"])
+    );
+    // Without a domain a project starts with none, as before.
+    let (_, p) = make(&app(db), json!({ "slug": "plain", "name": "Plain" })).await;
+    assert_eq!(p["hostnames"], json!([]));
+}
+
 /// What a deleted project leaves behind (files, retained messages, logs) goes by its slug, so
 /// only the team that had the slug gets it back.
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -413,10 +526,18 @@ async fn a_deleted_projects_slug_stays_with_its_team(db: PgPool) {
         .await
         .unwrap();
     assert!(conflict(
-        projects::create_environment(&db, "pumps", env()).await
+        projects::create_environment(&db, "pumps", env(), None).await
     ));
 
-    // Its own team takes it back, and may delete it again.
+    // Its own team takes it back once what's left of it is cleared, and may delete it again.
+    let e = projects::create_for(&db, new("meters"), Some(kestrel)).await;
+    assert!(
+        matches!(&e, Err(floor_core::Error::Conflict(m)) if m.contains("try again")),
+        "{e:?}"
+    );
+    for d in projects::leftovers(&db).await.unwrap() {
+        projects::cleaned(&db, &d).await.unwrap();
+    }
     projects::create_for(&db, new("meters"), Some(kestrel))
         .await
         .unwrap();
@@ -430,4 +551,106 @@ async fn a_deleted_projects_slug_stays_with_its_team(db: PgPool) {
     projects::create_for(&db, new("nope"), Some(heron))
         .await
         .unwrap();
+}
+
+/// What floord has to clear after a deletion, when, and that it never clears a project in use.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_deleted_project_is_cleared_twice(db: PgPool) {
+    use floor::api::CreateProject;
+    use floor_core::projects::{self, Leftovers};
+    use uuid::Uuid;
+
+    let make = async || {
+        let input = CreateProject {
+            slug: "meters".into(),
+            name: "Meters".into(),
+            hostnames: vec![],
+        };
+        projects::create(&db, input).await.map(|p| p.id)
+    };
+    let sql = async |q: &'static str| sqlx::query(q).execute(&db).await.unwrap().rows_affected();
+    let id = make().await.unwrap();
+    assert_eq!(projects::leftovers(&db).await.unwrap(), []);
+
+    // An app that was deployed twice, a site (its files go by the project's name), an upload
+    // that wasn't finished, and an upload link that works for two more days.
+    let mut apps = Vec::new();
+    for (name, kind, times) in [("api", "app", 2), ("web", "site", 1)] {
+        let target = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO deploys.targets (id, project_id, name, kind) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(target)
+        .bind(id)
+        .bind(name)
+        .bind(kind)
+        .execute(&db)
+        .await
+        .unwrap();
+        for _ in 0..times {
+            let deployment = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO deploys.deployments (id, target_id, environment, status, created_by)
+                 VALUES ($1, $2, 'production', 'ready', 'test')",
+            )
+            .bind(deployment)
+            .bind(target)
+            .execute(&db)
+            .await
+            .unwrap();
+            if kind == "app" {
+                apps.push(deployment);
+            }
+        }
+    }
+    sql(
+        "INSERT INTO data.blob_uploads (upload_id, project_id, key, size, part_size)
+         SELECT 'up-1', id, 'clips/a.mp4', 10, 10 FROM core.projects",
+    )
+    .await;
+    sql(
+        "INSERT INTO data.blob_reservations (project_id, size, expires_at)
+         SELECT id, 10, now() + interval '2 days' FROM core.projects",
+    )
+    .await;
+
+    projects::delete(&db, "meters").await.unwrap();
+    let due = projects::leftovers(&db).await.unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!((due[0].slug.as_str(), due[0].again), ("meters", false));
+    let mut left = due[0].leftovers.clone();
+    left.apps.sort();
+    let uploads = vec![("up-1".to_owned(), "clips/a.mp4".to_owned())];
+    assert_eq!(left, Leftovers { apps, uploads });
+    // Until it's cleared it's handed out again, and nobody has the name.
+    assert_eq!(projects::leftovers(&db).await.unwrap(), due);
+    assert!(make().await.is_err());
+
+    projects::cleaned(&db, &due[0]).await.unwrap();
+    assert_eq!(projects::leftovers(&db).await.unwrap(), []);
+
+    // Once more when the last link has run out, not after an hour.
+    let soon =
+        "SELECT 1 FROM core.retired_slugs WHERE clean_again_at < now() + interval '47 hours'";
+    assert_eq!(sql(soon).await, 0);
+    let late = "UPDATE core.retired_slugs SET clean_again_at = now() - interval '1 minute'";
+    sql(late).await;
+    let again = projects::leftovers(&db).await.unwrap();
+    assert!(again[0].again);
+    assert_eq!(again[0].leftovers, due[0].leftovers);
+    assert!(make().await.is_err(), "held back while it's cleared again");
+    projects::cleaned(&db, &again[0]).await.unwrap();
+    assert_eq!(projects::leftovers(&db).await.unwrap(), []);
+
+    // A name in use is never cleared: not the second time, and not when an older floord, which
+    // didn't hold names back, let someone have it.
+    make().await.unwrap();
+    projects::delete(&db, "meters").await.unwrap();
+    let due = projects::leftovers(&db).await.unwrap();
+    projects::cleaned(&db, &due[0]).await.unwrap();
+    make().await.unwrap();
+    sql(late).await;
+    assert_eq!(projects::leftovers(&db).await.unwrap(), []);
+    sql("UPDATE core.retired_slugs SET cleaned_at = NULL").await;
+    assert_eq!(projects::leftovers(&db).await.unwrap(), []);
 }

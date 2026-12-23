@@ -25,7 +25,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::RealtimeState;
 use crate::access::Listener;
-use crate::hub::{Pattern, parse_pattern, parse_patterns};
+use crate::hub::{Msg, Pattern, parse_pattern, parse_patterns};
 
 /// Project routes that authenticate themselves (header or `?access_token=`).
 pub fn router(state: RealtimeState) -> Router {
@@ -37,7 +37,7 @@ pub fn router(state: RealtimeState) -> Router {
 }
 
 /// Operator routes; floord wraps them in `require_operator`.
-pub fn operator_router(state: RealtimeState) -> Router {
+pub fn admin_router(state: RealtimeState) -> Router {
     Router::new()
         .route("/realtime", get(status))
         .with_state(state)
@@ -77,13 +77,12 @@ async fn caller(
     Ok((p, token.map(str::to_owned)))
 }
 
-/// What `principal` may hear: everything, or (a signed-in user) what their token's roles and
-/// active organization allow.
+/// What `principal` may hear: everything, or (a signed-in user) what their role and the token's
+/// organization allow, both as they are now.
 async fn listener(
     s: &RealtimeState,
     principal: &Principal,
     token: Option<&str>,
-    slug: &str,
 ) -> Result<Listener> {
     let Principal::User { .. } = principal else {
         return Ok(Listener::All);
@@ -92,29 +91,74 @@ async fn listener(
         floor_identity::keys::verify(&s.identity.db, token.unwrap_or(""), &s.identity.issuer)
             .await
             .map_err(|_| Error::Unauthorized)?;
-    Ok(Listener::user(
-        &claims,
-        crate::access::access(s, slug).await?,
-    ))
+    let claims = floor_auth::sessions::standing(&s.identity.db, claims)
+        .await?
+        .ok_or(Error::Unauthorized)?;
+    Ok(Listener::user(&claims))
 }
 
-/// Patterns this listener may subscribe to, or the first refusal.
-fn checked(listener: &Listener, patterns: &[Pattern]) -> Result<()> {
-    patterns.iter().try_for_each(|p| listener.check(p))
+/// Whether this listener may subscribe to all of `patterns`; the first refusal says why.
+async fn checked(
+    s: &RealtimeState,
+    slug: &str,
+    listener: &Listener,
+    patterns: &[Pattern],
+) -> Result<()> {
+    let access = crate::access::access(s, slug).await?;
+    patterns.iter().try_for_each(|p| listener.check(p, &access))
 }
 
-/// How often an open stream checks that its token still works (expired, revoked, the user
-/// disabled): it ends at most this long after.
-const RECHECK: Duration = Duration::from_secs(60);
+/// How often an open stream asks again who is listening: whether the token still works (expired,
+/// revoked, the user disabled), and the person's role and organization.
+pub(crate) const RECHECK: Duration = Duration::from_secs(60);
 
-async fn still_allowed(s: &RealtimeState, token: Option<&str>, slug: &str) -> bool {
-    project_access(&s.identity, token, slug, true, Access::Read, Area::Data)
-        .await
-        .is_ok()
+/// Who is listening, asked again. An error ends the stream: the token stopped working, or they
+/// may no longer hear one of `patterns` (connecting again says which).
+async fn rechecked(
+    s: &RealtimeState,
+    token: Option<&str>,
+    slug: &str,
+    patterns: &[Pattern],
+) -> Result<(Principal, Listener)> {
+    let p = project_access(&s.identity, token, slug, true, Access::Read, Area::Data).await?;
+    let who = listener(s, &p, token).await?;
+    checked(s, slug, &who, patterns).await?;
+    Ok((p, who))
+}
+
+/// Whether a connection gets `m`: it asked for the channel, and may hear it by the project's
+/// rules of this moment.
+async fn hears(
+    s: &RealtimeState,
+    slug: &str,
+    who: &Listener,
+    patterns: &[Pattern],
+    m: &Msg,
+) -> bool {
+    patterns.iter().any(|p| p.matches(&m.channel))
+        && match who {
+            Listener::All => true,
+            Listener::User { .. } => crate::access::access(s, slug)
+                .await
+                .is_ok_and(|access| who.allows(m, &access)),
+        }
 }
 
 fn can_publish(p: &Principal) -> bool {
     !matches!(p, Principal::User { .. })
+}
+
+/// Whether an open connection may publish too: signed-in users and read-only access tokens only
+/// listen.
+async fn publishes(s: &RealtimeState, p: &Principal, token: Option<&str>, slug: &str) -> bool {
+    match p {
+        Principal::Operator { .. } | Principal::Member { .. } => {
+            project_access(&s.identity, token, slug, true, Access::Write, Area::Data)
+                .await
+                .is_ok()
+        }
+        p => can_publish(p),
+    }
 }
 
 /// Server-sent events: one `data:` line per message, `{"channel", "data", "at"}`.
@@ -132,39 +176,40 @@ async fn sse(
             "pass ?channels=, e.g. devices,mqtt:<project>/+/telemetry",
         ));
     }
-    let who = listener(&s, &principal, token.as_deref(), &slug).await?;
-    checked(&who, &patterns)?;
+    let who = listener(&s, &principal, token.as_deref()).await?;
+    checked(&s, &slug, &who, &patterns).await?;
     tracing::debug!(project = %slug, actor = %principal.actor(), "realtime SSE opened");
     let rx = s.hub.subscribe(&slug);
     let ready = Event::default()
         .json_data(json!({ "channel": "_ready", "data": { "channels": patterns.len() } }))
         .map_err(|e| Error::Internal(e.into()))?;
     let first = futures_util::stream::once(async move { Ok(ready) });
-    let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
+    let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + s.recheck, s.recheck);
     recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let state = (rx, (patterns, who), recheck, s.clone(), token, slug.clone());
     let rest = futures_util::stream::unfold(
         state,
-        |(mut rx, pats, mut recheck, s, token, slug)| async move {
+        |(mut rx, (patterns, mut who), mut recheck, s, token, slug)| async move {
             loop {
                 tokio::select! {
                     m = rx.recv() => match m {
-                        Ok(m) if pats.0.iter().any(|p| p.matches(&m.channel)) && pats.1.allows(&m) => {
+                        Ok(m) if hears(&s, &slug, &who, &patterns, &m).await => {
                             let ev = Event::default().json_data(&*m).unwrap_or_default();
-                            return Some((Ok(ev), (rx, pats, recheck, s, token, slug)));
+                            return Some((Ok(ev), (rx, (patterns, who), recheck, s, token, slug)));
                         }
                         Ok(_) => {}
                         Err(RecvError::Lagged(n)) => {
                             let ev = Event::default()
                                 .json_data(json!({ "channel": "_lagged", "data": { "missed": n } }))
                                 .unwrap_or_default();
-                            return Some((Ok(ev), (rx, pats, recheck, s, token, slug)));
+                            return Some((Ok(ev), (rx, (patterns, who), recheck, s, token, slug)));
                         }
                         Err(RecvError::Closed) => return None,
                     },
                     _ = recheck.tick() => {
-                        if !still_allowed(&s, token.as_deref(), &slug).await {
-                            return None;
+                        match rechecked(&s, token.as_deref(), &slug, &patterns).await {
+                            Ok((_, now)) => who = now,
+                            Err(_) => return None,
                         }
                     }
                 }
@@ -193,34 +238,17 @@ async fn ws(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response> {
-    let (mut principal, token) =
+    let (principal, token) =
         caller(&s, &headers, q.access_token.as_deref(), &slug, Access::Read).await?;
-    let who = listener(&s, &principal, token.as_deref(), &slug).await?;
-    // A read-only access token listens like a signed-in user: it can't publish either.
-    if let Principal::Operator { user_id, .. } | Principal::Member { user_id, .. } = &principal
-        && project_access(
-            &s.identity,
-            token.as_deref(),
-            &slug,
-            true,
-            Access::Write,
-            Area::Data,
-        )
-        .await
-        .is_err()
-    {
-        principal = Principal::User {
-            user_id: *user_id,
-            project: slug.clone(),
-        };
-    }
+    let who = listener(&s, &principal, token.as_deref()).await?;
+    let publisher = publishes(&s, &principal, token.as_deref(), &slug).await;
     let patterns = parse_patterns(&slug, q.channels.as_deref().unwrap_or(""))?;
-    checked(&who, &patterns)?;
+    checked(&s, &slug, &who, &patterns).await?;
     // Clients send small JSON (subscribe, publish): no 64 MiB messages.
     Ok(upgrade
         .max_message_size(64 * 1024)
         .max_frame_size(64 * 1024)
-        .on_upgrade(move |socket| ws_loop(s, slug, principal, who, token, patterns, socket))
+        .on_upgrade(move |socket| ws_loop(s, slug, publisher, who, token, patterns, socket))
         .into_response())
 }
 
@@ -231,15 +259,15 @@ fn text(v: &impl Serialize) -> Message {
 async fn ws_loop(
     s: RealtimeState,
     slug: String,
-    principal: Principal,
-    who: Listener,
+    mut publisher: bool,
+    mut who: Listener,
     token: Option<String>,
     mut patterns: Vec<Pattern>,
     mut socket: WebSocket,
 ) {
     let mut rx = s.hub.subscribe(&slug);
     let mut ping = tokio::time::interval(Duration::from_secs(30));
-    let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
+    let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + s.recheck, s.recheck);
     let _ = socket
         .send(text(
             &json!({ "channel": "_ready", "data": { "channels": patterns.len() } }),
@@ -248,7 +276,7 @@ async fn ws_loop(
     loop {
         tokio::select! {
             m = rx.recv() => match m {
-                Ok(m) if patterns.iter().any(|p| p.matches(&m.channel)) && who.allows(&m) => {
+                Ok(m) if hears(&s, &slug, &who, &patterns, &m).await => {
                     if socket.send(text(&*m)).await.is_err() {
                         break;
                     }
@@ -261,7 +289,7 @@ async fn ws_loop(
             },
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Text(t))) => {
-                    let reply = handle_client(&s, &slug, &principal, &who, &mut patterns, &t);
+                    let reply = handle_client(&s, &slug, publisher, &who, &mut patterns, &t).await;
                     if socket.send(text(&reply)).await.is_err() {
                         break;
                     }
@@ -275,22 +303,29 @@ async fn ws_loop(
                 }
             }
             _ = recheck.tick() => {
-                if !still_allowed(&s, token.as_deref(), &slug).await {
-                    let _ = socket.send(Message::Close(Some(axum::extract::ws::CloseFrame {
-                        code: 4001,
-                        reason: "the token no longer works".into(),
-                    }))).await;
-                    break;
-                }
+                let (code, reason) = match rechecked(&s, token.as_deref(), &slug, &patterns).await {
+                    Ok((p, now)) => {
+                        who = now;
+                        publisher = publishes(&s, &p, token.as_deref(), &slug).await;
+                        continue;
+                    }
+                    Err(Error::Forbidden(_)) => (4003, "you may no longer listen to one of these channels"),
+                    Err(_) => (4001, "the token no longer works"),
+                };
+                let _ = socket.send(Message::Close(Some(axum::extract::ws::CloseFrame {
+                    code,
+                    reason: reason.into(),
+                }))).await;
+                break;
             }
         }
     }
 }
 
-fn handle_client(
+async fn handle_client(
     s: &RealtimeState,
     slug: &str,
-    principal: &Principal,
+    publisher: bool,
     who: &Listener,
     patterns: &mut Vec<Pattern>,
     raw: &str,
@@ -306,7 +341,7 @@ fn handle_client(
                 return json!({ "error": "at most 50 channels per connection" });
             }
             Ok(p) => {
-                if let Err(e) = who.check(&p) {
+                if let Err(e) = checked(s, slug, who, std::slice::from_ref(&p)).await {
                     return json!({ "error": e.to_string() });
                 }
                 if !patterns.contains(&p) {
@@ -322,13 +357,17 @@ fn handle_client(
         }
     }
     if let Some(p) = msg.publish {
-        if !can_publish(principal) {
+        if !publisher {
             return json!({ "error": "signed-in users can listen but not publish; publish from the product's backend" });
         }
-        return match app_channel(&p.channel) {
-            Ok(()) => {
-                let n = match p.org.as_deref() {
-                    Some(o) => s.hub.publish_in(slug, p.channel, o, p.data),
+        let org = match app_channel(&p.channel) {
+            Ok(()) => org_id(s, slug, p.org.as_deref()).await,
+            Err(e) => Err(e),
+        };
+        return match org {
+            Ok(org) => {
+                let n = match org {
+                    Some(o) => s.hub.publish_in(slug, p.channel, &o, p.data),
                     None => s.hub.publish(slug, p.channel, p.data),
                 };
                 json!({ "ok": true, "delivered": n })
@@ -345,9 +384,28 @@ struct PublishBody {
     channel: String,
     #[serde(default)]
     data: Value,
-    /// Into one organization (its Auth org id): only its members hear it.
+    /// Into one organization (its Auth org's id or slug): only its members hear it.
     #[serde(default)]
     org: Option<String>,
+}
+
+/// The organization a message is published into, by its id. Listeners are matched by id, so a
+/// slug is looked up; one that isn't the project's is an error, not a message nobody hears.
+async fn org_id(s: &RealtimeState, slug: &str, org: Option<&str>) -> Result<Option<String>> {
+    let Some(org) = org else { return Ok(None) };
+    if let Ok(id) = org.parse::<uuid::Uuid>() {
+        return Ok(Some(id.to_string()));
+    }
+    let id: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT o.id FROM auth.orgs o JOIN core.projects p ON p.id = o.project_id
+          WHERE p.slug = $1 AND o.slug = $2",
+    )
+    .bind(slug)
+    .bind(org)
+    .fetch_optional(&s.identity.db)
+    .await?;
+    id.map(|id| Some(id.to_string()))
+        .ok_or_else(|| Error::not_found(format!("no organization {org:?} in {slug:?}")))
 }
 
 fn app_channel(channel: &str) -> Result<()> {
@@ -374,8 +432,8 @@ async fn publish(
     }
     app_channel(&body.channel)?;
     floor_core::projects::id_for_slug(&s.identity.db, &slug).await?;
-    let n = match body.org.as_deref() {
-        Some(o) => s.hub.publish_in(&slug, body.channel, o, body.data),
+    let n = match org_id(&s, &slug, body.org.as_deref()).await? {
+        Some(o) => s.hub.publish_in(&slug, body.channel, &o, body.data),
         None => s.hub.publish(&slug, body.channel, body.data),
     };
     Ok(Json(json!({ "delivered": n })))

@@ -1,18 +1,57 @@
 import { ArrowRightIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
+import type * as React from 'react'
 import { Link } from 'react-router'
 
+import { CopyBlock } from '@/components/CopyBlock'
 import { ClientsCard } from '@/components/identity/ClientsCard'
 import { InviteDialog } from '@/components/identity/InviteDialog'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailSection } from '@/components/layout/Rail'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { errorMessage } from '@/lib/api'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import { PageSkeleton, SkeletonRows } from '@/components/ui/skeleton'
 import { paths } from '@/lib/paths'
 import { useSuperAdmin, useTeam, useUsers } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { formatWhen, initials } from '@/lib/utils'
+import { cn, initials, whenIn } from '@/lib/utils'
+
+/** One person's row: who they are, what they are here, and when they last signed in. */
+function Person({ name, you, sub, badges, seen, to }: { name: string; you?: boolean; sub: string; badges: React.ReactNode; seen: string; to?: string }) {
+  const row = 'flex items-center gap-3 px-4 py-2.5'
+  const inside = (
+    <>
+      <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-[12px] font-medium text-foreground">
+        {initials(name)}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[14px] font-medium text-ink">
+          {name}
+          {you ? <span className="font-normal text-muted-foreground"> (you)</span> : null}
+        </span>
+        <span className="truncate text-[13px] text-muted-foreground">
+          {sub}
+          <span className="@min-[600px]/pane:hidden"> · {seen}</span>
+        </span>
+      </span>
+      <span className="flex shrink-0 flex-wrap justify-end gap-1.5">{badges}</span>
+      <span className="w-[176px] shrink-0 text-right text-[13px] whitespace-nowrap text-muted-foreground @max-[600px]/pane:hidden">{seen}</span>
+    </>
+  )
+  return (
+    <li className="border-b border-divider last:border-b-0">
+      {to ? (
+        <Link to={to} className={cn(row, 'text-foreground no-underline hover:bg-active')}>
+          {inside}
+        </Link>
+      ) : (
+        <div className={row}>{inside}</div>
+      )}
+    </li>
+  )
+}
 
 /** The people who can open this project, with their role in it. */
 function PeopleCard({ slug, onInvite }: { slug: string; onInvite: () => void }) {
@@ -21,67 +60,40 @@ function PeopleCard({ slug, onInvite }: { slug: string; onInvite: () => void }) 
   return (
     <Card aria-labelledby="pa-people">
       <CardHeader>
-        <CardTitle id="pa-people">People{users.data ? ` · ${mine.length}` : ''}</CardTitle>
+        <CardTitle id="pa-people">People</CardTitle>
         <Button size="sm" onClick={onInvite}>
           <PlusIcon className="size-4" aria-hidden="true" />
           Invite someone
         </Button>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2">
-        {users.isPending ? (
-          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
-        ) : users.error ? (
-          <p className="m-0 text-destructive" role="alert">
-            {errorMessage(users.error)}
-          </p>
-        ) : mine.length === 0 ? (
-          <p className="m-0 text-[14px] text-subtle">Nobody has a role here yet. Invite someone, and pick their role.</p>
-        ) : (
-          <ul className="m-0 flex list-none flex-col p-0">
-            {mine.map((u) => (
-              <li key={u.id} className="border-b border-divider last:border-b-0">
-                <Link to={paths.person(u.id)} className="flex flex-wrap items-center gap-3 py-2.5 text-foreground no-underline hover:text-ink">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-divider text-[13px] font-medium text-foreground">
-                    {initials(u.name)}
-                  </span>
-                  <span className="flex min-w-0 flex-[2_1_200px] flex-col">
-                    <span className="font-medium text-ink">{u.name}</span>
-                    <span className="truncate text-[14px] text-muted-foreground">
-                      {u.email}
-                      {u.org ? ` · ${u.org.name}` : ''}
-                    </span>
-                  </span>
-                  <span className="flex flex-wrap gap-1.5">
-                    {u.roles
-                      .filter((r) => r.project === slug)
-                      .map((r) => (
-                        <Badge key={r.role} tone="brand" className="font-mono">
-                          {r.role}
-                        </Badge>
-                      ))}
-                  </span>
-                  <span className="flex-[1_1_120px] text-right text-[14px] text-muted-foreground">
-                    {u.status === 'disabled'
-                      ? 'Turned off'
-                      : u.last_sign_in_at
-                        ? `Signed in ${formatWhen(u.last_sign_in_at)}`
-                        : u.invite_expires_at
-                          ? 'Invited'
-                          : 'Never signed in'}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="m-0 text-[14px] text-muted-foreground">
-          Floor&apos;s operators can open every project. They&apos;re under{' '}
-          <Link to={paths.people} className="font-medium no-underline">
-            Admin › People
-          </Link>
-          .
-        </p>
-      </CardContent>
+      {users.isPending ? (
+        <SkeletonRows rows={3} />
+      ) : users.isLoadingError ? (
+        <LoadError error={users.error} what="the people" />
+      ) : mine.length === 0 ? (
+        <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">Nobody has a role here yet. Invite someone, and pick their role.</p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col p-0">
+          {mine.map((u) => (
+            <Person
+              key={u.id}
+              to={paths.person(u.id)}
+              name={u.name}
+              sub={u.org ? `${u.email} · ${u.org.name}` : u.email}
+              badges={u.roles
+                .filter((r) => r.project === slug)
+                .map((r) => (
+                  <Badge key={r.role} tone="brand" className="font-mono">
+                    {r.role}
+                  </Badge>
+                ))}
+              seen={
+                u.status === 'disabled' ? 'Turned off' : u.last_sign_in_at ? `Signed in ${whenIn(u.last_sign_in_at)}` : u.invite_expires_at ? 'Invited' : 'Never signed in'
+              }
+            />
+          ))}
+        </ul>
+      )}
     </Card>
   )
 }
@@ -94,60 +106,32 @@ function TeamCard() {
   return (
     <Card aria-labelledby="pa-team">
       <CardHeader>
-        <CardTitle id="pa-team">Your team{team.data ? ` · ${members.length}` : ''}</CardTitle>
-        <Button asChild size="sm" variant={owner ? 'primary' : 'secondary'}>
+        <CardTitle id="pa-team">Your team</CardTitle>
+        <Button asChild size="sm" variant="secondary">
           <Link to={paths.team} className="no-underline">
-            {owner ? (
-              <>
-                <PlusIcon className="size-4" aria-hidden="true" />
-                Invite someone
-              </>
-            ) : (
-              <>
-                Open Team
-                <ArrowRightIcon className="size-4" aria-hidden="true" />
-              </>
-            )}
+            {owner ? 'Invite someone' : 'Open Team'}
+            <ArrowRightIcon className="size-4" aria-hidden="true" />
           </Link>
         </Button>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2">
-        {team.isPending ? (
-          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
-        ) : team.error ? (
-          <p className="m-0 text-destructive" role="alert">
-            {errorMessage(team.error)}
-          </p>
-        ) : (
-          <ul className="m-0 flex list-none flex-col p-0">
-            {members.map((m) => (
-              <li key={m.id} className="flex flex-wrap items-center gap-3 border-b border-divider py-2.5 last:border-b-0">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-divider text-[13px] font-medium text-foreground">
-                  {initials(m.name)}
-                </span>
-                <span className="flex min-w-0 flex-[2_1_200px] flex-col">
-                  <span className="font-medium text-ink">
-                    {m.name}
-                    {m.id === team.data?.you ? <span className="font-normal text-muted-foreground"> (you)</span> : null}
-                  </span>
-                  <span className="truncate text-[14px] text-muted-foreground">{m.email}</span>
-                </span>
-                <Badge tone={m.role === 'owner' ? 'brand' : 'neutral'}>{m.role === 'owner' ? 'Owner' : 'Developer'}</Badge>
-                <span className="flex-[1_1_120px] text-right text-[14px] text-muted-foreground">
-                  {m.status === 'invited' ? 'Invited' : m.last_sign_in_at ? `Signed in ${formatWhen(m.last_sign_in_at)}` : 'Never signed in'}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="m-0 text-[14px] text-muted-foreground">
-          Everyone in your team can open all its projects. {owner ? 'Owners invite people and change roles' : 'An owner invites people'} on the{' '}
-          <Link to={paths.team} className="font-medium no-underline">
-            Team
-          </Link>{' '}
-          page.
-        </p>
-      </CardContent>
+      {team.isPending ? (
+        <SkeletonRows rows={3} />
+      ) : team.isLoadingError ? (
+        <LoadError error={team.error} what="your team" />
+      ) : (
+        <ul className="m-0 flex list-none flex-col p-0">
+          {members.map((m) => (
+            <Person
+              key={m.id}
+              name={m.name}
+              you={m.id === team.data.you}
+              sub={m.email}
+              badges={<Badge tone={m.role === 'owner' ? 'brand' : 'neutral'}>{m.role === 'owner' ? 'Owner' : 'Developer'}</Badge>}
+              seen={m.status === 'invited' ? 'Invited' : m.last_sign_in_at ? `Signed in ${whenIn(m.last_sign_in_at)}` : 'Never signed in'}
+            />
+          ))}
+        </ul>
+      )}
     </Card>
   )
 }
@@ -157,7 +141,7 @@ export function Access() {
   const { project, loading } = useScopedProject()
   const superAdmin = useSuperAdmin()
   const [inviting, setInviting] = useState(false)
-  if (loading || !project || superAdmin === undefined) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project || superAdmin === undefined) return <PageSkeleton />
 
   const issuer = typeof window === 'undefined' ? '' : window.location.origin
   return (
@@ -167,7 +151,7 @@ export function Access() {
         description={
           superAdmin
             ? `Who can use ${project.name}, and the apps that sign them in.`
-            : `Who works on ${project.name}, and the apps that sign its users in.`
+            : `Who works on ${project.name}, and the apps they open with their Floor account.`
         }
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
@@ -175,28 +159,24 @@ export function Access() {
           {superAdmin ? <PeopleCard slug={project.slug} onInvite={() => setInviting(true)} /> : <TeamCard />}
           <ClientsCard slug={project.slug} host={project.hostnames[0]} />
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
-          <section className="flex flex-col gap-2">
-            <h3 className="m-0 text-[12px] font-medium text-faint">Who can open it</h3>
-            <span className="text-[13.5px] text-muted-foreground">
+        <aside aria-label="About access" className="rail">
+          <RailSection title="Who can open it" link={superAdmin ? undefined : { to: paths.team, label: 'Team' }}>
+            <p className="m-0 text-muted-foreground">
               {superAdmin
-                ? 'People with a role here, and Floor’s operators, who can open every project.'
-                : 'Everyone in your team opens every one of its projects. Owners can also delete a project and change billing.'}
-            </span>
-          </section>
-          <section className="flex flex-col gap-2">
-            <h3 className="m-0 text-[12px] font-medium text-faint">Your users&apos; roles</h3>
-            <span className="text-[13.5px] text-muted-foreground">The roles people hold in your app, and what each may do, live in Auth.</span>
-            <Link to={paths.authRoles(project.slug)} className="flex items-center gap-1.5 text-[13.5px] text-ink no-underline hover:underline">
-              Roles and permissions
-              <ArrowRightIcon className="size-3.5" aria-hidden="true" />
-            </Link>
-          </section>
-          <section className="flex flex-col gap-2">
-            <h3 className="m-0 text-[12px] font-medium text-faint">Signing in with Floor</h3>
-            <span className="text-[13.5px] text-muted-foreground">Sign-in clients use OpenID Connect. Discovery is at</span>
-            <code className="font-mono text-[12.5px] break-all text-ink">{issuer}/.well-known/openid-configuration</code>
-          </section>
+                ? 'People with a role here, and Floor’s operators, who can open every project. They’re in Admin, People.'
+                : 'Everyone in your team opens every one of its projects. Owners invite people, change roles, delete projects and change billing.'}
+            </p>
+          </RailSection>
+          <RailSection title="Your users’ roles" link={{ to: paths.authRoles(project.slug), label: 'Roles' }}>
+            <p className="m-0 text-muted-foreground">The roles people hold in your app, and what each may do, live in Auth.</p>
+          </RailSection>
+          <RailSection title="Keys for servers" link={{ to: paths.authKeys(project.slug), label: 'Keys and URLs' }}>
+            <p className="m-0 text-muted-foreground">A server or a script that calls Floor&apos;s API has a key of its own, in Auth.</p>
+          </RailSection>
+          <RailSection title="Signing in with Floor">
+            <p className="m-0 mb-2 text-muted-foreground">These apps use OpenID Connect. Discovery is at</p>
+            <CopyBlock text={`${issuer}/.well-known/openid-configuration`} label="the discovery address" />
+          </RailSection>
         </aside>
       </div>
       {superAdmin ? <InviteDialog open={inviting} onOpenChange={setInviting} /> : null}

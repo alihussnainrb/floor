@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **Removed:** `floor.ai.ocr`, `OcrResult` and `OcrLine`. Floor no longer reads text in images.
+- **New:** a phone number given at sign-up beside an email signs nobody in until it's confirmed.
+  Signed in, `sendCode({ phone })` and `verifyCode` confirm it, once the email is. Users carry
+  `phone_confirmed`, and access tokens `email_verified` and `phone_number_verified`.
 - **New:** organizations on `FloorAuth` (when the project turns them on): `orgs`, `createOrg`,
   `getOrg`, `updateOrg`, `deleteOrg`, `setActiveOrg` (a new access token, the refresh token
   kept), `activeOrg` and `has({ permission | role })` from the token, `needsOrg`, `members`,
@@ -11,6 +14,20 @@
   (`handleLink` returns `type: 'org_invite'`), `domains`, `addDomain`, `updateDomain`,
   `removeDomain`, `verifyDomain` and `roles`. `updateUser` takes `unsafeMetadata`, and users
   carry `public_metadata` and `unsafe_metadata`.
+- **New:** `realtime.publish(channel, data, { org })` sends to one organization's members only,
+  and `AccessClaims` has `org_id`, `org_role`, `org_permissions` and `pending`.
+
+- **New:** `blobs.downloadUrl(key, { filename })`: the browser saves the file under that name.
+- **Fixed:** a sign-in or confirm link leaves the address bar once `handleLink` has used it, so
+  reloading the page no longer tries it again and fails. Overlapping `handleLink` calls (React's
+  development mode runs effects twice) share one answer.
+- **Fixed:** two tabs that refreshed the same `FloorAuth` session at the same moment could both
+  end up signed out. They take turns (a Web Lock), and a tab uses the session another stored.
+- **Fixed:** rolling the project's publishable key no longer signs out everyone whose app is
+  still open with the old one: the session is kept until the page is loaded again.
+
+- **Fixed:** `jobs.work` stops as soon as its `signal` aborts (it could wait up to 20 seconds
+  for the next job, and take it), and while Floor can't be reached it asks less and less often.
 
 ## 0.4.2 (2026-12-05)
 

@@ -1,25 +1,29 @@
-import { ListFilterIcon, SearchIcon } from 'lucide-react'
+import { ListFilterIcon } from 'lucide-react'
 import { useState } from 'react'
 
-import { Alert } from '@/components/ui/alert'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { errorMessage, type LogHits, type LogLine, type LogParams } from '@/lib/api'
+import { Skeleton, SkeletonRows } from '@/components/ui/skeleton'
+import { type LogHits, type LogLine, type LogParams } from '@/lib/api'
 import { useLogHits, useLogs } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn, formatClock, formatTime } from '@/lib/utils'
 
 const RANGES = [
-  { value: '15', label: '15 m' },
-  { value: '60', label: '1 h' },
-  { value: '360', label: '6 h' },
-  { value: '1440', label: '24 h' },
-  { value: '10080', label: '7 d' },
+  { value: '15', label: '15 m', words: '15 minutes' },
+  { value: '60', label: '1 h', words: 'hour' },
+  { value: '360', label: '6 h', words: '6 hours' },
+  { value: '1440', label: '24 h', words: '24 hours' },
+  { value: '10080', label: '7 d', words: '7 days' },
 ]
+
+/** The most lines one look shows. */
+const LIMIT = 300
 
 const LEVELS = ['error', 'warn', 'info', 'debug'] as const
 
@@ -42,9 +46,9 @@ function Volume({ hits }: { hits: LogHits }) {
   const errors = hits.level_counts.error ?? 0
   const warns = hits.level_counts.warn ?? 0
   return (
-    <section aria-label="Log volume" className="border-b border-divider px-5 pt-4 pb-3">
+    <section aria-label="Log volume" className="border-b border-divider px-4 pt-4 pb-3">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="m-0 text-[15px] font-medium text-heading">Lines per {per === '1 min' ? 'minute' : per}</h2>
+        <h2 className="m-0 text-[14px] font-medium text-heading">Lines per {per === '1 min' ? 'minute' : per}</h2>
         <span className="text-[13.5px] text-muted-foreground tabular-nums">
           {hits.total.toLocaleString('en-GB')} line{hits.total === 1 ? '' : 's'} · {errors} error{errors === 1 ? '' : 's'} · {warns} warning{warns === 1 ? '' : 's'}
         </span>
@@ -107,17 +111,17 @@ function Line({ line, onFilter }: { line: LogLine; onFilter: (q: string) => void
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         disabled={extra.length === 0}
-        className="grid w-full cursor-pointer grid-cols-[96px_56px_minmax(0,128px)_1fr] items-baseline gap-x-4 border-0 bg-transparent px-5 py-2 text-left font-mono text-[12.5px] hover:bg-active disabled:cursor-default max-sm:grid-cols-[86px_50px_1fr]"
+        className="grid w-full cursor-pointer grid-cols-[96px_56px_minmax(0,128px)_1fr] items-baseline gap-x-4 gap-y-1 border-0 bg-transparent px-4 py-2 text-left font-mono text-[12.5px] hover:bg-active disabled:cursor-default max-sm:grid-cols-[auto_auto_1fr] max-sm:gap-x-3 max-sm:py-2.5"
       >
         <span className="text-muted-foreground tabular-nums">{formatClock(line.time)}</span>
         <span className={cn('font-medium', style.text)}>{style.label}</span>
-        <span className="truncate text-subtle max-sm:hidden" title={line.source}>
+        <span className="truncate text-subtle max-sm:text-right" title={line.source}>
           {line.source || '—'}
         </span>
-        <span className="min-w-0 break-words whitespace-pre-wrap text-heading">{line.message}</span>
+        <span className="min-w-0 break-words whitespace-pre-wrap text-heading max-sm:col-span-3">{line.message}</span>
       </button>
       {open ? (
-        <div className="flex flex-col gap-3 px-5 pb-3.5 sm:pl-[136px]">
+        <div className="flex flex-col gap-3 px-4 pb-3.5 sm:pl-[136px]">
           <dl className="m-0 grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-x-6 gap-y-1.5 font-mono text-[12.5px]">
             {extra.map(([k, v]) => (
               <div key={k} className="flex min-w-0 gap-3">
@@ -174,10 +178,11 @@ export function LogsTab() {
   }
   const filtered = hiddenSources.size > 0 || hiddenLevels.size > 0
   const hits = useLogHits(params, filtered, live)
-  const lines = useLogs({ ...params, limit: 300 }, true, live)
+  const lines = useLogs({ ...params, limit: LIMIT }, true, live)
   const keys = lineKeys(lines.data ?? [])
   const shownHits = filtered ? hits.data : overview.data
-  const error = overview.error ?? lines.error ?? hits.error
+  // A refresh that failed leaves the last lines up; the page's header says so.
+  const failed = [overview, lines, hits].find((q) => q.isLoadingError)
 
   const toggle = (set: Set<string>, update: (s: Set<string>) => void) => (key: string) => {
     const next = new Set(set)
@@ -190,11 +195,15 @@ export function LogsTab() {
     setDraft(q)
     setQuery(q)
   }
+  const range = RANGES.find((r) => r.value === minutes)
+  // An hour with nothing in it offers a day, a day a week.
+  const longer = RANGES.find((r) => Number(r.value) >= Math.max(1440, Number(minutes) * 2))
+  const narrowed = query !== '' || filtered
   const onlySource = sources.length && hiddenSources.size === sources.length - 1 ? sources.find(([k]) => !hiddenSources.has(k))?.[0] : undefined
 
   return (
     <Card className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-col gap-3 border-b border-divider px-5 py-3.5">
+      <div className="flex flex-col gap-3 border-b border-divider px-4 py-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <form
             className="flex min-w-0 flex-[1_1_360px]"
@@ -203,20 +212,15 @@ export function LogsTab() {
               setQuery(draft.trim())
             }}
           >
-            <label htmlFor="ol-q" className="sr-only">
-              Search lines
-            </label>
-            <div className="relative flex min-w-0 flex-1 items-center">
-              <SearchIcon className="pointer-events-none absolute left-3 size-4 text-muted-foreground" aria-hidden="true" />
-              <Input
-                id="ol-q"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onBlur={() => setQuery(draft.trim())}
-                placeholder={slug ? 'route:/api/zones level:error' : 'project:sl "timed out"'}
-                className="h-9 rounded-full pl-9 font-mono text-[13px]"
-              />
-            </div>
+            <SearchInput
+              mono
+              aria-label="Search lines"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={() => setQuery(draft.trim())}
+              placeholder={slug ? 'route:/api/zones level:error' : 'project:sl "timed out"'}
+              className="flex-1 sm:max-w-none"
+            />
           </form>
           <div role="group" aria-label="Levels" className="flex flex-wrap gap-1.5">
             {LEVELS.map((l) => {
@@ -240,11 +244,12 @@ export function LogsTab() {
             })}
           </div>
           <Select
+            pill
             aria-label="Source"
             value={onlySource ?? 'all'}
             onValueChange={(v) => setHiddenSources(v === 'all' ? new Set() : new Set(sources.map(([k]) => k).filter((k) => k !== v)))}
             options={[{ value: 'all', label: 'Every source' }, ...sources.map(([k, n]) => ({ value: k, label: `${k || '(no source)'} · ${n.toLocaleString('en-GB')}` }))]}
-            className="h-9 min-w-40"
+            className="min-w-36"
           />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -258,42 +263,73 @@ export function LogsTab() {
           <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-foreground">
             <Switch checked={live} onCheckedChange={(v) => setLive(v === true)} aria-label="Live" />
             {live ? 'Live' : 'Paused'}
-            <span className="text-[13px] text-muted-foreground">{live ? 'New lines every 15 s' : 'The list holds still'}</span>
+            <span className="text-[13px] text-muted-foreground max-sm:hidden">{live ? 'New lines every 15 s' : 'The list holds still'}</span>
           </label>
         </div>
       </div>
 
-      {error ? (
-        <div className="border-b border-divider px-5 py-3">
-          <Alert tone="danger">{errorMessage(error)}</Alert>
-        </div>
-      ) : null}
-
-      {shownHits ? <Volume hits={shownHits} /> : <div className="m-5 h-[100px] animate-pulse rounded-md bg-muted" />}
-
-      <div className="grid grid-cols-[96px_56px_minmax(0,128px)_1fr] gap-x-4 border-b border-divider px-5 py-2 text-[12.5px] text-muted-foreground max-sm:hidden">
-        <span>Time</span>
-        <span>Level</span>
-        <span>Source</span>
-        <span>Line</span>
-      </div>
-      {lines.isPending ? (
-        <p className="m-0 p-5 text-muted-foreground">Loading lines…</p>
+      {failed ? (
+        <LoadError error={failed.error} what="the lines" />
+      ) : !shownHits || lines.isPending ? (
+        <>
+          <div className="px-4 pt-4 pb-3">
+            <Skeleton className="mb-3 h-4 w-32" />
+            <Skeleton className="h-[76px] w-full" />
+          </div>
+          <SkeletonRows />
+        </>
       ) : (lines.data ?? []).length === 0 ? (
-        <p className="m-0 p-5 text-[14px] text-subtle">
-          No lines match in this range.{hiddenLevels.size ? ' Lines without a level show only when every level is on.' : ''}
-        </p>
+        <div className="flex flex-col items-start gap-3 px-4 py-6">
+          <p className="m-0 text-[14px] text-foreground">
+            {narrowed ? 'No line matches' : 'Nothing was written'} in the last {range?.words ?? 'while'}.
+            {hiddenLevels.size ? ' Lines without a level show only when every level is on.' : ''}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {narrowed ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  filterBy('')
+                  setHiddenLevels(new Set())
+                  setHiddenSources(new Set())
+                }}
+              >
+                Clear the filters
+              </Button>
+            ) : null}
+            {longer ? (
+              <Button size="sm" variant="secondary" onClick={() => setMinutes(longer.value)}>
+                Look back {longer.words}
+              </Button>
+            ) : null}
+          </div>
+        </div>
       ) : (
-        <ol className="m-0 list-none p-0">
-          {(lines.data ?? []).map((l, i) => (
-            <Line key={keys[i]} line={l} onFilter={filterBy} />
-          ))}
-        </ol>
+        <>
+          <Volume hits={shownHits} />
+          <div className="grid grid-cols-[96px_56px_minmax(0,128px)_1fr] gap-x-4 border-b border-divider px-4 py-2 text-[12.5px] text-muted-foreground max-sm:hidden">
+            <span>Time</span>
+            <span>Level</span>
+            <span>Source</span>
+            <span>Line</span>
+          </div>
+          <ol className="m-0 list-none p-0">
+            {(lines.data ?? []).map((l, i) => (
+              <Line key={keys[i]} line={l} onFilter={filterBy} />
+            ))}
+          </ol>
+          {(lines.data ?? []).length >= LIMIT ? (
+            <p className="m-0 border-t border-divider px-4 py-3 text-[13px] text-muted-foreground">
+              The newest {LIMIT} lines of {shownHits.total.toLocaleString('en-GB')}. Search, or pick a shorter time, to see the others.
+            </p>
+          ) : null}
+        </>
       )}
-      <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-muted-foreground">
+      <p className="m-0 border-t border-divider px-4 py-3 text-[13px] text-muted-foreground">
         Words and <span className="font-mono">"phrases"</span> match the line; <span className="font-mono">field:value</span> matches a field (
         <span className="font-mono">value*</span> its start); <span className="font-mono">-term</span> leaves lines out.
-        {slug ? <> Only this project's lines show: its apps', its devices', and floord's about it.</> : null}
+        {slug ? <> Only this project's lines show: what its backend, apps and devices write, and what Floor writes about them.</> : null}
       </p>
     </Card>
   )

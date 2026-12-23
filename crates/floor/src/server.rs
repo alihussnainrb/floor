@@ -7,6 +7,7 @@
 //! | `DATABASE_URL`, `FLOOR_DB_POOL` | the project's database (pool of 4 by default) |
 //! | `FLOOR_MIGRATE=1` | apply `db/migrations` at start (`floor dev`) |
 //! | `FLOOR_LOG` | log filter, default `info,sqlx=warn` |
+//! | `FLOOR_LOG_FORMAT` | `text` or `json`; by default text in a terminal, else JSON |
 //!
 //! `--describe` prints the backend's manifest and exits. `--migrate` applies `db/migrations` to
 //! `DATABASE_URL`, prints each one it applied, and exits: a deploy's migration step.
@@ -36,8 +37,7 @@ const DRAIN_WITHIN: Duration = Duration::from_secs(30);
 
 /// Runs the backend until floord drains it or it's told to stop.
 pub fn run(app: App) -> ExitCode {
-    let filter = std::env::var("FLOOR_LOG").unwrap_or_else(|_| "info,sqlx=warn".into());
-    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+    crate::logs::init();
     if std::env::args().any(|a| a == "--describe") {
         println!(
             "{}",

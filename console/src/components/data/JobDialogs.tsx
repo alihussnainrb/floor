@@ -2,6 +2,7 @@ import { RotateCcwIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
 
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -11,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { TimeZoneInput } from '@/components/project/TimeZoneInput'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
@@ -18,7 +20,7 @@ import { errorMessage, type JobState, type QueueStats } from '@/lib/api'
 import { describeCron } from '@/lib/cron'
 import { useDeleteJob, useJobs, useProjects, usePutCron, useRetryJob } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
-import { formatWhen, timeZoneName } from '@/lib/utils'
+import { formatWhen } from '@/lib/utils'
 
 const STATES: { value: JobState; label: string }[] = [
   { value: 'failed', label: 'Failed' },
@@ -92,8 +94,8 @@ export function QueueJobsDialog({
           </p>
         ) : null}
         <ScrollArea className="min-h-40 rounded-md border border-border [&>[data-slot=scroll-area-viewport]]:max-h-96">
-          {jobs.error ? (
-            <p className="m-0 p-3 text-destructive">{errorMessage(jobs.error)}</p>
+          {jobs.isLoadingError ? (
+            <LoadError error={jobs.error} what="the jobs" />
           ) : list.length === 0 && !jobs.isPending ? (
             <p className="m-0 p-3 text-[14px] text-subtle">No {state} jobs.</p>
           ) : (
@@ -172,7 +174,10 @@ export function NewCronDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const project = scoped ?? chosen
   const [name, setName] = useState('')
   const [schedule, setSchedule] = useState('*/5 * * * *')
-  const [timezone, setTimezone] = useState(timeZoneName)
+  // Until another is typed, the project's.
+  const [zone, setZone] = useState<string | null>(null)
+  const ours = projects.data?.find((p) => p.slug === project)?.timezone ?? ''
+  const timezone = zone ?? ours
   const [queue, setQueue] = useState('')
   const [payload, setPayload] = useState('{}')
 
@@ -192,7 +197,7 @@ export function NewCronDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       setProject('')
       setName('')
       setSchedule('*/5 * * * *')
-      setTimezone(timeZoneName())
+      setZone(null)
       setQueue('')
       setPayload('{}')
       put.reset()
@@ -206,7 +211,7 @@ export function NewCronDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       .mutateAsync({
         slug: project,
         name,
-        body: { schedule: schedule.trim(), timezone: timezone.trim(), queue, payload: JSON.parse(payload), enabled: true },
+        body: { schedule: schedule.trim(), timezone: timezone.trim() === ours ? undefined : timezone.trim(), queue, payload: JSON.parse(payload), enabled: true },
       })
       .catch(() => null)
     if (ok) close(false)
@@ -254,8 +259,8 @@ export function NewCronDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                 className="font-mono"
               />
             </Field>
-            <Field label="Time zone" htmlFor="cron-tz">
-              <Input id="cron-tz" value={timezone} onChange={(e) => setTimezone(e.target.value)} className="font-mono" />
+            <Field label="Time zone" htmlFor="cron-tz" hint={timezone === ours ? "The project's" : undefined}>
+              <TimeZoneInput id="cron-tz" value={timezone} onChange={setZone} />
             </Field>
           </div>
           <Field label="Queue" htmlFor="cron-queue" error={queueError}>

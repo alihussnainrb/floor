@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use floor::api::{
-    GithubAccount, GithubBranch, GithubBranches, GithubRepoLink, GithubRepositories,
-    GithubRepository,
+    FloorTomlTarget, GithubAccount, GithubBranch, GithubBranches, GithubFloorToml, GithubRepoLink,
+    GithubRepositories, GithubRepository,
 };
 use floor_core::{Error, Result};
 use futures_util::StreamExt;
@@ -483,6 +483,131 @@ pub async fn branches(s: &DeploysState, repo: &str) -> Result<GithubBranches> {
         branches: futures_util::future::join_all(checks).await,
         more,
     })
+}
+
+/// The largest `floor.toml` New project reads; a real one is well under 2 KB.
+const FLOOR_TOML_MAX: usize = 64 * 1024;
+
+/// A branch's `floor.toml` and what it deploys, read from GitHub now: what New project fills
+/// itself in from. The one at the root, else the one nearest it (`backend/floor.toml`).
+pub async fn floor_toml(s: &DeploysState, repo: &str, branch: &str) -> Result<GithubFloorToml> {
+    let Some(app) = s.github.as_deref() else {
+        return Err(Error::not_found(
+            "the GitHub App isn't set up on this Floor",
+        ));
+    };
+    let repo = repo.to_ascii_lowercase();
+    let tok = token(s, app, &repo).await.map_err(|_| {
+        Error::invalid(format!(
+            "Floor's GitHub App can't read {repo}: install it on that repository first"
+        ))
+    })?;
+    let none = || Error::not_found(format!("{repo} has no floor.toml on {branch}"));
+    let at = query_value(branch);
+    let tree = send(
+        s,
+        Method::GET,
+        &format!("{}/repos/{repo}/git/trees/{at}?recursive=1", app.api_url),
+        &tok,
+        None,
+    )
+    .await?;
+    let path = tree["tree"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["type"] == "blob")
+        .filter_map(|e| e["path"].as_str())
+        .filter(|p| *p == "floor.toml" || p.ends_with("/floor.toml"))
+        .min_by_key(|p| (p.matches('/').count(), *p))
+        .ok_or_else(none)?
+        .to_owned();
+    let file = send(
+        s,
+        Method::GET,
+        &format!(
+            "{}/repos/{repo}/contents/{}?ref={at}",
+            app.api_url,
+            query_value(&path)
+        ),
+        &tok,
+        None,
+    )
+    .await?;
+    // GitHub wraps the base64 every 60 characters.
+    let b64: String = file["content"]
+        .as_str()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    let text = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .ok()
+        .filter(|b| b.len() <= FLOOR_TOML_MAX)
+        .and_then(|b| String::from_utf8(b).ok())
+        .ok_or_else(|| Error::Upstream(format!("GitHub didn't hand over {repo}'s {path}")))?;
+    let mut out = GithubFloorToml {
+        repository: repo,
+        branch: branch.to_owned(),
+        path,
+        ..read_floor_toml(&text)
+    };
+    out.text = text;
+    Ok(out)
+}
+
+/// What a `floor.toml` deploys. It's read loosely: `floor deploy` is what checks every key, and
+/// a file a newer CLI understands still tells its project and its targets here.
+fn read_floor_toml(text: &str) -> GithubFloorToml {
+    let table = match text.parse::<toml::Table>() {
+        Ok(t) => t,
+        Err(e) => {
+            return GithubFloorToml {
+                problem: Some(e.message().to_owned()),
+                ..Default::default()
+            };
+        }
+    };
+    let text_of = |t: &toml::Table, k: &str| {
+        t.get(k)
+            .and_then(toml::Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    let target = |t: &toml::Table, kind: &str, name: Option<&str>| {
+        Some(FloorTomlTarget {
+            name: text_of(t, "name").or_else(|| name.map(str::to_owned))?,
+            kind: kind.to_owned(),
+            hostname: text_of(t, "mount").or_else(|| text_of(t, "hostname")),
+            dir: text_of(t, "dir"),
+            memory_mb: t.get("memory_mb").and_then(toml::Value::as_integer),
+        })
+    };
+    let mut targets = Vec::new();
+    if let Some(b) = table.get("backend").and_then(toml::Value::as_table) {
+        targets.extend(target(b, "backend", Some("api")));
+    }
+    for (list, kind) in [("sites", "site"), ("apps", "app")] {
+        for t in table
+            .get(list)
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_table)
+        {
+            targets.extend(target(t, kind, None));
+        }
+    }
+    let project = text_of(&table, "project");
+    GithubFloorToml {
+        problem: project
+            .is_none()
+            .then(|| "it doesn't say which project it deploys to (`project = \"…\"`)".to_owned()),
+        project,
+        targets,
+        ..Default::default()
+    }
 }
 
 /// Whether Floor may deploy `repo` from `branch`: only a repository built for Floor, with a

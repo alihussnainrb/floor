@@ -16,8 +16,8 @@ use crate::audit::{self, AuditQuery};
 use crate::logs::{self, LogQuery};
 use crate::metrics::{self, InstantQuery, RangeQuery};
 use crate::{OpsState, alerts, rules};
-
-pub fn operator_router(state: OpsState) -> Router {
+/// This Floor's own logs, metrics, alerts and audit log: super users only (`/v1/admin`).
+pub fn admin_router(state: OpsState) -> Router {
     Router::new()
         .route("/audit", get(audit_list))
         .route("/audit/actors", get(audit_actors))
@@ -29,6 +29,11 @@ pub fn operator_router(state: OpsState) -> Router {
         .route("/alerts/rules/{name}", put(rule_put).delete(rule_delete))
         .route("/alerts/{id}/acknowledge", post(alert_ack))
         .route("/alerts/{id}/silence", post(alert_silence))
+        .with_state(state)
+}
+
+pub fn operator_router(state: OpsState) -> Router {
+    Router::new()
         // One project's logs and alerts, for its team: the project filter always applies.
         .route("/projects/{slug}/logs", get(project_logs))
         .route("/projects/{slug}/logs/hits", get(project_log_hits))
@@ -184,17 +189,18 @@ async fn project_log_hits(
     Ok(Json(logs::hits(&s, &q).await?))
 }
 
-/// The alerts whose series carry this project, and Floor's rules (read-only here). Who the ops
-/// messages go to is Floor's, so it's left out.
+/// The alerts whose series carry this project, and the rules that can open one about it
+/// (read-only here). The built-in rules that watch the server itself (its disk, its backups)
+/// are Floor's own business, and so is who the ops messages go to: both are left out.
 async fn project_alerts(
     State(s): State<OpsState>,
     Path(slug): Path<String>,
 ) -> Result<Json<AlertsOverview>> {
     floor_core::projects::id_for_slug(&s.db, &slug).await?;
-    let mut o = alerts::overview(&s).await?;
-    let theirs = |a: &Alert| a.labels.get("project") == Some(&slug);
-    o.active.retain(theirs);
-    o.recent.retain(theirs);
+    let mut o = alerts::overview(&s, Some(&slug)).await?;
+    // Floor's own rules that aren't about a project say nothing here.
+    o.rules
+        .retain(|r| !r.builtin || r.summary.contains("{{project}}"));
     o.recipients.clear();
     o.notify_project = None;
     Ok(Json(o))
@@ -215,7 +221,7 @@ async fn metrics_range(
 }
 
 async fn alerts_overview(State(s): State<OpsState>) -> Result<Json<AlertsOverview>> {
-    Ok(Json(alerts::overview(&s).await?))
+    Ok(Json(alerts::overview(&s, None).await?))
 }
 
 async fn rule_put(

@@ -146,7 +146,7 @@ async fn setup(db: PgPool) -> T {
 async fn methods_are_off_until_turned_on(db: PgPool) {
     let t = setup(db).await;
     // No key: refused. With it, every method is off.
-    let (status, _) = t
+    let (status, e) = t
         .call(
             Method::GET,
             "/auth/v1/sac/settings",
@@ -156,6 +156,7 @@ async fn methods_are_off_until_turned_on(db: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(e["error"]["code"], "wrong_key");
     let (status, s) = t
         .call(
             Method::GET,
@@ -276,7 +277,7 @@ async fn passwords_codes_resets_and_invites(db: PgPool) {
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Refresh rotates; the old refresh token used again ends the session.
+    // Refresh rotates; the old refresh token used again later ends the session.
     let first = session["refresh_token"].as_str().unwrap().to_owned();
     let (status, next) = t
         .post(
@@ -286,6 +287,19 @@ async fn passwords_codes_resets_and_invites(db: PgPool) {
         .await;
     assert_eq!(status, StatusCode::OK, "{next}");
     let second = next["refresh_token"].as_str().unwrap().to_owned();
+    // Right after, it's another tab or an answer that got lost: the same new one.
+    let (status, again) = t
+        .post(
+            "/token",
+            json!({ "grant_type": "refresh_token", "refresh_token": first }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["refresh_token"], json!(second));
+    sqlx::query("UPDATE auth.sessions SET rotated_at = now() - interval '31 seconds'")
+        .execute(&db)
+        .await
+        .unwrap();
     let (status, _) = t
         .post(
             "/token",
@@ -311,6 +325,22 @@ async fn passwords_codes_resets_and_invites(db: PgPool) {
             .post("/token", json!({ "grant_type": "password", "email": "imran@example.com", "password": "wrong-wrong-wrong" }))
             .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let (status, _) = t
+        .post("/token", json!({ "grant_type": "password", "email": "imran@example.com", "password": "hunter22hunter" }))
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // When the lock is over, one more wrong password doesn't lock it again; five do.
+    sqlx::query("UPDATE auth.users SET locked_until = now() - interval '1 second' WHERE locked_until IS NOT NULL")
+        .execute(&db)
+        .await
+        .unwrap();
+    for n in 0..5 {
+        let (status, _) = t
+            .post("/token", json!({ "grant_type": "password", "email": "imran@example.com", "password": "wrong-wrong-wrong" }))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "try {n}");
     }
     let (status, _) = t
         .post("/token", json!({ "grant_type": "password", "email": "imran@example.com", "password": "hunter22hunter" }))
@@ -451,6 +481,13 @@ async fn passwords_codes_resets_and_invites(db: PgPool) {
     let (status, list) = t.admin(Method::GET, "/users?q=example", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["users"].as_array().unwrap().len(), 3);
+    assert_eq!(list["total"], json!(3));
+    // A page counts everyone it matches, not only who is on it.
+    let (_, page) = t
+        .admin(Method::GET, "/users?q=example&limit=1", Value::Null)
+        .await;
+    assert_eq!(page["users"].as_array().unwrap().len(), 1);
+    assert_eq!(page["total"], json!(3));
     let (_, stats) = t.admin(Method::GET, "/stats", Value::Null).await;
     assert_eq!(stats["users"], json!(3));
     assert!(stats["failed_today"].as_i64().unwrap() >= 5);
@@ -681,6 +718,61 @@ async fn people_with_a_project_role_move_to_its_auth(db: PgPool) {
     );
 }
 
+/// Tabs share a session, and all of them refresh when its access token runs out.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn tabs_that_refresh_together_keep_their_session(db: PgPool) {
+    let t = setup(db.clone()).await;
+    let (status, _) = t
+        .admin(
+            Method::PUT,
+            "/settings",
+            json!({
+                "methods": { "email_password": { "on": true, "confirm_email": false, "min_length": 10 } },
+                "signup": "open", "signup_role": "resident",
+                "session_days": 30, "access_minutes": 60, "invite_days": 7,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, up) = t
+        .post(
+            "/signup",
+            json!({ "email": "ana@example.com", "password": "hunter22hunter" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{up}");
+    let first = up["session"]["refresh_token"].clone();
+    let refresh = async |token: &Value| {
+        t.post(
+            "/token",
+            json!({ "grant_type": "refresh_token", "refresh_token": token }),
+        )
+        .await
+    };
+    let tabs = tokio::join!(
+        refresh(&first),
+        refresh(&first),
+        refresh(&first),
+        refresh(&first)
+    );
+    let tabs = [tabs.0, tabs.1, tabs.2, tabs.3];
+    for (status, body) in &tabs {
+        assert_eq!(*status, StatusCode::OK, "{body}");
+        assert_eq!(body["refresh_token"], tabs[0].1["refresh_token"]);
+    }
+    // The next refresh is an ordinary one, and signing out ends it for every tab.
+    let (status, next) = refresh(&tabs[3].1["refresh_token"]).await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert_ne!(next["refresh_token"], tabs[0].1["refresh_token"]);
+    sqlx::query("UPDATE auth.sessions SET revoked_at = now()")
+        .execute(&db)
+        .await
+        .unwrap();
+    for token in [&tabs[0].1["refresh_token"], &next["refresh_token"]] {
+        assert_eq!(refresh(token).await.0, StatusCode::UNAUTHORIZED);
+    }
+}
+
 /// Sign-ups open, by password (confirmed later, or not) and by code.
 async fn open_sign_ups(t: &T) {
     let (status, r) = t
@@ -762,6 +854,325 @@ async fn a_password_from_before_the_address_was_confirmed_goes(db: PgPool) {
     assert_eq!(status, StatusCode::OK, "{r}");
     sign_in().await;
     assert_eq!(by_password("sanas-own-password").await, StatusCode::OK);
+}
+
+/// As [`open_sign_ups`], and by phone code (which needs an SMS provider).
+async fn open_phone_sign_ups(t: &T) {
+    sqlx::query(
+        "INSERT INTO notify.providers (id, project_id, channel, kind, name, created_by)
+         SELECT $1, id, 'sms', 'twilio', 'Twilio', 'test' FROM core.projects WHERE slug = 'sac'",
+    )
+    .bind(Uuid::now_v7())
+    .execute(&t.state.db)
+    .await
+    .unwrap();
+    let (status, r) = t
+        .admin(
+            Method::PUT,
+            "/settings",
+            json!({
+                "methods": {
+                    "email_password": { "on": true, "confirm_email": false, "min_length": 10 },
+                    "email_code": { "on": true, "send": "code" },
+                    "phone_code": { "on": true, "channel": "sms" },
+                },
+                "signup": "open",
+                "session_days": 30, "access_minutes": 60, "invite_days": 7,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+}
+
+/// Sends a code to an email or a phone number and signs in with it.
+async fn by_code(t: &T, to: Value, kind: Kind, bearer: Option<&str>) -> (StatusCode, Value) {
+    let mut ask = to.clone();
+    ask["create_user"] = json!(true);
+    let (status, r) = t
+        .call(Method::POST, "/auth/v1/sac/code", true, bearer, ask)
+        .await;
+    if status != StatusCode::OK {
+        return (status, r);
+    }
+    let mut check = to;
+    check["code"] = json!(t.last(kind).code.unwrap());
+    t.call(Method::POST, "/auth/v1/sac/verify", true, bearer, check)
+        .await
+}
+
+/// A phone number typed beside an email at sign-up is nobody's until a code proves it: its owner
+/// gets an account of their own, not the one that named it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_phone_number_is_a_claim_until_a_code_proves_it(db: PgPool) {
+    let t = setup(db.clone()).await;
+    open_phone_sign_ups(&t).await;
+    let number = json!({ "phone": "+923001234567" });
+    let sign_up = async |email: &str| {
+        let (status, s) = t
+            .post(
+                "/signup",
+                json!({ "email": email, "password": "a-long-password", "phone": "+923001234567" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{s}");
+        s["session"].clone()
+    };
+    let stranger = sign_up("stranger@example.com").await;
+    let c = claims(stranger["access_token"].as_str().unwrap());
+    assert_eq!(c["phone"], json!("+923001234567"));
+    assert_eq!(c["phone_number_verified"], json!(false));
+    assert_eq!(c["email_verified"], json!(false));
+
+    // The number's owner: a new account, with nothing of the stranger's.
+    let (status, sana) = by_code(&t, number.clone(), Kind::PhoneCode, None).await;
+    assert_eq!(status, StatusCode::OK, "{sana}");
+    assert_ne!(sana["user"]["id"], stranger["user"]["id"]);
+    assert_eq!(sana["user"]["email"], Value::Null);
+    assert_eq!(sana["user"]["phone_confirmed"], json!(true));
+    let c = claims(sana["access_token"].as_str().unwrap());
+    assert_eq!(c["phone_number_verified"], json!(true));
+    // Again: the same account.
+    let (_, again) = by_code(&t, number.clone(), Kind::PhoneCode, None).await;
+    assert_eq!(again["user"]["id"], sana["user"]["id"]);
+
+    // Someone else may still name the number, and can't take it.
+    let bilal = sign_up("bilal@example.com").await;
+    let (_, bilal) = by_code(
+        &t,
+        json!({ "email": "bilal@example.com" }),
+        Kind::EmailCode,
+        bilal["access_token"].as_str(),
+    )
+    .await;
+    let (status, e) = by_code(
+        &t,
+        number.clone(),
+        Kind::PhoneCode,
+        bilal["access_token"].as_str(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{e}");
+}
+
+/// Signed in, a code to the number given at sign-up makes it theirs, once the email is.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_signed_in_person_confirms_their_phone_number(db: PgPool) {
+    let t = setup(db.clone()).await;
+    open_phone_sign_ups(&t).await;
+    let number = json!({ "phone": "+923001234567" });
+    let mut sessions = Vec::new();
+    for email in ["sana@example.com", "bilal@example.com"] {
+        let (status, s) = t
+            .post(
+                "/signup",
+                json!({ "email": email, "password": "a-long-password", "phone": "+923001234567" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{s}");
+        // Not before the email: whoever signed up with somebody else's would keep a way in.
+        let (status, e) = by_code(
+            &t,
+            number.clone(),
+            Kind::PhoneCode,
+            s["session"]["access_token"].as_str(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+        let (status, s) = by_code(&t, json!({ "email": email }), Kind::EmailCode, None).await;
+        assert_eq!(status, StatusCode::OK, "{s}");
+        sessions.push(s);
+    }
+    let (sana, bilal) = (&sessions[0], &sessions[1]);
+    let token = |s: &Value| s["access_token"].as_str().unwrap().to_owned();
+
+    // A code Sana asked for confirms nothing for Bilal, or for someone signed out.
+    let (status, _) = t
+        .call(
+            Method::POST,
+            "/auth/v1/sac/code",
+            true,
+            Some(&token(sana)),
+            number.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let code = t.last(Kind::PhoneCode).code.unwrap();
+    let check = json!({ "phone": "+923001234567", "code": code });
+    for bearer in [Some(token(bilal)), None] {
+        let (status, r) = t
+            .call(
+                Method::POST,
+                "/auth/v1/sac/verify",
+                true,
+                bearer.as_deref(),
+                check.clone(),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    }
+    let (status, s) = t
+        .call(
+            Method::POST,
+            "/auth/v1/sac/verify",
+            true,
+            Some(&token(sana)),
+            check,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    assert_eq!(s["user"]["id"], sana["user"]["id"]);
+    let c = claims(&token(&s));
+    assert_eq!(c["email_verified"], json!(true));
+    assert_eq!(c["phone_number_verified"], json!(true));
+
+    // From here the number signs her in, and Bilal can't confirm it.
+    let (status, by_phone) = by_code(&t, number.clone(), Kind::PhoneCode, None).await;
+    assert_eq!(status, StatusCode::OK, "{by_phone}");
+    assert_eq!(by_phone["user"]["id"], sana["user"]["id"]);
+    let (status, e) = by_code(&t, number, Kind::PhoneCode, Some(&token(bilal))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{e}");
+}
+
+/// A phone number that was confirmed on an account before its email (as an earlier Floor allowed)
+/// doesn't stay a way in for whoever confirmed it, once the email's owner comes.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_emails_proof_puts_an_earlier_phone_number_in_doubt(db: PgPool) {
+    let t = setup(db.clone()).await;
+    open_phone_sign_ups(&t).await;
+    let (_, theirs) = t
+        .post(
+            "/signup",
+            json!({ "email": "sana@example.com", "password": "not-sanas-password",
+                    "phone": "+923001234567" }),
+        )
+        .await;
+    sqlx::query("UPDATE auth.users SET phone_confirmed_at = now()")
+        .execute(&db)
+        .await
+        .unwrap();
+    let (status, sana) = by_code(
+        &t,
+        json!({ "email": "sana@example.com" }),
+        Kind::EmailCode,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{sana}");
+    assert_eq!(sana["user"]["id"], theirs["user"]["id"]);
+    assert_eq!(sana["user"]["phone_confirmed"], json!(false));
+    let (status, _) = t
+        .post(
+            "/token",
+            json!({ "grant_type": "refresh_token",
+                    "refresh_token": theirs["session"]["refresh_token"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (_, by_phone) = by_code(
+        &t,
+        json!({ "phone": "+923001234567" }),
+        Kind::PhoneCode,
+        None,
+    )
+    .await;
+    assert_ne!(by_phone["user"]["id"], sana["user"]["id"]);
+}
+
+/// A backend gives a role to an email address. Whoever signed up with it first and never showed
+/// that it's theirs doesn't get the role: the address's owner does, with the first proof.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_grant_waits_until_the_address_is_proven(db: PgPool) {
+    use floor_auth::backend::{self, Grant};
+    let t = setup(db.clone()).await;
+    open_sign_ups(&t).await;
+    let grant = async |email: &str, role: Option<&str>| {
+        backend::grant(
+            &t.state,
+            "sac",
+            Grant {
+                email: email.into(),
+                name: None,
+                org: None,
+                role: role.map(Into::into),
+            },
+            "backend:sac",
+        )
+        .await
+    };
+    let sign_up = async |email: &str| {
+        let (status, s) = t
+            .post(
+                "/signup",
+                json!({ "email": email, "password": "not-their-password" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{s}");
+    };
+    let sign_in = async |email: &str, password: &str| {
+        t.post(
+            "/token",
+            json!({ "grant_type": "password", "email": email, "password": password }),
+        )
+        .await
+    };
+    sign_up("sana@example.com").await;
+    // The link needs a page to open, as for someone new.
+    assert!(grant("sana@example.com", Some("admin")).await.is_err());
+    t.admin(
+        Method::PUT,
+        "/redirect-urls",
+        json!({ "urls": [{ "url": "https://sac.test/*" }] }),
+    )
+    .await;
+    let g = grant("sana@example.com", Some("admin")).await.unwrap();
+    assert_eq!(g.user.unwrap().role, None);
+    let link = g.invite_url.expect("an invite link");
+    let (status, s) = sign_in("sana@example.com", "not-their-password").await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    let c = claims(s["access_token"].as_str().unwrap());
+    assert_eq!(c["roles"], json!([]));
+    assert_eq!(c["email_verified"], json!(false));
+
+    // The link is sent to the address: its owner chooses a password, and the account is theirs.
+    let (status, e) = t
+        .post("/invite/accept", json!({ "token": token_of(&link) }))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    let (status, s) = t
+        .post(
+            "/invite/accept",
+            json!({ "token": token_of(&link), "password": "sanas-own-password", "name": "Sana" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    assert_eq!(s["user"]["name"], json!("Sana"));
+    let c = claims(s["access_token"].as_str().unwrap());
+    assert_eq!(c["roles"], json!(["admin"]));
+    assert_eq!(c["email_verified"], json!(true));
+    let (status, _) = sign_in("sana@example.com", "not-their-password").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = sign_in("sana@example.com", "sanas-own-password").await;
+    assert_eq!(status, StatusCode::OK);
+    // Proven: the next grant is at once.
+    let g = grant("sana@example.com", Some("guard")).await.unwrap();
+    assert!(g.invite_url.is_none());
+    assert_eq!(g.user.unwrap().role.as_deref(), Some("guard"));
+
+    // A code is a proof too.
+    sign_up("bilal@example.com").await;
+    grant("bilal@example.com", Some("guard")).await.unwrap();
+    let to = json!({ "email": "bilal@example.com" });
+    let (status, s) = by_code(&t, to, Kind::EmailCode, None).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    assert_eq!(s["user"]["role"], json!("guard"));
+
+    // Taken away before that: nothing is left waiting.
+    sign_up("hina@example.com").await;
+    grant("hina@example.com", Some("admin")).await.unwrap();
+    grant("hina@example.com", None).await.unwrap();
+    let to = json!({ "email": "hina@example.com" });
+    let (_, s) = by_code(&t, to, Kind::EmailCode, None).await;
+    assert_eq!(s["user"]["role"], Value::Null);
 }
 
 /// A code allows five tries, also when the guesses arrive together.
@@ -951,4 +1362,24 @@ async fn a_role_people_hold_cant_be_removed(db: PgPool) {
     assert_eq!(v["signup_role"], json!("admin"));
     let (_, v) = t.admin(Method::GET, "/events", Value::Null).await;
     assert!(v.to_string().contains("role_changed"), "{v}");
+
+    // A role that waits for its address to be proven is held too, or the proof would bring it back.
+    replace(&["admin", "guard"], Default::default())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE auth.users SET granted_role = 'guard' WHERE id = $1::uuid")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let e = replace(&["admin"], Default::default()).await.unwrap_err();
+    assert!(e.to_string().contains("1 user holds guard"), "{e}");
+    replace(&["admin"], to("guard", "admin")).await.unwrap();
+    let waiting: String =
+        sqlx::query_scalar("SELECT granted_role FROM auth.users WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(waiting, "admin");
 }

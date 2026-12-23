@@ -32,7 +32,7 @@ fn app(db: PgPool, hooks: WebhooksState) -> Router {
         axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
     );
     let v1 = floor_core::http::router(CoreState { db, secrets })
-        .merge(floor_webhooks::http::operator_router(hooks))
+        .nest("/admin", floor_webhooks::http::admin_router(hooks))
         .layer(axum::middleware::from_fn_with_state(
             identity,
             require_operator,
@@ -203,6 +203,26 @@ async fn signed_delivery_and_filters(db: PgPool) {
     assert_eq!(log[0]["status"], "delivered");
     assert_eq!(log[0]["last_status_code"], 200);
     assert_eq!(log[0]["id"], headers["floor-delivery"].to_str().unwrap());
+
+    // One endpoint's log, and the page after a delivery.
+    let last = log[0]["id"].as_str().unwrap().to_owned();
+    let other = uuid::Uuid::nil();
+    for (query, n) in [
+        (format!("endpoint={id}"), 1),
+        (format!("endpoint={other}"), 0),
+        (format!("before={last}"), 0),
+    ] {
+        let (status, page) = call(
+            &app,
+            Method::GET,
+            &format!("/v1/projects/sl/webhook-deliveries?{query}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page.as_array().unwrap().len(), n, "{query}");
+    }
+
     let (_, ep) = call(
         &app,
         Method::GET,
@@ -268,7 +288,7 @@ async fn signed_delivery_and_filters(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, all) = call(&app, Method::GET, "/v1/webhooks", json!({})).await;
+    let (_, all) = call(&app, Method::GET, "/v1/admin/webhooks", json!({})).await;
     assert_eq!(all, json!([]));
 }
 
@@ -404,7 +424,7 @@ async fn retries_fail_and_redeliver(db: PgPool) {
     let (_, log) = call(
         &app,
         Method::GET,
-        "/v1/webhooks/deliveries?status=retrying",
+        "/v1/admin/webhooks/deliveries?status=retrying",
         json!({}),
     )
     .await;
@@ -465,4 +485,52 @@ async fn a_long_answer_is_cut_short(db: PgPool) {
     assert_eq!(d["last_response"].as_str().unwrap().len(), 2048);
     let sent = sent.load(std::sync::atomic::Ordering::Relaxed);
     assert!(sent < 32 * 1024 * 1024, "{sent} bytes were taken");
+}
+
+/// A project with many endpoints takes its part of the deliveries under way, not all of them.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_project_leaves_room_for_the_others(db: PgPool) {
+    let (app, hooks) = setup(&db).await;
+    let (url, _rx) = receiver().await;
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "cta".into(),
+            name: "City Traffic".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    for (project, endpoints) in [("sl", 6), ("cta", 1)] {
+        for n in 0..endpoints {
+            let (status, r) = call(
+                &app,
+                Method::POST,
+                &format!("/v1/projects/{project}/webhooks"),
+                json!({ "url": format!("{url}?n={n}") }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{r}");
+        }
+    }
+    for project in ["sl", "cta"] {
+        for _ in 0..4 {
+            hooks.emit(project, "device.command", json!({})).await;
+        }
+    }
+    // 24 of sl's are due and 4 of cta's: 16 and 4 go.
+    assert_eq!(run_due(&hooks).await.unwrap(), 20);
+    // What's under way counts.
+    sqlx::query(
+        "UPDATE webhooks.deliveries SET status = 'delivering'
+          WHERE id IN (SELECT d.id FROM webhooks.deliveries d
+                         JOIN webhooks.endpoints e ON e.id = d.endpoint_id
+                         JOIN core.projects p ON p.id = e.project_id
+                        WHERE p.slug = 'sl' AND d.status = 'delivered' LIMIT 13)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert!(run_due(&hooks).await.unwrap() <= 3);
 }

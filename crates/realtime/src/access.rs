@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::RealtimeState;
-use crate::hub::{Access, ChannelRule, DeviceChannels, Msg, Pattern};
+use crate::hub::{Access, ChannelRule, DeviceChannels, Msg, Pattern, parse_pattern};
 
 /// How often every device's organization is read again (moves made through Floor's own routes
 /// and the engine are heard at once).
@@ -32,7 +32,7 @@ pub struct RealtimeSettings {
     pub device_channels: String,
     /// `open` or `declared`.
     pub app_channels: String,
-    /// The `app:` channels the live backend declared, with who may listen.
+    /// The declared `app:` channels, by the live backend or here, with who may listen.
     #[serde(default)]
     pub channels: Vec<ChannelAccess>,
 }
@@ -46,7 +46,14 @@ pub struct ChannelAccess {
     pub permission: Option<String>,
     #[serde(default)]
     pub org: bool,
+    /// Declared in these settings, not by the project's live backend. Only shown: what the API
+    /// takes is always declared here.
+    #[serde(default, skip_deserializing)]
+    pub from_settings: bool,
 }
+
+/// The most `app:` channels a project may declare in its settings.
+const MAX_CHANNELS: usize = 100;
 
 /// The project's access, loaded once and kept until it changes.
 pub async fn access(s: &RealtimeState, project: &str) -> Result<Arc<Access>> {
@@ -56,6 +63,15 @@ pub async fn access(s: &RealtimeState, project: &str) -> Result<Arc<Access>> {
     let a = load(s, project).await?;
     s.hub.set_access(project, a);
     Ok(s.hub.access(project).unwrap_or_default())
+}
+
+#[derive(sqlx::FromRow)]
+struct ChannelRow {
+    name: String,
+    roles: Vec<String>,
+    permission: Option<String>,
+    org_scoped: bool,
+    from_settings: bool,
 }
 
 async fn load(s: &RealtimeState, project: &str) -> Result<Access> {
@@ -68,8 +84,9 @@ async fn load(s: &RealtimeState, project: &str) -> Result<Access> {
     let Some((id, device, app)) = row else {
         return Err(Error::not_found(format!("no project {project:?}")));
     };
-    let rules: Vec<(String, Vec<String>, Option<String>, bool)> = sqlx::query_as(
-        "SELECT name, roles, permission, org_scoped FROM core.realtime_channels WHERE project_id = $1",
+    let rules: Vec<ChannelRow> = sqlx::query_as(
+        "SELECT name, roles, permission, org_scoped, from_settings
+         FROM core.realtime_channels WHERE project_id = $1",
     )
     .bind(id)
     .fetch_all(&s.identity.db)
@@ -79,13 +96,14 @@ async fn load(s: &RealtimeState, project: &str) -> Result<Access> {
         declared_only: app == "declared",
         channels: rules
             .into_iter()
-            .map(|(name, roles, permission, org)| {
+            .map(|r| {
                 (
-                    name,
+                    r.name,
                     ChannelRule {
-                        roles,
-                        permission,
-                        org,
+                        roles: r.roles,
+                        permission: r.permission,
+                        org: r.org_scoped,
+                        from_settings: r.from_settings,
                     },
                 )
             })
@@ -104,6 +122,7 @@ pub async fn settings(s: &RealtimeState, project: &str) -> Result<RealtimeSettin
             roles: r.roles.clone(),
             permission: r.permission.clone(),
             org: r.org,
+            from_settings: r.from_settings,
         })
         .collect();
     channels.sort_by(|a, b| a.name.cmp(&b.name));
@@ -115,8 +134,7 @@ pub async fn settings(s: &RealtimeState, project: &str) -> Result<RealtimeSettin
 }
 
 /// Changes who may hear `devices`/`mqtt:` and undeclared `app:` channels. Connections open now
-/// keep what they subscribed to until they reconnect; messages are filtered by the new rules at
-/// once.
+/// follow the new rules from the next message on.
 pub async fn set_settings(
     s: &RealtimeState,
     project: &str,
@@ -152,7 +170,99 @@ pub async fn set_settings(
     settings(s, project).await
 }
 
-/// Makes the project's declared channels exactly `channels` (a backend version went live).
+/// Checks channels someone declares in the settings: names Floor takes on `app:<name>`, each
+/// once, and permissions written as `feature:action`.
+pub fn check_channels(channels: &[ChannelAccess]) -> Result<()> {
+    if channels.len() > MAX_CHANNELS {
+        return Err(Error::invalid(format!(
+            "a project declares at most {MAX_CHANNELS} channels"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for c in channels {
+        let name = &c.name;
+        if name.starts_with("app:") {
+            return Err(Error::invalid(format!(
+                "name the channel without app:, as {:?}",
+                name.trim_start_matches("app:")
+            )));
+        }
+        let channel = format!("app:{name}");
+        if parse_pattern("", &channel)? != Pattern::Exact(channel) {
+            return Err(Error::invalid(format!("{name:?} has spaces around it")));
+        }
+        if !seen.insert(name) {
+            return Err(Error::invalid(format!("app:{name} is declared twice")));
+        }
+        if c.roles.len() > 50 || c.roles.iter().any(|r| r.is_empty() || r.len() > 64) {
+            return Err(Error::invalid(format!(
+                "app:{name}: at most 50 roles, each named in at most 64 characters"
+            )));
+        }
+        if let Some(p) = &c.permission
+            && (p.len() > 100
+                || p.split(':').count() != 2
+                || p.split(':').any(str::is_empty)
+                || p.contains(char::is_whitespace))
+        {
+            return Err(Error::invalid(format!(
+                "app:{name}: a permission looks like tickets:read"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Makes the channels declared in the project's settings exactly `channels`, for a project
+/// whose backend isn't on the framework. One the live backend declares stays the backend's
+/// (409).
+pub async fn declare_channels(
+    s: &RealtimeState,
+    project: &str,
+    channels: &[ChannelAccess],
+) -> Result<RealtimeSettings> {
+    check_channels(channels)?;
+    let mut tx = s.identity.db.begin().await?;
+    // One change at a time: two at once would mix their lists.
+    let project_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM core.projects WHERE slug = $1 FOR UPDATE")
+            .bind(project)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| Error::not_found(format!("no project {project:?}")))?;
+    sqlx::query("DELETE FROM core.realtime_channels WHERE project_id = $1 AND from_settings")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+    for c in channels {
+        let done = sqlx::query(
+            "INSERT INTO core.realtime_channels
+                 (project_id, name, roles, permission, org_scoped, from_settings)
+             VALUES ($1, $2, $3, $4, $5, true)
+             ON CONFLICT (project_id, name) DO NOTHING",
+        )
+        .bind(project_id)
+        .bind(&c.name)
+        .bind(&c.roles)
+        .bind(&c.permission)
+        .bind(c.org)
+        .execute(&mut *tx)
+        .await?;
+        if done.rows_affected() == 0 {
+            return Err(Error::conflict(format!(
+                "the project's backend declares app:{} itself; change it there",
+                c.name
+            )));
+        }
+    }
+    tx.commit().await?;
+    let a = load(s, project).await?;
+    s.hub.set_access(project, a);
+    settings(s, project).await
+}
+
+/// Makes the channels the project's backend declares exactly `channels` (a backend version went
+/// live). Those declared in the settings stay, unless the backend now declares the same name.
 pub async fn set_channels(
     s: &RealtimeState,
     project: &str,
@@ -164,7 +274,7 @@ pub async fn set_channels(
         .await?
         .ok_or_else(|| Error::not_found(format!("no project {project:?}")))?;
     let mut tx = s.identity.db.begin().await?;
-    sqlx::query("DELETE FROM core.realtime_channels WHERE project_id = $1")
+    sqlx::query("DELETE FROM core.realtime_channels WHERE project_id = $1 AND NOT from_settings")
         .bind(project_id)
         .execute(&mut *tx)
         .await?;
@@ -174,7 +284,7 @@ pub async fn set_channels(
              VALUES ($1, $2, $3, $4, $5)
              ON CONFLICT (project_id, name) DO UPDATE
                 SET roles = EXCLUDED.roles, permission = EXCLUDED.permission,
-                    org_scoped = EXCLUDED.org_scoped, updated_at = now()",
+                    org_scoped = EXCLUDED.org_scoped, from_settings = false, updated_at = now()",
         )
         .bind(project_id)
         .bind(&c.name)
@@ -213,7 +323,8 @@ pub fn spawn_device_orgs(s: RealtimeState) {
     });
 }
 
-/// One listening connection's scope.
+/// One listening connection's scope. The project's own rules aren't kept here: they are asked for
+/// with each message, so a change reaches the connections that are open.
 #[derive(Debug, Clone)]
 pub enum Listener {
     /// Operators, service tokens, backends: everything of the project.
@@ -224,13 +335,12 @@ pub enum Listener {
         /// Their active organization's id.
         org: Option<String>,
         org_permissions: Vec<String>,
-        access: Arc<Access>,
     },
 }
 
 impl Listener {
     /// A signed-in user, from their access token's claims.
-    pub fn user(claims: &serde_json::Value, access: Arc<Access>) -> Self {
+    pub fn user(claims: &serde_json::Value) -> Self {
         let list = |k: &str| -> Vec<String> {
             claims[k]
                 .as_array()
@@ -245,26 +355,30 @@ impl Listener {
             roles: list("roles"),
             org: claims["org_id"].as_str().map(str::to_owned),
             org_permissions: list("org_permissions"),
-            access,
         }
     }
 
     /// Whether this listener may subscribe to `p`; the refusal says why.
-    pub fn check(&self, p: &Pattern) -> Result<()> {
+    pub fn check(&self, p: &Pattern, access: &Access) -> Result<()> {
+        self.may_hear(
+            match p {
+                Pattern::Exact(c) => c,
+                Pattern::Mqtt(_) => "mqtt:",
+            },
+            access,
+        )
+    }
+
+    fn may_hear(&self, channel: &str, access: &Access) -> Result<()> {
         let Self::User {
             roles,
             org,
             org_permissions,
-            access,
         } = self
         else {
             return Ok(());
         };
-        let channel = match p {
-            Pattern::Exact(c) => c.as_str(),
-            Pattern::Mqtt(_) => "mqtt:",
-        };
-        if channel == "devices" || channel == "mqtt:" {
+        if is_device_channel(channel) {
             return match access.device_channels {
                 DeviceChannels::All => Ok(()),
                 DeviceChannels::Org if org.is_some() => Ok(()),
@@ -307,21 +421,27 @@ impl Listener {
     }
 
     /// Whether this listener hears `m` (on a channel it subscribed to).
-    pub fn allows(&self, m: &Msg) -> bool {
-        let Self::User { org, access, .. } = self else {
+    pub fn allows(&self, m: &Msg, access: &Access) -> bool {
+        let Self::User { org, .. } = self else {
             return true;
         };
+        if self.may_hear(&m.channel, access).is_err() {
+            return false;
+        }
         if let Some(o) = &m.org {
             return org.as_deref() == Some(&**o);
         }
-        let device = m.channel == "devices" || m.channel.starts_with("mqtt:");
-        if device {
+        if is_device_channel(&m.channel) {
             return access.device_channels == DeviceChannels::All;
         }
         // An org-scoped channel's message published without an organization (by an operator
         // or a service token over HTTP) goes to everyone allowed on the channel.
         true
     }
+}
+
+fn is_device_channel(channel: &str) -> bool {
+    channel == "devices" || channel.starts_with("mqtt:")
 }
 
 #[cfg(test)]
@@ -339,11 +459,8 @@ mod tests {
         }
     }
 
-    fn user(org: Option<&str>, roles: &[&str], perms: &[&str], access: Access) -> Listener {
-        Listener::user(
-            &json!({ "roles": roles, "org_id": org, "org_permissions": perms }),
-            Arc::new(access),
-        )
+    fn user(org: Option<&str>, roles: &[&str], perms: &[&str]) -> Listener {
+        Listener::user(&json!({ "roles": roles, "org_id": org, "org_permissions": perms }))
     }
 
     #[test]
@@ -352,26 +469,43 @@ mod tests {
             device_channels: DeviceChannels::Org,
             ..Default::default()
         };
-        let alice = user(Some("org-a"), &[], &[], a.clone());
-        let bob = user(Some("org-b"), &[], &[], a);
+        let alice = user(Some("org-a"), &[], &[]);
+        let bob = user(Some("org-b"), &[], &[]);
         let m = msg("mqtt:sl/GW-1/telemetry", Some("org-a"));
-        assert!(alice.allows(&m));
-        assert!(!bob.allows(&m));
+        assert!(alice.allows(&m, &a));
+        assert!(!bob.allows(&m, &a));
         // A device with no organization: nobody in org mode.
-        assert!(!alice.allows(&msg("devices", None)));
-        assert!(Listener::All.allows(&m));
+        assert!(!alice.allows(&msg("devices", None), &a));
+        assert!(Listener::All.allows(&m, &a));
     }
 
     #[test]
     fn device_channels_follow_the_setting() {
         let mut a = Access::default();
         let p = Pattern::Exact("devices".into());
-        assert!(user(None, &[], &[], a.clone()).check(&p).is_ok());
+        assert!(user(None, &[], &[]).check(&p, &a).is_ok());
         a.device_channels = DeviceChannels::Org;
-        assert!(user(None, &[], &[], a.clone()).check(&p).is_err());
-        assert!(user(Some("o"), &[], &[], a.clone()).check(&p).is_ok());
+        assert!(user(None, &[], &[]).check(&p, &a).is_err());
+        assert!(user(Some("o"), &[], &[]).check(&p, &a).is_ok());
         a.device_channels = DeviceChannels::None;
-        assert!(user(Some("o"), &[], &[], a).check(&p).is_err());
+        assert!(user(Some("o"), &[], &[]).check(&p, &a).is_err());
+    }
+
+    #[test]
+    fn a_changed_rule_counts_from_the_next_message() {
+        let mut a = Access::default();
+        let who = user(Some("o"), &["viewer"], &[]);
+        let (device, lamp) = (msg("devices", Some("o")), msg("app:lamps", None));
+        assert!(who.allows(&device, &a) && who.allows(&lamp, &a));
+        a.device_channels = DeviceChannels::None;
+        a.channels.insert(
+            "lamps".into(),
+            ChannelRule {
+                roles: vec!["operator".into()],
+                ..Default::default()
+            },
+        );
+        assert!(!who.allows(&device, &a) && !who.allows(&lamp, &a));
     }
 
     #[test]
@@ -383,30 +517,19 @@ mod tests {
                 roles: vec!["operator".into()],
                 permission: Some("alerts:read".into()),
                 org: true,
+                from_settings: false,
             },
         );
         let p = Pattern::Exact("app:alerts".into());
-        assert!(
-            user(Some("o"), &["operator"], &[], a.clone())
-                .check(&p)
-                .is_ok()
-        );
-        assert!(
-            user(Some("o"), &[], &["alerts:read"], a.clone())
-                .check(&p)
-                .is_ok()
-        );
-        assert!(
-            user(Some("o"), &["viewer"], &[], a.clone())
-                .check(&p)
-                .is_err()
-        );
+        assert!(user(Some("o"), &["operator"], &[]).check(&p, &a).is_ok());
+        assert!(user(Some("o"), &[], &["alerts:read"]).check(&p, &a).is_ok());
+        assert!(user(Some("o"), &["viewer"], &[]).check(&p, &a).is_err());
         // Per organization: none chosen, refused.
-        assert!(user(None, &["operator"], &[], a.clone()).check(&p).is_err());
+        assert!(user(None, &["operator"], &[]).check(&p, &a).is_err());
         // Undeclared: open unless the project says declared only.
         let q = Pattern::Exact("app:other".into());
-        assert!(user(None, &[], &[], a.clone()).check(&q).is_ok());
+        assert!(user(None, &[], &[]).check(&q, &a).is_ok());
         a.declared_only = true;
-        assert!(user(None, &[], &[], a).check(&q).is_err());
+        assert!(user(None, &[], &[]).check(&q, &a).is_err());
     }
 }

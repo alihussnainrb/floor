@@ -6,7 +6,8 @@
 //!    Floor redirects straight back with a code. Otherwise the request is parked and the
 //!    browser goes to the hosted sign-in page (`/signin?request=…`, rendered by the console).
 //! 3. The sign-in page posts the password to `/v1/oidc/requests/{id}/login`, which sets the
-//!    SSO cookie and answers with the redirect back to the product.
+//!    SSO cookie and answers with the redirect back to the product. (An AI tool's request is
+//!    answered on the console's allow page instead: `crate::ai_tools`.)
 //! 4. The product exchanges the code at `/oauth/token` for an access token, an ID token and a
 //!    rotating refresh token, and verifies tokens against `/.well-known/jwks.json`.
 //!
@@ -21,6 +22,7 @@ use axum::{Form, Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use floor::api::{AuthRequestInfo, OidcLogin, OidcLoginResponse};
+use floor_core::crypto::Sealed;
 use floor_core::{Error, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,7 +41,11 @@ const ACCESS_TTL: i64 = 15 * 60;
 const CODE_TTL: Duration = Duration::seconds(60);
 const REQUEST_TTL: Duration = Duration::minutes(10);
 const REFRESH_TTL: Duration = Duration::days(30);
+/// The sign-in cookie. Over https it's `__Host-floor_sso`: browsers take a `__Host-` cookie only
+/// from the hostname itself, so a page on a hostname beside Floor's can't put its own there and
+/// sign someone in as somebody else.
 const COOKIE_NAME: &str = "floor_sso";
+const SECURE_COOKIE_NAME: &str = "__Host-floor_sso";
 const SUPPORTED_SCOPES: [&str; 4] = ["openid", "profile", "email", "offline_access"];
 
 /// Root-level routes: discovery, JWKS and the OAuth endpoints.
@@ -204,25 +210,36 @@ fn normalize_scope(scope: &str) -> String {
         .join(" ")
 }
 
-fn sso_cookie(headers: &HeaderMap) -> Option<String> {
+fn is_https(s: &IdentityState) -> bool {
+    s.issuer.starts_with("https://")
+}
+
+fn cookie_name(https: bool) -> &'static str {
+    if https {
+        SECURE_COOKIE_NAME
+    } else {
+        COOKIE_NAME
+    }
+}
+
+fn sso_cookie(headers: &HeaderMap, https: bool) -> Option<String> {
+    let name = cookie_name(https);
     headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|kv| kv.trim().split_once('='))
-        .find(|(k, _)| *k == COOKIE_NAME)
+        .find(|(k, _)| *k == name)
         .map(|(_, v)| v.to_owned())
 }
 
 fn cookie_header(s: &IdentityState, value: &str, max_age: i64) -> HeaderValue {
-    let secure = if s.issuer.starts_with("https://") {
-        "; Secure"
-    } else {
-        ""
-    };
+    let https = is_https(s);
+    let secure = if https { "; Secure" } else { "" };
+    let name = cookie_name(https);
     HeaderValue::from_str(&format!(
-        "{COOKIE_NAME}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+        "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
     ))
     .expect("cookie header is ASCII")
 }
@@ -440,10 +457,10 @@ async fn authorize_inner(
     };
 
     // Already signed in to Floor in this browser, with access to this project? (An AI tool
-    // always gets the sign-in page: the password is the operator's consent.)
+    // always gets the console's allow page: someone has to say what it may reach.)
     if !platform
         && q.prompt.as_deref() != Some("login")
-        && let Some(cookie) = sso_cookie(headers)
+        && let Some(cookie) = sso_cookie(headers, is_https(s))
         && let Some(session) = sessions::authenticate(&s.db, &cookie, Kind::Sso).await?
         && access_for(&s.db, session.user_id, &client).await?.is_some()
     {
@@ -586,14 +603,18 @@ async fn sign_in_request(
     body: OidcLogin,
 ) -> Result<Response> {
     let r = pending(&s.db, id).await?;
+    // A password alone doesn't let an AI tool in: the person says what it may reach on the
+    // console's page, signed in there (crate::ai_tools).
+    let (Some(_), Some(product)) = (r.client.project_id, r.client.project_name.as_deref()) else {
+        return Err(Error::invalid(format!(
+            "AI tools are allowed in Floor's console: open /ai/allow?request={id}"
+        )));
+    };
     let (email, creds) = check_password(&s, &headers, &body.email, body.password).await?;
     if access_for(&s.db, creds.id, &r.client).await?.is_none() {
-        return Err(Error::forbidden(match &r.client.project_name {
-            Some(name) => format!(
-                "your account doesn't have access to {name}; ask your administrator to add you"
-            ),
-            None => "only platform operators can sign AI tools in to Floor".to_owned(),
-        }));
+        return Err(Error::forbidden(format!(
+            "your account doesn't have access to {product}; ask your administrator to add you"
+        )));
     }
 
     let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok());
@@ -625,11 +646,7 @@ async fn sign_in_request(
         &mut tx,
         creds.id,
         "signed_in",
-        &format!(
-            "{} ({})",
-            r.client.project_name.as_deref().unwrap_or("Floor, AI tool"),
-            r.client.client_id
-        ),
+        &format!("{product} ({})", r.client.client_id),
         &email,
     )
     .await?;
@@ -873,17 +890,9 @@ async fn code_grant(
     }
     let mut tx = s.db.begin().await?;
     let family = Uuid::now_v7();
-    let body = issue_user_tokens(
-        s,
-        &mut tx,
-        client,
-        user_id,
-        &scope,
-        nonce.as_deref(),
-        auth_time,
-        Some(family),
-    )
-    .await?;
+    let refresh = new_refresh(&mut tx, client, user_id, &scope, auth_time, family).await?;
+    let nonce = nonce.as_deref();
+    let body = user_tokens(s, client, user_id, &scope, nonce, auth_time, &refresh).await?;
     sqlx::query("UPDATE identity.oidc_codes SET family_id = $2 WHERE code_hash = $1")
         .bind(tokens::hash(&code))
         .bind(family)
@@ -1008,6 +1017,61 @@ async fn platform_token(
     }))
 }
 
+/// How long a used refresh token still gets an answer.
+const REFRESH_GRACE: Duration = Duration::seconds(30);
+
+/// The refresh token a client presented.
+#[derive(sqlx::FromRow)]
+struct Presented {
+    id: Uuid,
+    family_id: Uuid,
+    client_id: Uuid,
+    user_id: Uuid,
+    scope: String,
+    auth_time: OffsetDateTime,
+    expires_at: OffsetDateTime,
+    used_at: Option<OffsetDateTime>,
+    revoked_at: Option<OffsetDateTime>,
+    /// The token that came after it, once it's used.
+    next_sealed: Option<Vec<u8>>,
+    next_key_id: Option<i16>,
+}
+
+fn sealed_as(refresh_token: Uuid) -> String {
+    format!("oidc-refresh:{refresh_token}")
+}
+
+/// The token that came after `used`, if it may still be handed out: `used` was spent within
+/// [`REFRESH_GRACE`], by another tab or by a request whose answer got lost, and nobody has
+/// refreshed with the next one yet.
+async fn answer_again(
+    s: &IdentityState,
+    conn: &mut PgConnection,
+    used: &Presented,
+) -> Result<Option<String>> {
+    let fresh = used.revoked_at.is_none()
+        && used
+            .used_at
+            .is_some_and(|at| at + REFRESH_GRACE > OffsetDateTime::now_utc());
+    let (true, Some(bytes), Some(key_id)) = (fresh, &used.next_sealed, used.next_key_id) else {
+        return Ok(None);
+    };
+    let sealed = Sealed {
+        key_id,
+        bytes: bytes.clone(),
+    };
+    let next = s.secrets.open(Uuid::nil(), &sealed_as(used.id), &sealed)?;
+    let next = String::from_utf8(next).map_err(|e| Error::Internal(e.into()))?;
+    let unused: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity.refresh_tokens
+                         WHERE token_hash = $1 AND used_at IS NULL AND revoked_at IS NULL)",
+    )
+    .bind(tokens::hash(&next))
+    .fetch_one(conn)
+    .await?;
+    Ok(unused.then_some(next))
+}
+
 async fn refresh_grant(
     s: &IdentityState,
     client: &ClientRecord,
@@ -1017,35 +1081,55 @@ async fn refresh_grant(
         .refresh_token
         .ok_or_else(|| OAuthError::grant("refresh_token is required"))?;
     let mut tx = s.db.begin().await?;
-    type Row = (
-        Uuid,
-        Uuid,
-        Uuid,
-        Uuid,
-        String,
-        OffsetDateTime,
-        OffsetDateTime,
-        Option<OffsetDateTime>,
-        Option<OffsetDateTime>,
-    );
-    let row: Option<Row> = sqlx::query_as(
-        "SELECT id, family_id, client_id, user_id, scope, auth_time, expires_at, used_at, revoked_at
+    // Locked, so of two requests with the same token the second one sees it used.
+    let held: Option<Presented> = sqlx::query_as(
+        "SELECT id, family_id, client_id, user_id, scope, auth_time, expires_at, used_at,
+                revoked_at, next_sealed, next_key_id
          FROM identity.refresh_tokens WHERE token_hash = $1 FOR UPDATE",
     )
     .bind(tokens::hash(&presented))
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((id, family, client_id, user_id, scope, auth_time, expires_at, used, revoked)) = row
-    else {
+    let Some(held) = held else {
         return Err(OAuthError::grant("unknown refresh token"));
     };
-    if client_id != client.id {
+    if held.client_id != client.id {
         return Err(OAuthError::grant(
             "the refresh token was issued to another client",
         ));
     }
-    if used.is_some() || revoked.is_some() {
+    let next = if held.used_at.is_none() && held.revoked_at.is_none() {
+        if held.expires_at <= OffsetDateTime::now_utc() {
+            return Err(OAuthError::grant("the refresh token expired"));
+        }
+        let next = new_refresh(
+            &mut tx,
+            client,
+            held.user_id,
+            &held.scope,
+            held.auth_time,
+            held.family_id,
+        )
+        .await?;
+        let sealed = s
+            .secrets
+            .seal(Uuid::nil(), &sealed_as(held.id), next.as_bytes())?;
+        sqlx::query(
+            "UPDATE identity.refresh_tokens
+                SET used_at = now(), next_sealed = $2, next_key_id = $3
+              WHERE id = $1",
+        )
+        .bind(held.id)
+        .bind(sealed.bytes)
+        .bind(sealed.key_id)
+        .execute(&mut *tx)
+        .await?;
+        next
+    } else if let Some(next) = answer_again(s, &mut tx, &held).await? {
+        next
+    } else {
         // A spent token came back: someone else may hold the newer one. End the whole family.
+        let family = held.family_id;
         sqlx::query(
             "UPDATE identity.refresh_tokens SET revoked_at = now()
              WHERE family_id = $1 AND revoked_at IS NULL",
@@ -1058,23 +1142,15 @@ async fn refresh_grant(
         return Err(OAuthError::grant(
             "the refresh token was already used or revoked",
         ));
-    }
-    if expires_at <= OffsetDateTime::now_utc() {
-        return Err(OAuthError::grant("the refresh token expired"));
-    }
-    sqlx::query("UPDATE identity.refresh_tokens SET used_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    let body = issue_user_tokens(
+    };
+    let body = user_tokens(
         s,
-        &mut tx,
         client,
-        user_id,
-        &scope,
+        held.user_id,
+        &held.scope,
         None,
-        auth_time,
-        Some(family),
+        held.auth_time,
+        &next,
     )
     .await?;
     tx.commit().await?;
@@ -1105,17 +1181,43 @@ async fn service_grant(
     Ok(json!({ "access_token": access, "token_type": "Bearer", "expires_in": ACCESS_TTL }))
 }
 
-/// Access token, ID token and a new refresh token for a user who still has access.
-#[allow(clippy::too_many_arguments)]
-async fn issue_user_tokens(
-    s: &IdentityState,
+/// A new refresh token, one of `family`: all that came from the same sign-in.
+async fn new_refresh(
     conn: &mut PgConnection,
+    client: &ClientRecord,
+    user_id: Uuid,
+    scope: &str,
+    auth_time: OffsetDateTime,
+    family: Uuid,
+) -> std::result::Result<String, OAuthError> {
+    let refresh = tokens::generate(tokens::REFRESH_PREFIX)?;
+    sqlx::query(
+        "INSERT INTO identity.refresh_tokens
+            (id, family_id, token_hash, client_id, user_id, scope, auth_time, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(family)
+    .bind(tokens::hash(&refresh))
+    .bind(client.id)
+    .bind(user_id)
+    .bind(scope)
+    .bind(auth_time)
+    .bind(OffsetDateTime::now_utc() + REFRESH_TTL)
+    .execute(conn)
+    .await?;
+    Ok(refresh)
+}
+
+/// Access token and ID token for a user who still has access, with their refresh token.
+async fn user_tokens(
+    s: &IdentityState,
     client: &ClientRecord,
     user_id: Uuid,
     scope: &str,
     nonce: Option<&str>,
     auth_time: OffsetDateTime,
-    family: Option<Uuid>,
+    refresh: &str,
 ) -> std::result::Result<Value, OAuthError> {
     let Some(role) = access_for(&s.db, user_id, client).await? else {
         return Err(OAuthError::grant(
@@ -1134,6 +1236,8 @@ async fn issue_user_tokens(
             "exp": now + ACCESS_TTL, "jti": Uuid::now_v7(), "scope": scope,
             "client_id": client.client_id, "project": client.project_slug, "org": org,
             "roles": [role], "email": user.email, "name": user.name, "token_use": "access",
+            // An account is only active once a link sent there was opened, or an operator set it up.
+            "email_verified": true,
         }),
     )?;
     let mut id_claims = json!({
@@ -1146,28 +1250,12 @@ async fn issue_user_tokens(
     }
     if has_scope(scope, "email") {
         id_claims["email"] = json!(user.email);
+        id_claims["email_verified"] = json!(true);
     }
     if has_scope(scope, "profile") {
         id_claims["name"] = json!(user.name);
     }
     let id_token = keys::sign(&key, &id_claims)?;
-
-    let refresh = tokens::generate(tokens::REFRESH_PREFIX)?;
-    sqlx::query(
-        "INSERT INTO identity.refresh_tokens
-            (id, family_id, token_hash, client_id, user_id, scope, auth_time, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(family.unwrap_or_else(Uuid::now_v7))
-    .bind(tokens::hash(&refresh))
-    .bind(client.id)
-    .bind(user_id)
-    .bind(scope)
-    .bind(auth_time)
-    .bind(OffsetDateTime::now_utc() + REFRESH_TTL)
-    .execute(conn)
-    .await?;
 
     Ok(json!({
         "access_token": access, "token_type": "Bearer", "expires_in": ACCESS_TTL,
@@ -1204,7 +1292,7 @@ async fn userinfo(State(s): State<IdentityState>, headers: HeaderMap) -> Respons
     };
     match users::get(&s.db, user_id).await {
         Ok(user) if user.status == floor::api::UserStatus::Active => Json(json!({
-            "sub": user.id, "email": user.email, "name": user.name,
+            "sub": user.id, "email": user.email, "email_verified": true, "name": user.name,
             "org": user.org.map(|o| o.slug), "project": claims["project"],
             "roles": user.roles.iter()
                 .filter(|r| Some(r.project.as_str()) == claims["project"].as_str())
@@ -1266,7 +1354,7 @@ async fn logout(
     headers: HeaderMap,
     Query(q): Query<LogoutParams>,
 ) -> Result<Response> {
-    if let Some(cookie) = sso_cookie(&headers) {
+    if let Some(cookie) = sso_cookie(&headers, is_https(&s)) {
         sqlx::query("DELETE FROM identity.sessions WHERE token_hash = $1 AND kind = 'sso'")
             .bind(tokens::hash(&cookie))
             .execute(&s.db)
@@ -1328,7 +1416,11 @@ mod tests {
             COOKIE,
             HeaderValue::from_static("a=1; floor_sso=fss_abc; b=2"),
         );
-        assert_eq!(sso_cookie(&h).as_deref(), Some("fss_abc"));
+        assert_eq!(sso_cookie(&h, false).as_deref(), Some("fss_abc"));
+        // Over https only the cookie that no other hostname can set counts.
+        assert_eq!(sso_cookie(&h, true), None);
+        h.append(COOKIE, HeaderValue::from_static("__Host-floor_sso=fss_own"));
+        assert_eq!(sso_cookie(&h, true).as_deref(), Some("fss_own"));
         assert_eq!(
             host_of("https://sl.example.com/auth/callback?x=1"),
             "sl.example.com"

@@ -1831,7 +1831,14 @@ pub struct Active {
     pub permissions: Vec<String>,
 }
 
-async fn active_of(db: &PgPool, project: Uuid, org: Uuid, user: Uuid) -> Result<Option<Active>> {
+/// The organization as a member's token carries it, or `None` for someone who isn't (or no
+/// longer is) a member.
+pub(crate) async fn active_of(
+    db: &PgPool,
+    project: Uuid,
+    org: Uuid,
+    user: Uuid,
+) -> Result<Option<Active>> {
     let row: Option<(String, String)> = sqlx::query_as(
         "SELECT o.slug, m.role FROM auth.memberships m JOIN auth.orgs o ON o.id = m.org_id
           WHERE m.org_id = $1 AND m.user_id = $2 AND m.project_id = $3",

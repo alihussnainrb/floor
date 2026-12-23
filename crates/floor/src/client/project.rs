@@ -408,15 +408,36 @@ impl Jobs<'_> {
 pub struct Realtime<'a>(&'a Project);
 
 impl Realtime<'_> {
-    /// Publish on `app:<name>`.
+    /// Publish on `app:<name>`, to everyone allowed on the channel.
     pub async fn publish<T: Serialize + ?Sized>(
         &self,
         channel: &str,
         data: &T,
     ) -> Result<serde_json::Value> {
+        self.send(channel, None, data).await
+    }
+
+    /// Publish on `app:<name>` to one organization (its id or slug): only its members hear it.
+    pub async fn publish_in<T: Serialize + ?Sized>(
+        &self,
+        channel: &str,
+        org: &str,
+        data: &T,
+    ) -> Result<serde_json::Value> {
+        self.send(channel, Some(org), data).await
+    }
+
+    async fn send<T: Serialize + ?Sized>(
+        &self,
+        channel: &str,
+        org: Option<&str>,
+        data: &T,
+    ) -> Result<serde_json::Value> {
         #[derive(Serialize)]
         struct Body<'a, T: ?Sized> {
             channel: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            org: Option<&'a str>,
             data: &'a T,
         }
         self.0
@@ -424,7 +445,7 @@ impl Realtime<'_> {
             .call(
                 Method::POST,
                 &self.0.path("/realtime/publish"),
-                &Body { channel, data },
+                &Body { channel, org, data },
             )
             .await
     }

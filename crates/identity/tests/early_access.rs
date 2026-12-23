@@ -29,6 +29,10 @@ fn app_with(db: PgPool, hosted: bool) -> Router {
     .hosted(hosted);
     let core = CoreState { db, secrets };
     floor_core::http::router(core)
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -131,7 +135,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::GET,
-        "/early-access/requests",
+        "/admin/early-access/requests",
         Some(ADMIN),
         None,
     )
@@ -147,7 +151,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        &format!("/early-access/requests/{id}/approve"),
+        &format!("/admin/early-access/requests/{id}/approve"),
         Some(ADMIN),
         Some(json!({ "note": "Welcome!" })),
     )
@@ -160,7 +164,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        &format!("/early-access/requests/{id}/approve"),
+        &format!("/admin/early-access/requests/{id}/approve"),
         Some(ADMIN),
         None,
     )
@@ -171,7 +175,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        &format!("/early-access/requests/{id}/resend"),
+        &format!("/admin/early-access/requests/{id}/resend"),
         Some(ADMIN),
         None,
     )
@@ -224,7 +228,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::POST,
-        &format!("/early-access/requests/{id}/resend"),
+        &format!("/admin/early-access/requests/{id}/resend"),
         Some(ADMIN),
         None,
     )
@@ -246,7 +250,11 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    for path in ["/users", "/orgs", "/early-access/requests"] {
+    for path in [
+        "/admin/users",
+        "/admin/orgs",
+        "/admin/early-access/requests",
+    ] {
         let (status, _) = call(&app, Method::GET, path, Some(&maya), None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
     }
@@ -305,7 +313,14 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Super admins see her team, its project and who approved it; Floor's own projects are Floor's.
-    let (_, body) = call(&app, Method::GET, "/orgs/kestrel-water", Some(ADMIN), None).await;
+    let (_, body) = call(
+        &app,
+        Method::GET,
+        "/admin/orgs/kestrel-water",
+        Some(ADMIN),
+        None,
+    )
+    .await;
     assert_eq!(body["projects"], json!(["meters"]));
     assert_eq!(body["approved_by"], "admin token");
     assert_eq!(body["created_by"], "maya@kestrel.io");
@@ -316,7 +331,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::PATCH,
-        "/orgs/kestrel-water",
+        "/admin/orgs/kestrel-water",
         Some(ADMIN),
         Some(json!({"status": "suspended"})),
     )
@@ -327,7 +342,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::PATCH,
-        "/orgs/floor",
+        "/admin/orgs/floor",
         Some(ADMIN),
         Some(json!({"status": "suspended"})),
     )
@@ -341,7 +356,7 @@ async fn closed_and_open_sign_ups(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::PUT,
-        "/early-access/mode",
+        "/admin/early-access/mode",
         Some(ADMIN),
         Some(json!({"mode": "closed"})),
     )
@@ -361,7 +376,7 @@ async fn closed_and_open_sign_ups(db: PgPool) {
     call(
         &app,
         Method::PUT,
-        "/early-access/mode",
+        "/admin/early-access/mode",
         Some(ADMIN),
         Some(json!({"mode": "open"})),
     )
@@ -378,7 +393,7 @@ async fn closed_and_open_sign_ups(db: PgPool) {
     let (_, body) = call(
         &app,
         Method::GET,
-        "/early-access/requests?status=approved",
+        "/admin/early-access/requests?status=approved",
         Some(ADMIN),
         None,
     )
@@ -390,7 +405,7 @@ async fn closed_and_open_sign_ups(db: PgPool) {
     call(
         &app,
         Method::PUT,
-        "/early-access/mode",
+        "/admin/early-access/mode",
         Some(ADMIN),
         Some(json!({"mode": "early_access"})),
     )
@@ -406,7 +421,7 @@ async fn closed_and_open_sign_ups(db: PgPool) {
     let (_, body) = call(
         &app,
         Method::GET,
-        "/early-access/requests?status=waiting",
+        "/admin/early-access/requests?status=waiting",
         Some(ADMIN),
         None,
     )
@@ -415,7 +430,7 @@ async fn closed_and_open_sign_ups(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        &format!("/early-access/requests/{id}/decline"),
+        &format!("/admin/early-access/requests/{id}/decline"),
         Some(ADMIN),
         None,
     )
@@ -434,7 +449,7 @@ async fn closed_and_open_sign_ups(db: PgPool) {
     let (_, body) = call(
         &app,
         Method::GET,
-        "/early-access/requests",
+        "/admin/early-access/requests",
         Some(ADMIN),
         None,
     )
@@ -461,7 +476,7 @@ async fn a_self_hosted_floor_takes_no_requests(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::GET,
-        "/early-access/requests",
+        "/admin/early-access/requests",
         Some(ADMIN),
         None,
     )

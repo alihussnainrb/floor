@@ -16,9 +16,10 @@ use floor_core::{Error, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tower_http::cors::{Any, CorsLayer};
+use uuid::Uuid;
 
 use crate::sessions::{self, Client};
-use crate::{AuthState, Project, flows};
+use crate::{AuthState, Project, flows, users};
 
 pub fn router(s: AuthState) -> Router {
     let cors = CorsLayer::new()
@@ -67,7 +68,13 @@ pub(crate) async fn open(
         .or_else(|| q.apikey.clone());
     let key = crate::admin::publishable_key(&s.db, &project).await?;
     if given.as_deref() != Some(key.as_str()) {
-        return Err(Error::Unauthorized);
+        let wrong = match given {
+            None => "send the project's publishable key in the apikey header",
+            Some(_) => "this isn't the project's publishable key",
+        };
+        return Err(Error::WrongKey(format!(
+            "{wrong}: it's on Auth › Keys and URLs in Floor's console"
+        )));
     }
     // As the gateway saw it: the start of `X-Forwarded-For` is whatever the client wrote.
     let ip = floor_identity::http::client_address(headers);
@@ -164,6 +171,22 @@ async fn token(
     }))
 }
 
+/// Who's calling, for the calls that also work signed out.
+async fn signed_in(
+    s: &AuthState,
+    project: &Project,
+    headers: &HeaderMap,
+) -> Result<Option<(users::Row, Uuid)>> {
+    let Ok(token) = bearer(headers) else {
+        return Ok(None);
+    };
+    match sessions::caller(s, project, token).await {
+        Ok(me) => Ok(Some(me)),
+        Err(Error::Unauthorized) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 async fn code(
     State(s): State<AuthState>,
     Path(slug): Path<String>,
@@ -172,7 +195,8 @@ async fn code(
     Json(r): Json<SendCode>,
 ) -> Result<Json<Value>> {
     let (project, client) = open(&s, &slug, &headers, &q).await?;
-    flows::send_code(&s, &project, r, &client).await?;
+    let me = signed_in(&s, &project, &headers).await?;
+    flows::send_code(&s, &project, me.as_ref(), r, &client).await?;
     // The same answer whether or not there's an account.
     Ok(Json(json!({ "sent": true })))
 }
@@ -185,7 +209,10 @@ async fn verify(
     Json(r): Json<VerifyCode>,
 ) -> Result<Json<AuthSession>> {
     let (project, client) = open(&s, &slug, &headers, &q).await?;
-    Ok(Json(flows::verify(&s, &project, r, &client).await?))
+    let me = signed_in(&s, &project, &headers).await?;
+    Ok(Json(
+        flows::verify(&s, &project, me.as_ref(), r, &client).await?,
+    ))
 }
 
 async fn recover(

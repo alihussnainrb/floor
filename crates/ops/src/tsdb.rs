@@ -21,6 +21,21 @@ use crate::promql::{Labels, Selector, Series};
 /// One value of one series at a sampling, `__name__` among the labels.
 pub type Point = (Labels, f64);
 
+/// A time floord wrote no samples in: it was stopped, or cut off from its database.
+pub type Away = (OffsetDateTime, OffsetDateTime);
+
+/// Samplings further apart than this (they are 30 s apart) mean floord was away between them.
+const AWAY_AFTER: time::Duration = time::Duration::minutes(2);
+
+/// `heard`, moved forward by the time floord was away since. Nothing could report to it then, so
+/// that time says nothing about who has gone quiet.
+pub fn heard_since(heard: OffsetDateTime, away: &[Away]) -> OffsetDateTime {
+    away.iter().fold(heard, |t, (from, to)| {
+        let missed = *to - (*from).max(heard);
+        t + missed.max(time::Duration::ZERO)
+    })
+}
+
 type SeriesRow = (i32, String, Json<BTreeMap<String, String>>);
 
 #[derive(Default)]
@@ -33,6 +48,10 @@ struct Registry {
     /// The layout the last sampling used.
     current: Option<(i32, Arc<Vec<i32>>)>,
     layouts: HashMap<i32, Arc<Vec<i32>>>,
+    /// When the last sampling was written.
+    last: Option<OffsetDateTime>,
+    /// When floord was away, over the retention.
+    away: Vec<Away>,
 }
 
 impl Registry {
@@ -59,6 +78,11 @@ fn key(name: &str, labels: &BTreeMap<String, String>) -> String {
         k.push_str(v);
     }
     k
+}
+
+/// The time between two samplings, if it is one floord was away in.
+fn gap(last: OffsetDateTime, at: OffsetDateTime) -> Option<Away> {
+    (at - last > AWAY_AFTER).then_some((last, at))
 }
 
 fn unix(t: OffsetDateTime) -> f64 {
@@ -95,8 +119,29 @@ impl Tsdb {
         for row in rows {
             reg.add(row);
         }
+        reg.last = sqlx::query_scalar("SELECT max(time) FROM ops.samples")
+            .fetch_one(&self.db)
+            .await?;
+        reg.away = sqlx::query_as(
+            "SELECT before, time FROM
+                 (SELECT time, lag(time) OVER (ORDER BY time) AS before FROM ops.samples) s
+             WHERE time - before > make_interval(secs => $1) ORDER BY time",
+        )
+        .bind(AWAY_AFTER.as_seconds_f64())
+        .fetch_all(&self.db)
+        .await?;
         reg.loaded = true;
         Ok(())
+    }
+
+    /// When floord was away, up to `now`: what it is coming back from too, before the first
+    /// sampling since.
+    pub async fn away(&self, now: OffsetDateTime) -> Result<Vec<Away>> {
+        let mut reg = self.reg.lock().await;
+        self.load(&mut reg).await?;
+        let mut away = reg.away.clone();
+        away.extend(reg.last.and_then(|last| gap(last, now)));
+        Ok(away)
     }
 
     /// Write one sampling. Series seen for the first time are registered.
@@ -164,6 +209,16 @@ impl Tsdb {
         .bind(&vals)
         .execute(&self.db)
         .await?;
+        if let Some(back) = reg.last.and_then(|last| gap(last, at)) {
+            tracing::warn!(
+                from = %back.0, minutes = (back.1 - back.0).whole_minutes(),
+                "floord was away; devices aren't counted as quiet for that time"
+            );
+            let kept = at - time::Duration::days(i64::from(self.retention_days));
+            reg.away.retain(|(_, to)| *to > kept);
+            reg.away.push(back);
+        }
+        reg.last = reg.last.max(Some(at));
         Ok(())
     }
 
@@ -385,6 +440,20 @@ fn parse_line(line: &str) -> Option<Point> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_away_is_not_silence() {
+        let at = |m: i64| OffsetDateTime::UNIX_EPOCH + time::Duration::minutes(m);
+        let away = [(at(10), at(20)), (at(100), at(400))];
+        assert_eq!(heard_since(at(410), &away), at(410));
+        // Heard just before the outage, and in the middle of what counts as one.
+        assert_eq!(heard_since(at(99), &away), at(399));
+        assert_eq!(heard_since(at(150), &away), at(400));
+        // Quiet long before: only what it was quiet for while floord listened.
+        assert_eq!(heard_since(at(5), &away), at(5 + 10 + 300));
+        assert_eq!(gap(at(0), at(2)), None);
+        assert_eq!(gap(at(0), at(3)), Some((at(0), at(3))));
+    }
 
     #[test]
     fn exposition_lines() {

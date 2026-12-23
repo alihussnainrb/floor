@@ -1,20 +1,23 @@
-import { BookOpenIcon, UsersIcon, XIcon } from 'lucide-react'
+import { BookOpenIcon, XIcon } from 'lucide-react'
 import type * as React from 'react'
 import { useState } from 'react'
-import { Link } from 'react-router'
 
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailSection } from '@/components/layout/Rail'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { toast } from '@/components/ui/toast'
 import { type AuthSettings, errorMessage, type Project, type RoleInUse } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useProjectRoles, usePutAuthSettings, useSetRoleDefs } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 
-const roleOk = (r: string) => /^[a-z][a-z0-9_-]{0,31}$/.test(r)
+// No '-': permissions.rs names roles as Rust words, so it could never name this one.
+const roleOk = (r: string) => /^[a-z][a-z0-9_]{0,31}$/.test(r)
 const people = (n: number) => `${n.toLocaleString('en-GB')} ${n === 1 ? 'person' : 'people'}`
 
 /** The project's own roles: a person holds one, in the whole app. Removing one that people hold asks which they get instead. */
@@ -44,7 +47,7 @@ export function ProjectRolesCard({ project, title, about }: { project: Project; 
   function add(e: React.FormEvent) {
     e.preventDefault()
     const role = name.trim().toLowerCase()
-    if (!roleOk(role)) return setNameError("Lowercase letters, digits, '_' and '-', starting with a letter.")
+    if (!roleOk(role)) return setNameError("Lowercase letters, digits and '_', starting with a letter, so permissions.rs can name it.")
     if (roles.some((r) => r.role === role)) return setNameError('That role is here already.')
     // Taken off and put back before saving: its people never left it.
     edit([...roles, before.find((r) => r.role === role) ?? { role, description: '', users: 0 }])
@@ -83,9 +86,9 @@ export function ProjectRolesCard({ project, title, about }: { project: Project; 
         ) : null}
       </div>
       {saved.isPending ? (
-        <p className="m-0 px-5 py-4 text-[14px] text-muted-foreground">Loading…</p>
+        <SkeletonRows rows={3} />
       ) : saved.isLoadingError ? (
-        <p className="m-0 px-5 py-4 text-[14px] text-destructive">{errorMessage(saved.error)}</p>
+        <LoadError error={saved.error} what="the roles" />
       ) : (
         <>
           {roles.length === 0 ? (
@@ -133,7 +136,7 @@ export function ProjectRolesCard({ project, title, about }: { project: Project; 
               aria-label="New role"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="new-role"
+              placeholder="new_role"
               autoComplete="off"
               maxLength={32}
             />
@@ -214,8 +217,7 @@ function WhoUsesIt({ project, settings }: { project: Project; settings: AuthSett
 /** Auth › Roles and permissions for an app one organization uses: a role per person, and what each may do in the code. */
 export function SingleOrgRoles({ project, settings }: { project: Project; settings: AuthSettings }) {
   const roles = useProjectRoles(project.slug)
-  const first = roles.data?.[0]?.role.replaceAll('-', '_') ?? 'admin'
-  const second = roles.data?.[1]?.role.replaceAll('-', '_') ?? 'guard'
+  const [first = 'admin', second = 'guard'] = (roles.data ?? []).map((r) => r.role).filter(roleOk)
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Roles and permissions" description={`Each person who signs in to ${project.name} has one role. Your code says what each role may do.`} />
@@ -224,9 +226,8 @@ export function SingleOrgRoles({ project, settings }: { project: Project; settin
           <WhoUsesIt project={project} settings={settings} />
           <ProjectRolesCard project={project} title="Roles" about="A person's role is in their token. Changing it reaches them with their next one." />
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
-          <section className="flex flex-col gap-3">
-            <h3 className="m-0 text-[12px] font-medium text-faint">What each role may do</h3>
+        <aside aria-label="About roles" className="rail">
+          <RailSection title="What each role may do">
             <pre className="m-0 overflow-auto rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink">
               {`// permissions.rs
 floor::permissions! {
@@ -238,14 +239,14 @@ floor::permissions! {
   },
 }`}
             </pre>
-            <span className="text-[13px] text-faint">It ships with your backend, so a change is tested and deployed like any other. Nothing here can take a permission away.</span>
-          </section>
-          <section className="flex flex-col gap-3">
-            <h3 className="m-0 text-[12px] font-medium text-faint">Who has which role</h3>
-            <Link to={paths.authUsers(project.slug)} className="flex items-center gap-2 text-ink no-underline hover:underline">
-              <UsersIcon className="size-4 text-faint" aria-hidden="true" />
-              Change it in Users
-            </Link>
+            <p className="m-0 mt-2.5 text-[13px] text-faint">
+              It ships with your backend, so a change is tested and deployed like any other. Nothing on this page changes what a role may do.
+            </p>
+          </RailSection>
+          <RailSection title="Who has which role" link={{ to: paths.authUsers(project.slug), label: 'Users' }}>
+            <p className="m-0 text-muted-foreground">Give someone a role, or change it, in Users.</p>
+          </RailSection>
+          <RailSection title="Read more">
             <a
               className="flex items-center gap-2 text-ink no-underline hover:underline"
               href="https://usefloor.dev/docs/build/realtime-and-permissions"
@@ -255,7 +256,7 @@ floor::permissions! {
               <BookOpenIcon className="size-4 text-faint" aria-hidden="true" />
               Permissions in the docs
             </a>
-          </section>
+          </RailSection>
         </aside>
       </div>
     </div>

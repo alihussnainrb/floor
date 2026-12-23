@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, LockIcon, UploadIcon } from 'lucide-react'
+import { ArrowRightIcon, BookOpenIcon, ChevronDownIcon, UploadIcon } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type * as React from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -7,7 +7,9 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { ProviderLogo } from '@/components/messaging/ProviderLogo'
 import { NumberBadge, numberLabel, WhatsappPanel } from '@/components/messaging/whatsapp'
+import { DetailState } from '@/components/layout/DetailState'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailSection } from '@/components/layout/Rail'
 import { SecretOnce } from '@/components/SecretOnce'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -23,37 +25,29 @@ import {
   type ProviderRole,
 } from '@/lib/api'
 import { FLOOR_DOCS } from '@/lib/floor'
+import { usePaneCrumb } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
 import { CHANNELS, isKind, KINDS, kindsOf, newSigningSecret, type Setting } from '@/lib/providers'
 import { keys, useAddProvider, useMessaging, useRemoveProvider, useUpdateProvider, useWhatsappNumber } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 
-function Back({ slug }: { slug: string }) {
-  return (
-    <Link to={paths.providers(slug)} className="inline-flex items-center gap-1.5 self-start text-[14px] font-medium no-underline">
-      <ArrowLeftIcon className="size-3.5" aria-hidden="true" />
-      Providers
-    </Link>
-  )
-}
-
 /** Messages › Providers › Add: every service, by channel. */
 export function ProviderNew() {
   const slug = useProjectSlug() ?? ''
   const [params] = useSearchParams()
+  usePaneCrumb('Add a provider')
   const only = params.get('channel')
   const channels = CHANNELS.filter((c) => !only || c.channel === only)
   return (
     <>
-      <Back slug={slug} />
       <PageHeader
         title="Add a provider"
         description="Choose the service this project sends through. You'll give its settings next; keys are kept encrypted and never shown again."
       />
       {channels.map((c) => (
         <section key={c.channel} aria-labelledby={`pn-${c.channel}`} className="flex flex-col gap-3">
-          <h2 id={`pn-${c.channel}`} className="m-0 text-[13px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
+          <h2 id={`pn-${c.channel}`} className="m-0 text-[14px] font-medium text-heading">
             {c.title}
           </h2>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
@@ -177,6 +171,7 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
   const spec = KINDS[kind]
   const whatsapp = kind === 'whatsapp_cloud'
   // A WhatsApp number's state at Meta, refreshed while its page is open.
+  usePaneCrumb(editing?.name ?? `Add ${spec.label}`)
   const live = useWhatsappNumber(slug, editing?.id ?? '', whatsapp && !!editing)
   const number = live.data ?? editing?.whatsapp ?? undefined
   const [advanced, setAdvanced] = useState(false)
@@ -245,7 +240,6 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
   if (added) {
     return (
       <>
-        <Back slug={slug} />
         <PageHeader title={`${added.name} is added`} leading={<ProviderLogo kind={kind} host={values.host} name={added.name} size="lg" />} />
         <Card className="max-w-[680px]">
           <CardHeader>
@@ -268,7 +262,6 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
 
   return (
     <>
-      <Back slug={slug} />
       <PageHeader
         title={title}
         leading={<ProviderLogo kind={kind} host={values.host} name={editing?.name} size="lg" />}
@@ -286,12 +279,12 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
           )
         }
       />
-      <div className="@container flex flex-wrap items-start gap-5">
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
           {editing && number ? <WhatsappPanel slug={slug} p={editing} n={number} /> : null}
           <form onSubmit={submit} noValidate className="flex min-w-0 flex-col gap-4">
             <Card>
-              <CardContent className="flex flex-col gap-5 px-6 py-5">
+              <CardContent className="flex flex-col gap-5 p-5">
                 <Section title="Details">
                   <Field label="Name" htmlFor="pf-name" hint="How it shows here and in the message log.">
                     <Input id="pf-name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
@@ -395,48 +388,49 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
           </form>
         </div>
 
-        <aside aria-label="Where these come from" className={cn(
-            'flex min-w-0 flex-[1_1_280px] flex-col gap-4 @min-[860px]:sticky @min-[860px]:top-4',
-            !editing && '@max-[859px]:order-first',
-          )}>
-          <Card>
-            <CardHeader>
-              <CardTitle>Before you start</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ol className="m-0 flex list-none flex-col gap-3 p-0 text-[14px] text-foreground">
+        <aside aria-label="About this provider" className="rail">
+          {/* Where each setting comes from; once it's connected, only what's still to do matters. */}
+          {!editing || (number && number.status === 'pending') ? (
+            <RailSection title="Before you start">
+              <ol className="m-0 flex list-none flex-col gap-3 p-0 text-[14px]">
                 {spec.steps.map((s, i) => (
                   <li key={i} className="flex gap-3">
-                    <span className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-full bg-muted text-[12px] font-medium text-heading">
-                      {i + 1}
-                    </span>
-                    <span>{s}</span>
+                    <span className="mt-px inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[12px] font-medium text-heading">{i + 1}</span>
+                    <span className="min-w-0 [overflow-wrap:anywhere] text-muted-foreground">{s}</span>
                   </li>
                 ))}
               </ol>
-            </CardContent>
-          </Card>
-          {spec.risk ? <Alert tone="warning">{spec.risk}</Alert> : null}
-          {whatsapp ? (
-            <p className="m-0 rounded-2xl border border-border bg-card px-4 py-3.5 text-[14px] text-subtle">
-              The token and app secret are encrypted with Floor&apos;s master key and never shown again. Replies to the number
-              show in the message log and reach the product as <span className="font-mono">message.received</span> webhooks.{' '}
-              <a href={`${FLOOR_DOCS}/services/messages#whatsapp-numbers`} target="_blank" rel="noopener" className="font-medium">
-                Setting up a number
-              </a>
+            </RailSection>
+          ) : null}
+          {spec.risk ? (
+            <RailSection title="Good to know">
+              <p className="m-0 text-muted-foreground">{spec.risk}</p>
+            </RailSection>
+          ) : null}
+          <RailSection title="Keys">
+            <p className="m-0 text-muted-foreground">
+              Encrypted with Floor&apos;s master key and never shown again, here or through the API.
+              {editing ? '' : " Once it's saved, send a test to check it works."}
             </p>
-          ) : (
-            <div className="flex gap-3 rounded-2xl border border-border bg-card px-4 py-3.5 text-[14px] text-subtle">
-              <LockIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span>
-                Keys are encrypted with Floor&apos;s master key and never shown again, here or through the API. Once it&apos;s saved,
-                send a test to check it works.{' '}
-                <a href={`${FLOOR_DOCS}/services/messages`} target="_blank" rel="noopener" className="font-medium">
-                  How sending works
-                </a>
-              </span>
-            </div>
-          )}
+          </RailSection>
+          {whatsapp ? (
+            <RailSection title="Replies">
+              <p className="m-0 text-muted-foreground">
+                They show in the message log and reach your backend as <span className="font-mono text-[13px]">message.received</span> webhooks.
+              </p>
+            </RailSection>
+          ) : null}
+          <RailSection title="Read more">
+            <a
+              href={`${FLOOR_DOCS}/services/messages${whatsapp ? '#whatsapp-numbers' : ''}`}
+              target="_blank"
+              rel="noopener"
+              className="flex items-center gap-2 text-ink no-underline hover:underline"
+            >
+              <BookOpenIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+              {whatsapp ? 'Setting up a number' : 'How sending works'}
+            </a>
+          </RailSection>
         </aside>
       </div>
       {editing && whatsapp ? (
@@ -462,23 +456,16 @@ export function ProviderForm() {
   const { kind, id } = useParams()
   const q = useMessaging(slug)
   const editing = id ? q.data?.providers.find((p) => p.id === id) : undefined
-  if (q.error) return <Alert tone="danger">{errorMessage(q.error)}</Alert>
-  if (!q.data) return <p className="text-muted-foreground">Loading…</p>
+  if (!q.data) return <DetailState error={q.error} what="provider" back={{ to: paths.providers(slug), label: 'Back to Providers' }} />
   if (id && !editing) {
     return (
-      <>
-        <Back slug={slug} />
-        <p className="m-0 text-subtle">That provider isn&apos;t here any more.</p>
-      </>
+      <DetailState error={new Error("It isn't here any more.")} what="provider" back={{ to: paths.providers(slug), label: 'Back to Providers' }} />
     )
   }
   const k = editing?.kind ?? (isKind(kind) ? kind : undefined)
   if (!k) {
     return (
-      <>
-        <Back slug={slug} />
-        <p className="m-0 text-subtle">Floor doesn&apos;t know that service.</p>
-      </>
+      <DetailState error={new Error("Floor doesn't send through that service.")} what="provider" back={{ to: paths.providerNew(slug), label: 'Choose another' }} />
     )
   }
   return <Form key={editing?.id ?? k} slug={slug} kind={k} editing={editing} providers={q.data.providers} />

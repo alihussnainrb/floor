@@ -24,9 +24,14 @@ fn app(db: PgPool) -> Router {
         AdminToken::new(ADMIN),
         secrets.clone(),
         "http://floor.test",
-    );
+    )
+    .hosted(true);
     let core = CoreState { db, secrets };
     floor_core::http::router(core)
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -323,6 +328,36 @@ async fn first_super_user_signs_in_with_a_second_factor(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    // It sees who asked for early access, and can't let anyone in or open sign-ups.
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        "/admin/early-access/requests",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for (method, uri) in [
+        (
+            Method::POST,
+            format!(
+                "/admin/early-access/requests/{}/approve",
+                uuid::Uuid::now_v7()
+            ),
+        ),
+        (Method::PUT, "/admin/early-access/mode".to_owned()),
+    ] {
+        let (status, body) = call(
+            &app,
+            method,
+            &uri,
+            Some(&token),
+            Some(json!({ "mode": "open" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {body}");
+    }
 
     // Adding and disabling another, from a session with a fresh second factor.
     let (status, sara) = call(

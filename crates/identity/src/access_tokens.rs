@@ -88,6 +88,11 @@ impl Area {
     /// here is `Platform`.
     pub fn of_path(path: &str) -> (Area, Option<&str>) {
         let path = path.strip_prefix("/v1").unwrap_or(path);
+        // `/admin/logs` is Floor's own logs: the same part of Floor as a project's.
+        let path = path
+            .strip_prefix("/admin")
+            .filter(|p| p.starts_with('/'))
+            .unwrap_or(path);
         let mut segments = path.trim_start_matches('/').split('/');
         let first = segments.next().unwrap_or_default();
         if first == "projects" {
@@ -109,7 +114,7 @@ impl Area {
             | "backends" => Area::Deploys,
             "database" | "databases" | "cache" | "caches" | "kv" | "blobs" | "queues" | "jobs"
             | "cron" | "secrets" | "webhooks" | "webhook-deliveries" | "realtime" | "ingest"
-            | "kv-usage" | "blob-store" | "blob-rules" | "sql" => Area::Data,
+            | "kv-usage" | "kv-prefixes" | "blob-store" | "blob-rules" | "sql" => Area::Data,
             "devices"
             | "fleet"
             | "claim-codes"
@@ -484,7 +489,7 @@ mod tests {
     fn routes_fall_in_areas() {
         let cases = [
             ("/packages/binaries/floor/latest", Area::Packages, None),
-            ("/v1/packages/binaries/floor", Area::Packages, None),
+            ("/v1/admin/packages/binaries/floor", Area::Packages, None),
             ("/v1/projects/sac/bundles", Area::Deploys, Some("sac")),
             (
                 "/v1/projects/sac/database/connection",
@@ -496,12 +501,12 @@ mod tests {
             ("/v1/projects/sac", Area::Platform, Some("sac")),
             ("/v1/projects/sac/roles", Area::Platform, Some("sac")),
             ("/v1/projects", Area::Platform, None),
-            ("/v1/deployments", Area::Deploys, None),
-            ("/v1/devices/abc/revoke", Area::Devices, None),
-            ("/v1/logs", Area::Watch, None),
-            ("/v1/audit/actors", Area::Watch, None),
-            ("/v1/gateway/routes", Area::Platform, None),
-            ("/v1/users", Area::Platform, None),
+            ("/v1/admin/deployments", Area::Deploys, None),
+            ("/v1/admin/devices/abc/revoke", Area::Devices, None),
+            ("/v1/admin/logs", Area::Watch, None),
+            ("/v1/admin/audit/actors", Area::Watch, None),
+            ("/v1/admin/domains/routes", Area::Platform, None),
+            ("/v1/admin/users", Area::Platform, None),
             ("/v1/whatever-comes-next", Area::Platform, None),
         ];
         for (path, area, project) in cases {

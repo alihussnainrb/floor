@@ -44,6 +44,12 @@ pub struct User {
     pub name: Option<String>,
     /// When the token runs out (Unix seconds).
     pub expires_at: i64,
+    /// The active organization's id, the caller's role there, and what it allows.
+    pub org_id: Option<String>,
+    pub org_role: Option<String>,
+    pub org_permissions: Vec<String>,
+    /// They showed that `email` is theirs.
+    pub email_verified: bool,
 }
 ```
 
@@ -457,7 +463,8 @@ pub async fn grant(&self, access: Access) -> Result<Granted>
 ```
 
 Gives one of the project's own users a role, or takes it away (their account stays and their
-sessions end). Someone the project doesn't have yet gets an account and an invite: the answer's
+sessions end). Someone the project doesn't have yet, or who signed up with that email and never
+confirmed it, gets an invite (and their role once they open it): the answer's
 `invite_url` opens the product's own page (its first redirect URL) with `#type=invite&token=…`,
 where they set a password with `auth.acceptInvite`. It works once, so send it to them. It only
 ever touches this project's users; other projects' users and Floor's operators are apart. The role
@@ -840,7 +847,7 @@ Access::remove(email)           // no role in this project any more (their sessi
 
 The answer, `Granted`, has `user_id`, `email`, `role` (in this project, now), `status`
 (`invited` until they set a password, then `active`) and `invite_url` (when the grant invited
-them).
+them). Someone who signed up and hasn't confirmed the email keeps the `role` they had until they do.
 
 ### `DeviceConfig`
 

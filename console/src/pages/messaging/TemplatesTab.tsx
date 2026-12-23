@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, BellIcon, EllipsisIcon, MailIcon, MessageCircleIcon, PlusIcon, SearchIcon, SmartphoneIcon, XIcon } from 'lucide-react'
+import { BellIcon, EllipsisIcon, LayoutTemplateIcon, MailIcon, MessageCircleIcon, PlusIcon, SmartphoneIcon, XIcon } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useEffect, useState } from 'react'
 import { useUnsavedChanges } from '@/lib/unsaved'
@@ -6,9 +6,15 @@ import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { MessagingHeader } from '@/components/messaging/shared'
+import { DetailState } from '@/components/layout/DetailState'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadErrorCard } from '@/components/layout/LoadError'
+import { PageHeader } from '@/components/layout/PageHeader'
+import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
@@ -25,7 +31,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Field, Input, Textarea } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
   type Channel,
@@ -230,71 +238,78 @@ function LanguageEditor({
   const rtl = ur ? { lang: 'ur', dir: 'rtl' as const } : {}
   const urduText = ur ? 'font-urdu text-[15px] leading-[2.1]' : ''
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-medium text-heading">
+    <Card aria-labelledby={`tpl-${code}`} className="gap-0 overflow-hidden p-0">
+      <CardHeader className="border-b border-divider">
+        <CardTitle id={`tpl-${code}`}>
           {label}{' '}
           {ur ? (
             <span lang="ur" className="font-urdu font-normal">
               اردو
             </span>
           ) : null}
-        </span>
+        </CardTitle>
         {canRemove ? (
-          <Button variant="ghost" size="sm" onClick={onRemove}>
-            Remove {label}
+          <Button variant="ghost" size="sm" aria-label={`Remove the ${label} version`} onClick={onRemove}>
+            Remove
           </Button>
         ) : null}
+      </CardHeader>
+      <div className="grid gap-x-8 gap-y-5 p-4 @min-[680px]/pane:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-3">
+          {email || pushed ? (
+            <Field label={pushed ? 'Title' : 'Subject'} htmlFor={`tpl-${code}-subject`}>
+              <Input
+                id={`tpl-${code}-subject`}
+                {...rtl}
+                value={c.subject ?? ''}
+                onChange={(e) => onChange({ ...c, subject: e.target.value })}
+                className={urduText}
+              />
+            </Field>
+          ) : null}
+          <Field label="Text" htmlFor={`tpl-${code}-text`}>
+            <Textarea
+              id={`tpl-${code}-text`}
+              {...rtl}
+              rows={email ? 8 : 4}
+              value={c.text}
+              onChange={(e) => onChange({ ...c, text: e.target.value })}
+              className={cn('font-sans text-[14px]', urduText)}
+            />
+          </Field>
+          {!email ? null : html ? (
+            <Field label="HTML version" htmlFor={`tpl-${code}-html`} hint="Variables are HTML-escaped here.">
+              <Textarea
+                id={`tpl-${code}-html`}
+                rows={4}
+                value={c.html ?? ''}
+                onChange={(e) => onChange({ ...c, html: e.target.value || null })}
+              />
+            </Field>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setHtml(true)}
+              className="cursor-pointer self-start border-0 bg-transparent p-0 text-[13.5px] text-muted-foreground hover:text-ink"
+            >
+              Add an HTML version
+            </button>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-col gap-2">
+          <span className="text-[13px] text-muted-foreground">With the samples below</span>
+          {email ? (
+            <EmailPreview c={c} lang={code} vars={vars} />
+          ) : pushed ? (
+            <PushPreview c={c} lang={code} vars={vars} />
+          ) : channel === 'whatsapp' ? (
+            <WhatsappPreview c={c} lang={code} vars={vars} />
+          ) : (
+            <SmsPreview c={c} lang={code} vars={vars} />
+          )}
+        </div>
       </div>
-      {email || pushed ? (
-        <Field label={pushed ? 'Title' : 'Subject'} htmlFor={`tpl-${code}-subject`}>
-          <Input
-            id={`tpl-${code}-subject`}
-            {...rtl}
-            value={c.subject ?? ''}
-            onChange={(e) => onChange({ ...c, subject: e.target.value })}
-            className={urduText}
-          />
-        </Field>
-      ) : null}
-      <Field label="Text" htmlFor={`tpl-${code}-text`}>
-        <Textarea
-          id={`tpl-${code}-text`}
-          {...rtl}
-          rows={5}
-          value={c.text}
-          onChange={(e) => onChange({ ...c, text: e.target.value })}
-          className={cn('font-sans text-[14px]', urduText)}
-        />
-      </Field>
-      {!email ? null : html ? (
-        <Field label="HTML version" htmlFor={`tpl-${code}-html`} hint="Variables are HTML-escaped here.">
-          <Textarea
-            id={`tpl-${code}-html`}
-            rows={4}
-            value={c.html ?? ''}
-            onChange={(e) => onChange({ ...c, html: e.target.value || null })}
-          />
-        </Field>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setHtml(true)}
-          className="cursor-pointer self-start border-0 bg-transparent p-0 text-[14px] font-medium text-brand hover:text-primary-hover"
-        >
-          Add an HTML version
-        </button>
-      )}
-      {email ? (
-        <EmailPreview c={c} lang={code} vars={vars} />
-      ) : pushed ? (
-        <PushPreview c={c} lang={code} vars={vars} />
-      ) : channel === 'whatsapp' ? (
-        <WhatsappPreview c={c} lang={code} vars={vars} />
-      ) : (
-        <SmsPreview c={c} lang={code} vars={vars} />
-      )}
-    </div>
+    </Card>
   )
 }
 
@@ -311,78 +326,62 @@ function VariablesEditor({
   const set = (i: number, patch: Partial<TemplateVariable>) =>
     onChange(value.map((v, j) => (j === i ? { ...v, ...patch } : v)))
   return (
-    <div className="flex flex-col gap-2">
-      <h3 className="m-0 text-[14px] font-medium">Variables</h3>
+    <Card aria-labelledby="tpl-vars" className="gap-0 overflow-hidden p-0">
+      <CardHeader className="border-b border-divider">
+        <CardTitle id="tpl-vars">Variables</CardTitle>
+        <Button variant="secondary" size="sm" onClick={() => onChange([...value, { name: '', required: true, sample: '' }])}>
+          <PlusIcon className="size-4" />
+          Add a variable
+        </Button>
+      </CardHeader>
+      {missing.length ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-divider px-4 py-3 text-[14px]">
+          <span className="text-warning">
+            Used in the text but not listed: <span className="font-mono text-[13px]">{missing.join(', ')}</span>
+          </span>
+          <Button variant="secondary" size="sm" onClick={() => onChange([...value, ...missing.map((name) => ({ name, required: true, sample: '' }))])}>
+            Add {missing.length === 1 ? 'it' : 'them'}
+          </Button>
+        </div>
+      ) : null}
       {value.length ? (
-        <div className="flex flex-col gap-2">
+        <ul className="m-0 list-none p-0">
           {value.map((v, i) => (
-            <div key={i} className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] items-end gap-2 rounded-lg border border-divider p-2.5 sm:border-0 sm:p-0">
-              <Field label={i === 0 ? 'Name' : ''} htmlFor={`var-${i}-name`}>
+            <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-divider py-2 pr-2 pl-4 [&:not(:last-child)]:border-b">
+              <div className="grid min-w-0 flex-[1_1_300px] grid-cols-2 gap-2">
                 <Input
-                  id={`var-${i}-name`}
                   aria-label="Variable name"
+                  placeholder="Name, like device"
                   value={v.name}
                   onChange={(e) => set(i, { name: e.target.value.trim() })}
-                  className="font-mono"
+                  className="h-9 font-mono text-[13px]"
                 />
-              </Field>
-              <Field label={i === 0 ? 'Sample' : ''} htmlFor={`var-${i}-sample`}>
                 <Input
-                  id={`var-${i}-sample`}
-                  aria-label="Sample value"
+                  aria-label={`Sample value of ${v.name || 'this variable'}`}
+                  placeholder="A sample"
                   value={v.sample}
                   onChange={(e) => set(i, { sample: e.target.value })}
+                  className="h-9"
                 />
-              </Field>
-              <div className="flex min-h-10 items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id={`var-${i}-required`}
-                    checked={v.required}
-                    onCheckedChange={(on) => set(i, { required: on === true })}
-                  />
-                  <label htmlFor={`var-${i}-required`} className="cursor-pointer text-[14px]">
-                    Required
-                  </label>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Remove ${v.name || 'variable'}`}
-                  onClick={() => onChange(value.filter((_, j) => j !== i))}
-                >
-                  <XIcon className="size-4" />
-                </Button>
               </div>
-            </div>
+              <div className="flex items-center gap-2 max-md:flex-1">
+                <Checkbox id={`var-${i}-required`} checked={v.required} onCheckedChange={(on) => set(i, { required: on === true })} />
+                <label htmlFor={`var-${i}-required`} className="cursor-pointer text-[13.5px] text-muted-foreground">
+                  Required
+                </label>
+              </div>
+              <Button variant="ghost" size="icon" aria-label={`Remove ${v.name || 'this variable'}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+                <XIcon className="size-4" />
+              </Button>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : (
-        <p className="m-0 text-[14px] text-subtle">No variables. Mark them in the text as {'{{name}}'}.</p>
+        <p className="m-0 px-4 py-4 text-[14px] text-subtle">
+          None. Mark one in the text as <span className="font-mono text-[13px]">{'{{name}}'}</span>, and your backend fills it in.
+        </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => onChange([...value, { name: '', required: true, sample: '' }])}
-        >
-          <PlusIcon className="size-4" />
-          Add variable
-        </Button>
-        {missing.length ? (
-          <span className="text-[14px] text-warning">
-            Used in the text but not listed: <span className="font-mono">{missing.join(', ')}</span>{' '}
-            <button
-              type="button"
-              onClick={() => onChange([...value, ...missing.map((name) => ({ name, required: true, sample: '' }))])}
-              className="cursor-pointer border-0 bg-transparent p-0 font-medium text-brand hover:text-primary-hover"
-            >
-              Add them
-            </button>
-          </span>
-        ) : null}
-      </div>
-    </div>
+    </Card>
   )
 }
 
@@ -437,16 +436,10 @@ function TestDialog({ t, open, onOpenChange }: { t: MessageTemplate; open: boole
   )
 }
 
-function TemplateEditor({
-  t,
-  onDirtyChange,
-}: {
-  t: MessageTemplate
-  onDirtyChange: (dirty: boolean) => void
-}) {
+function TemplateEditor({ t }: { t: MessageTemplate }) {
+  const navigate = useNavigate()
   const put = usePutTemplate()
   const remove = useDeleteTemplate()
-  const scoped = useProjectSlug()
   // The version the draft started from: a save by someone else doesn't throw the draft away.
   const [base, setBase] = useState<MessageTemplate>(t)
   const [draft, setDraft] = useState<Draft>(() => draftOf(t))
@@ -461,7 +454,6 @@ function TemplateEditor({
       setDraft(draftOf(t))
     }
   }, [newer, changed, t])
-  useEffect(() => onDirtyChange(changed), [changed, onDirtyChange])
   useUnsavedChanges(changed, 'Template edits')
   const vars = samples(draft.variables)
   const detected = markers(...Object.values(draft.content).flatMap((c) => [c.subject, c.text, c.html]))
@@ -473,95 +465,71 @@ function TemplateEditor({
     else delete content[code]
     setDraft({ ...draft, content })
   }
-  const example = {
-    channel: t.channel,
-    to: t.channel === 'email' ? 'crew@example.com' : recipient(t.channel).placeholder,
-    template: t.name,
-    ...(langs.length > 1 ? { lang: 'ur' } : {}),
-    vars,
-  }
+  const first = draft.variables.find((v) => v.name)
 
   return (
-    <section
-      aria-labelledby="mt-title"
-      className="flex min-w-0 flex-[999_1_640px] flex-col gap-4 rounded-xl border border-border bg-card px-5 py-[18px]"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="mt-title" className="m-0 font-mono text-lg font-medium break-all">
-            {t.name}
-          </h2>
-          <div className="text-[14px] text-muted-foreground">
-            {scoped ? channelName(t.channel) : `${t.project} · ${channelName(t.channel).toLowerCase()}`} · sent {t.sent_today} today · v{t.version}, edited {formatDate(t.updated_at)} by {t.updated_by}
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="secondary"
-            onClick={() => setTesting(true)}
-            disabled={changed}
-            aria-describedby={changed ? 'mt-test-why' : undefined}
-          >
-            Send test
-          </Button>
-          <Button
-            disabled={!changed || put.isPending}
-            onClick={() => {
-              const sent = draft
-              put.mutate(
-                { slug: t.project, name: t.name, body: sent },
-                {
-                  // What the server keeps may differ in shape from the draft (defaults filled
-                  // in): the draft follows it, or the template would stay "changed". Edits
-                  // typed while it saved are kept, still to save.
-                  onSuccess: (saved) => {
-                    setBase(saved as MessageTemplate)
-                    setDraft((now) =>
-                      JSON.stringify(now) === JSON.stringify(sent) ? draftOf(saved as MessageTemplate) : now,
-                    )
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={t.name}
+        description={changed ? 'Not saved yet. A test sends the saved version.' : `${channelName(t.channel)} · version ${t.version}`}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setTesting(true)} disabled={changed}>
+              Send a test
+            </Button>
+            <Button
+              disabled={!changed || put.isPending}
+              onClick={() => {
+                const sent = draft
+                put.mutate(
+                  { slug: t.project, name: t.name, body: sent },
+                  {
+                    // What the server keeps may differ in shape from the draft (defaults filled
+                    // in): the draft follows it, or the template would stay "changed". Edits
+                    // typed while it saved are kept, still to save.
+                    onSuccess: (saved) => {
+                      setBase(saved as MessageTemplate)
+                      setDraft((now) => (JSON.stringify(now) === JSON.stringify(sent) ? draftOf(saved as MessageTemplate) : now))
+                    },
                   },
-                },
-              )
-            }}
-          >
-            {put.isPending ? 'Saving…' : `Save as v${t.version + 1}`}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Template actions">
-                <EllipsisIcon className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {changed ? (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setBase(t)
-                    setDraft(draftOf(t))
-                  }}
-                >
-                  Discard changes
+                )
+              }}
+            >
+              {put.isPending ? 'Saving…' : 'Save'}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="More for this template">
+                  <EllipsisIcon className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {changed ? (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setBase(t)
+                      setDraft(draftOf(t))
+                    }}
+                  >
+                    Discard changes
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem tone="danger" onSelect={() => setDeleting(true)}>
+                  Delete template
                 </DropdownMenuItem>
-              ) : null}
-              <DropdownMenuItem tone="danger" onSelect={() => setDeleting(true)}>
-                Delete template
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
-
-      {changed ? (
-        <p id="mt-test-why" className="-mt-2 m-0 text-right text-[14px] text-muted-foreground">
-          Save first: a test sends the saved version.
-        </p>
-      ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
       {newer && changed ? (
         <Alert tone="warning">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="m-0">
-              <strong>v{t.version} was saved by {t.updated_by}</strong> while you edited v{base.version}. Saving
-              yours replaces it.
+              <strong>
+                {t.updated_by} saved version {t.version}
+              </strong>{' '}
+              while you edited version {base.version}. Saving yours replaces it.
             </p>
             <Button
               size="sm"
@@ -571,74 +539,90 @@ function TemplateEditor({
                 setDraft(draftOf(t))
               }}
             >
-              Load v{t.version}
+              Load version {t.version}
             </Button>
           </div>
         </Alert>
       ) : null}
+      {put.error ? <Alert tone="danger">{errorMessage(put.error)}</Alert> : null}
 
-      <Field label="Description" htmlFor="tpl-desc">
-        <Input
-          id="tpl-desc"
-          value={draft.description}
-          onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-          placeholder="What this message is for"
-        />
-      </Field>
-
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-4">
-        {langs.map((l) => (
-          <LanguageEditor
-            key={l.code}
-            code={l.code}
-            label={l.label}
-            c={draft.content[l.code]}
-            onChange={(c) => setContent(l.code, c)}
-            onRemove={() => setContent(l.code, null)}
-            canRemove={langs.length > 1}
-            channel={t.channel}
-            vars={vars}
-          />
-        ))}
-      </div>
-      {missingLangs.length ? (
-        <div>
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+          {langs.map((l) => (
+            <LanguageEditor
+              key={l.code}
+              code={l.code}
+              label={l.label}
+              c={draft.content[l.code]}
+              onChange={(c) => setContent(l.code, c)}
+              onRemove={() => setContent(l.code, null)}
+              canRemove={langs.length > 1}
+              channel={t.channel}
+              vars={vars}
+            />
+          ))}
           {missingLangs.map((l) => (
             <Button
               key={l.code}
               variant="secondary"
               size="sm"
+              className="self-start"
               onClick={() => setContent(l.code, t.channel === 'email' ? { subject: '', text: '' } : { text: '' })}
             >
               <PlusIcon className="size-4" />
-              Add {l.label} version
+              Add {l.label}
             </Button>
           ))}
+          <VariablesEditor value={draft.variables} onChange={(variables) => setDraft({ ...draft, variables })} detected={detected} />
         </div>
-      ) : null}
 
-      <VariablesEditor
-        value={draft.variables}
-        onChange={(variables) => setDraft({ ...draft, variables })}
-        detected={detected}
-      />
-
-      {put.error ? <Alert tone="danger">{errorMessage(put.error)}</Alert> : null}
-
-      <code className="rounded-lg bg-navy px-3.5 py-3 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E4E8E4]">
-        {`POST /v1/projects/${t.project}/messages  ${JSON.stringify(example)}`}
-      </code>
+        <aside aria-label="About this template" className="rail">
+          <RailSection title="What it's for">
+            <Input
+              aria-label="What this template is for"
+              value={draft.description}
+              onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+              placeholder="A lamp went dark"
+            />
+          </RailSection>
+          <RailSection title="Send it from your backend">
+            <pre className="m-0 overflow-auto rounded-lg border border-divider bg-inner px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink">
+              {[
+                'cx.notify(',
+                `  Notification::${t.channel}(&to)`,
+                `    .template("${t.name}")`,
+                first ? `    .var("${first.name}", …)` : null,
+                langs.length > 1 ? '    .lang("ur"),' : '    ,',
+                ').await?;',
+              ]
+                .filter((l) => l !== null)
+                .join('\n')
+                .replace('\n    ,', ',')}
+            </pre>
+          </RailSection>
+          <RailSection title="About" link={{ to: paths.messageLog(t.project), label: 'Message log' }}>
+            <dl className="m-0">
+              <RailRow label="Sent today">{t.sent_today.toLocaleString('en-GB')}</RailRow>
+              <RailRow label="Edited">{formatDate(t.updated_at)}</RailRow>
+              <RailRow label="By">{t.updated_by}</RailRow>
+            </dl>
+          </RailSection>
+        </aside>
+      </div>
 
       <TestDialog key={`${t.id}-test`} t={t} open={testing} onOpenChange={setTesting} />
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}
         title={`Delete ${t.name}?`}
-        description={<>Products sending with this template get an error until it exists again. Sent messages stay in the log.</>}
+        description={<>Anything sending with this template gets an error until it exists again. Sent messages stay in the log.</>}
         confirmLabel="Delete template"
-        onConfirm={() => remove.mutateAsync({ slug: t.project, name: t.name })}
+        onConfirm={async () => {
+          await remove.mutateAsync({ slug: t.project, name: t.name })
+          navigate(paths.templates(t.project))
+        }}
       />
-    </section>
+    </div>
   )
 }
 
@@ -805,33 +789,39 @@ export function TemplatesTab() {
           </>
         }
         actions={
-          <Button onClick={openCreate}>
-            <PlusIcon className="size-4" />
-            New template
-          </Button>
+          templates.isSuccess && all.length === 0 ? null : (
+            <Button onClick={openCreate}>
+              <PlusIcon className="size-4" />
+              New template
+            </Button>
+          )
         }
       />
-      {templates.error ? <Alert tone="danger">{errorMessage(templates.error)}</Alert> : null}
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
-          {templates.isSuccess && all.length === 0 ? (
-            <Card className="flex flex-col items-start gap-3 px-6 py-8">
-              <h2 className="m-0 text-base font-medium">No templates yet</h2>
-              <p className="m-0 max-w-[560px] text-subtle">
-                A template keeps a message&apos;s wording in Floor, in English and Urdu, so your backend only sends its name and the values.
-              </p>
-              <Button onClick={openCreate}>
-                <PlusIcon className="size-4" />
-                New template
-              </Button>
+          {templates.isPending ? (
+            <Card className="gap-0 overflow-hidden p-0">
+              <SkeletonRows rows={6} />
             </Card>
+          ) : templates.isLoadingError ? (
+            <LoadErrorCard error={templates.error} what="the templates" />
+          ) : all.length === 0 ? (
+            <EmptyState
+              icon={LayoutTemplateIcon}
+              title="No templates yet"
+              action={
+                <Button onClick={openCreate}>
+                  <PlusIcon className="size-4" />
+                  New template
+                </Button>
+              }
+            >
+              A template keeps a message&apos;s wording in Floor, in English and Urdu, so your backend only sends its name and the values.
+            </EmptyState>
           ) : all.length ? (
             <Card className="gap-0 overflow-hidden p-0">
-              <div className="flex flex-wrap items-center gap-3 border-b border-divider px-5 py-3">
-                <div className="relative min-w-[200px] flex-1">
-                  <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
-                  <Input aria-label="Find a template" className="pl-9" placeholder="Find a template" value={query} onChange={(e) => setQuery(e.target.value)} />
-                </div>
+              <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-3">
+                <SearchInput aria-label="Find a template" placeholder="Find a template" value={query} onChange={(e) => setQuery(e.target.value)} />
                 {channels.length > 1 ? (
                   <ToggleGroup
                     type="single"
@@ -849,79 +839,77 @@ export function TemplatesTab() {
                     ))}
                   </ToggleGroup>
                 ) : null}
-                <span className="text-[13px] text-faint tabular-nums">
+                <span className="ml-auto text-[13px] text-muted-foreground tabular-nums">
                   {list.length} {list.length === 1 ? 'template' : 'templates'}
                 </span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-[14px]">
-                  <thead>
-                    <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
-                      <th className="w-[44%] px-5 py-2.5 font-normal">Template</th>
-                      <th className="px-3 py-2.5 font-normal">Channel</th>
-                      <th className="px-3 py-2.5 font-normal">Languages</th>
-                      <th className="px-3 py-2.5 text-right font-normal">Sent today</th>
-                      <th className="px-5 py-2.5 text-right font-normal">Changed</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map((t) => {
-                      const Icon = CHANNEL_ICONS[t.channel]
-                      return (
-                        <tr
-                          key={t.id}
-                          className="cursor-pointer border-divider hover:bg-active [&:not(:last-child)]:border-b"
-                          onClick={() => navigate(paths.template(slug, t.name))}
-                        >
-                          <td className="max-w-0 px-5 py-3">
-                            <Link to={paths.template(slug, t.name)} className="block font-mono text-[13.5px] text-heading no-underline" onClick={(e) => e.stopPropagation()}>
-                              {t.name}
-                            </Link>
-                            <span className="block truncate text-[13px] text-muted-foreground">{firstLine(t)}</span>
-                          </td>
-                          <td className="px-3 py-3 whitespace-nowrap">
-                            <span className="flex items-center gap-2 text-ink">
-                              <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-                              {channelName(t.channel)}
+              <Table stackBelow={640} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-[44%]">Template</TableHead>
+                    <TableHead>Channel</TableHead>
+                    <TableHead>Languages</TableHead>
+                    <TableHead className="text-right">Sent today</TableHead>
+                    <TableHead className="text-right">Changed</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {list.map((t) => {
+                    const Icon = CHANNEL_ICONS[t.channel]
+                    return (
+                      <TableRow
+                        key={t.id}
+                        className="cursor-pointer"
+                        onClick={() => navigate(paths.template(slug, t.name))}
+                      >
+                        <TableCell className="max-w-0">
+                          <Link to={paths.template(slug, t.name)} className="block font-mono text-[13.5px] text-heading no-underline" onClick={(e) => e.stopPropagation()}>
+                            {t.name}
+                          </Link>
+                          <span className="block truncate text-[13px] text-muted-foreground">{firstLine(t)}</span>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <span className="flex items-center gap-2 text-ink">
+                            <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+                            {channelName(t.channel)}
+                          </span>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-ink">
+                          {Object.keys(t.content).map((l, i) => (
+                            <span key={l}>
+                              {i ? ', ' : ''}
+                              {l === 'ur' ? (
+                                <span lang="ur" className="font-urdu">
+                                  اردو
+                                </span>
+                              ) : l === 'en' ? (
+                                'English'
+                              ) : (
+                                l
+                              )}
                             </span>
-                          </td>
-                          <td className="px-3 py-3 whitespace-nowrap text-ink">
-                            {Object.keys(t.content).map((l, i) => (
-                              <span key={l}>
-                                {i ? ', ' : ''}
-                                {l === 'ur' ? (
-                                  <span lang="ur" className="font-urdu">
-                                    اردو
-                                  </span>
-                                ) : l === 'en' ? (
-                                  'English'
-                                ) : (
-                                  l
-                                )}
-                              </span>
-                            ))}
-                          </td>
-                          <td className="px-3 py-3 text-right text-ink tabular-nums">{t.sent_today.toLocaleString()}</td>
-                          <td className="px-5 py-3 text-right whitespace-nowrap text-muted-foreground tabular-nums">
-                            v{t.version} · {formatAgo(t.updated_at)}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                    {list.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="px-5 py-4 text-[13.5px] text-subtle">
-                          No template matches.
-                        </td>
-                      </tr>
-                    ) : null}
-                  </tbody>
-                </table>
-              </div>
+                          ))}
+                        </TableCell>
+                        <TableCell data-suffix="today" className="text-right tabular-nums">{t.sent_today.toLocaleString('en-GB')}</TableCell>
+                        <TableCell className="text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                          v{t.version} · {formatAgo(t.updated_at)}
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                  {list.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="px-4 py-4 text-[13.5px] text-subtle">
+                        No template matches.
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
+                </TableBody>
+              </Table>
             </Card>
           ) : null}
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Send one from your backend</h3>
             <pre className="m-0 overflow-auto rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink">
@@ -958,15 +946,12 @@ export function TemplatePage() {
   const templates = useTemplates(scoped)
   usePaneCrumb(name)
   const t = (templates.data ?? []).find((x) => x.project === slug && x.name === name)
+  if (t) return <TemplateEditor key={t.id} t={t} />
   return (
-    <div className="flex flex-col gap-4">
-      <Link to={paths.templates(slug)} className="flex items-center gap-1.5 self-start text-[13.5px] text-muted-foreground no-underline hover:text-ink">
-        <ArrowLeftIcon className="size-4" aria-hidden="true" />
-        Templates
-      </Link>
-      {templates.error ? <Alert tone="danger">{errorMessage(templates.error)}</Alert> : null}
-      {templates.isSuccess && !t ? <p className="m-0 text-muted-foreground">There&apos;s no template called {name}.</p> : null}
-      {t ? <TemplateEditor key={t.id} t={t} onDirtyChange={() => undefined} /> : null}
-    </div>
+    <DetailState
+      error={templates.error ?? (templates.isSuccess ? new Error(`There's no template called ${name}.`) : null)}
+      what="template"
+      back={{ to: paths.templates(slug), label: 'Back to Templates' }}
+    />
   )
 }

@@ -44,7 +44,7 @@ Every method is off until the project turns it on, in the console under the proj
 
 **Auth › Keys and URLs** shows what the app needs:
 
-- **The Auth URL,** `https://usefloor.dev/auth/v1/sac`. A product's own hostname answers the same paths too (`https://sac.example.com/auth/v1/sac/…`), so a dashboard deployed on Floor signs in on its own origin.
+- **The Auth URL,** `https://app.usefloor.dev/auth/v1/sac`. A product's own hostname answers the same paths too (`https://sac.example.com/auth/v1/sac/…`), so a dashboard deployed on Floor signs in on its own origin.
 - **The publishable key,** `pk_sac_…`. It is safe in a browser or a phone app: it names the project and opens nothing by itself. Rolling it stops the old one at once.
 - **Redirect URLs:** where links in emails (confirm, reset, invite, magic link) may send people back to. A URL ending in `*` allows anything under it. Anything else is refused. They must be https, except `http://localhost` and `127.0.0.1` for development, or an app's own scheme (`myapp://`).
 
@@ -91,8 +91,10 @@ if (link?.type === 'invite') await auth.acceptInvite({ token: link.token, passwo
 // A magic link or a confirm link has signed them in already: `session`.
 ```
 
+Each link works once. `handleLink` takes a used one out of the address bar, so a reload is safe; if it throws, say so and offer to send another.
+
 - **The session** is kept in `localStorage` (pass `storage` for something else, such as a phone app's store) and followed across tabs. `auth.accessToken()` refreshes it a minute before it runs out.
-- **Refresh tokens rotate.** Each refresh returns a new one, and using an old one again ends the session.
+- **Refresh tokens rotate.** Each refresh returns a new one, and using an old one again ends the session. (Within 30 seconds it gets the same answer again, for two tabs refreshing together or an answer lost on a bad connection.)
 - **`auth.onChange(session => …)`** hears every sign-in, refresh and sign-out; `auth.user()` and `auth.updateUser({ name, password, currentPassword })` read and change the signed-in person.
 - **Signing out:** `auth.signOut()` ends this session; `auth.signOut({ scope: 'all' })` ends every one of theirs.
 - **Refusals** are `FloorError`s: a wrong password is a 401, too many tries a 429, a method that's off a 403.
@@ -111,6 +113,8 @@ if let Some(url) = a.invite_url {
 cx.grant(Access::remove("imran@example.com")).await?;   // no role; their sessions end
 cx.disable_person("imran@example.com").await?;          // can't sign in at all
 ```
+
+Someone who already signed up with the email but never confirmed it gets a link too, and their role once they confirm: anyone can type somebody else's email.
 
 See [`cx.grant`](/docs/reference/cx#cxgrant). If the app has many customers, **organizations** group each one's users. A token carries the organization's slug, and a backend keeps each customer's rows apart with it (`cx.org()`, below).
 
@@ -186,7 +190,7 @@ pub async fn get(cx: Cx) -> Result<Json<Me>> {
 
 | `cx.` | Gives |
 |---|---|
-| `user()` | the caller: `sub` (the user's id, stable; use it as a foreign key), `kind` (`user`, `service` or `device`), `roles`, `org`, `email`, `name`, `expires_at`, and `org_id`, `org_role`, `org_permissions`. A 401 when nobody is signed in |
+| `user()` | the caller: `sub` (the user's id, stable; use it as a foreign key), `kind` (`user`, `service` or `device`), `roles`, `org`, `email`, `name`, `expires_at`, `org_id`, `org_role`, `org_permissions`, and `email_verified`. A 401 when nobody is signed in |
 | `org()` | the caller's organization slug (their active one); a 403 when they aren't in one |
 | `org_id()`, `org_role()`, `org_permissions()` | the active organization's id, the caller's role there and what it allows |
 | `can("gates:open")` | whether the caller's roles allow it, or their role in the active organization does |
@@ -201,9 +205,11 @@ let visits: Vec<Visit> = sqlx::query_as("select … from visits where organizati
     .await?;
 ```
 
+Unless your project confirms emails before the first sign-in, `email` is only what the person typed. Check `email_verified` before you give anything to someone because of their address (a colleague's domain, an address on a list).
+
 ## Service clients
 
-A service client is a program that calls with its own identity: a reporting job, another product's backend, or your backend calling Floor's own HTTP API.
+A service client is a program that calls with its own identity: a reporting job, another product's backend, or your backend calling Floor's own HTTP API. In the console it's a server key, under **Auth → Keys and URLs**.
 
 ```bash
 floor clients create sac sac-reports --name "SAC nightly reports" --kind service   # prints the secret once
@@ -212,7 +218,7 @@ floor clients create sac sac-reports --name "SAC nightly reports" --kind service
 It trades its id and secret for an access token:
 
 ```bash
-curl -X POST https://usefloor.dev/oauth/token -u sac-reports:$SECRET -d grant_type=client_credentials
+curl -X POST https://app.usefloor.dev/oauth/token -u sac-reports:$SECRET -d grant_type=client_credentials
 ```
 
 - **The token** lasts 15 minutes, has `sub: "client:sac-reports"` and `token_use: "service"`, and is for its project only.
@@ -227,8 +233,8 @@ A Floor backend checks tokens for you. A server that isn't one can check them it
 ```ts
 import { verifyToken } from '@usefloor/floor'
 
-const claims = await verifyToken(token, { issuer: 'https://usefloor.dev', project: 'sac' })
-// claims.sub, claims.roles, claims.org, claims.email, claims.token_use
+const claims = await verifyToken(token, { issuer: 'https://app.usefloor.dev', project: 'sac' })
+// claims.sub, claims.roles, claims.org, claims.email, claims.email_verified, claims.token_use
 ```
 
 It checks the signature, issuer, expiry and project, and accepts only people's access tokens unless you pass `uses: ['access', 'service']`.

@@ -10,7 +10,7 @@ use axum::{Extension, Json, Router};
 use floor::api::{
     BackupRun, BackupStatus, BlobObject, BlobPage, BlobRule, BlobStore, Cache, CacheServer,
     CompleteMultipart, Connection, CreateDatabase, CreateMultipart, Database, DatabaseServer,
-    DownloadUrlRequest, IngestRule, KvKey, KvNamespace, KvPage, Multipart, MultipartRef,
+    DownloadUrlRequest, IngestRule, KvKey, KvNamespace, KvPage, KvPrefix, Multipart, MultipartRef,
     PutIngestRule, ReportDrill, RestoreDrill, SignParts, SignedParts, SignedUrl, StartBackup,
     TestIngest, UpdateDatabase, UploadUrlRequest, UploadedPart,
 };
@@ -21,11 +21,23 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::{DataState, backups, blob, caches, databases, ingest, kv};
 
-/// Operator routes; floord wraps them in `require_operator`.
-pub fn operator_router(state: DataState) -> Router {
+/// The servers themselves, across projects: super users only (`/v1/admin`).
+pub fn admin_router(state: DataState) -> Router {
     Router::new()
         .route("/databases", get(database_server))
         .route("/caches", get(cache_server))
+        .route("/backups", get(backup_status).post(start_backup))
+        .route("/backups/drills", post(report_drill))
+        .route("/ingest", get(all_ingest))
+        .route("/kv", get(kv_namespaces))
+        .route("/blobs", get(blob_store))
+        .route("/blobs/scan", post(blob_scan))
+        .with_state(state)
+}
+
+/// Operator routes; floord wraps them in `require_operator`.
+pub fn operator_router(state: DataState) -> Router {
+    Router::new()
         .route(
             "/projects/{slug}/database",
             get(get_database)
@@ -45,12 +57,6 @@ pub fn operator_router(state: DataState) -> Router {
             "/projects/{slug}/cache/rotate-password",
             post(rotate_cache_password),
         )
-        .route("/backups", get(backup_status).post(start_backup))
-        .route("/backups/drills", post(report_drill))
-        .route("/ingest", get(all_ingest))
-        .route("/kv", get(kv_namespaces))
-        .route("/blobs", get(blob_store))
-        .route("/blobs/scan", post(blob_scan))
         .route(
             "/projects/{slug}/blob-rules",
             get(get_blob_rules).put(set_blob_rules),
@@ -60,6 +66,7 @@ pub fn operator_router(state: DataState) -> Router {
         .route("/projects/{slug}/databases", get(project_database_server))
         .route("/projects/{slug}/caches", get(project_cache_server))
         .route("/projects/{slug}/kv-usage", get(project_kv_usage))
+        .route("/projects/{slug}/kv-prefixes", get(project_kv_prefixes))
         .route("/projects/{slug}/blob-store", get(project_blob_store))
         // The console's SQL editor: one statement at a time, as the project's own role.
         .route("/projects/{slug}/sql/run", post(sql_run))
@@ -122,6 +129,13 @@ async fn project_kv_usage(
     let mut all = kv::namespaces(&s).await?;
     all.retain(|n| n.project == slug);
     Ok(Json(all))
+}
+
+async fn project_kv_prefixes(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<KvPrefix>>> {
+    Ok(Json(kv::prefixes(&s, &slug).await?))
 }
 
 async fn project_blob_store(

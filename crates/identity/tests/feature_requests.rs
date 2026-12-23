@@ -24,6 +24,10 @@ fn app(db: PgPool) -> Router {
     .hosted(true);
     let core = CoreState { db, secrets };
     floor_core::http::router(core)
+        .nest(
+            "/admin",
+            floor_identity::http::admin_router(identity.clone()),
+        )
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(
             identity.clone(),
@@ -104,7 +108,14 @@ async fn ask_then_triage(db: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // A super admin sees it (the address normalised) and counts it.
-    let (status, list) = call(&app, Method::GET, "/feature-requests", Some(ADMIN), None).await;
+    let (status, list) = call(
+        &app,
+        Method::GET,
+        "/admin/feature-requests",
+        Some(ADMIN),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(list["new"], 1);
     assert_eq!(list["requests"][0]["email"], "maya@example.com");
@@ -114,7 +125,7 @@ async fn ask_then_triage(db: PgPool) {
     let (status, one) = call(
         &app,
         Method::PATCH,
-        &format!("/feature-requests/{id}"),
+        &format!("/admin/feature-requests/{id}"),
         Some(ADMIN),
         Some(json!({ "status": "planned", "note": "Next release." })),
     )
@@ -125,7 +136,7 @@ async fn ask_then_triage(db: PgPool) {
     let (_, list) = call(
         &app,
         Method::GET,
-        "/feature-requests?status=planned",
+        "/admin/feature-requests?status=planned",
         Some(ADMIN),
         None,
     )
@@ -135,7 +146,7 @@ async fn ask_then_triage(db: PgPool) {
     let (status, _) = call(
         &app,
         Method::PATCH,
-        &format!("/feature-requests/{id}"),
+        &format!("/admin/feature-requests/{id}"),
         Some(ADMIN),
         Some(json!({ "status": "maybe" })),
     )
@@ -146,6 +157,6 @@ async fn ask_then_triage(db: PgPool) {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn only_super_admins_triage(db: PgPool) {
     let app = app(db.clone());
-    let (status, _) = call(&app, Method::GET, "/feature-requests", None, None).await;
+    let (status, _) = call(&app, Method::GET, "/admin/feature-requests", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

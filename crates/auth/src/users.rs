@@ -1,6 +1,6 @@
 //! A project's users: who they are, how they're found, and what an admin can change.
 
-use floor::api::{AuthStats, AuthUser, AuthUserStatus, AuthUsers};
+use floor::api::{AuthStats, AuthUser, AuthUserOrg, AuthUserStatus, AuthUsers};
 use floor_core::{Error, Result};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -21,6 +21,8 @@ pub struct Row {
     pub status: String,
     pub password_hash: Option<String>,
     pub email_confirmed_at: Option<OffsetDateTime>,
+    pub phone_confirmed_at: Option<OffsetDateTime>,
+    pub created_by: String,
     pub failed_attempts: i32,
     pub locked_until: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
@@ -33,11 +35,32 @@ pub struct Row {
 }
 
 pub(crate) const COLUMNS: &str = "id, project_id, email, username, phone, name, org, role, status,
-    password_hash, email_confirmed_at, failed_attempts, locked_until, created_at,
-    last_sign_in_at, last_method, public_metadata, private_metadata, unsafe_metadata,
-    last_org_id";
+    password_hash, email_confirmed_at, phone_confirmed_at, created_by, failed_attempts,
+    locked_until, created_at, last_sign_in_at, last_method, public_metadata, private_metadata,
+    unsafe_metadata, last_org_id";
+
+/// Whether an account holds its phone number. One typed beside an email at sign-up is only a claim
+/// until a code proves it (the unique index on phone numbers says the same).
+const HOLDS_PHONE: &str =
+    "(phone_confirmed_at IS NOT NULL OR email IS NULL OR created_by <> 'sign-up')";
 
 impl Row {
+    /// Someone signed up with this email, and nobody has shown that it's theirs.
+    pub fn claims_email(&self) -> bool {
+        self.email.is_some()
+            && self.email_confirmed_at.is_none()
+            && self.created_by == "sign-up"
+            && self.status == "active"
+    }
+
+    /// `phone` is this account's, but only by its own word ([`HOLDS_PHONE`]).
+    pub fn claims_phone(&self, phone: &str) -> bool {
+        self.phone.as_deref() == Some(phone)
+            && self.phone_confirmed_at.is_none()
+            && self.email.is_some()
+            && self.created_by == "sign-up"
+    }
+
     /// What the backend and the console see: with the private metadata.
     pub fn full(&self) -> AuthUser {
         AuthUser {
@@ -58,6 +81,7 @@ impl Row {
             role: self.role.clone(),
             status: status(&self.status),
             email_confirmed: self.email_confirmed_at.is_some(),
+            phone_confirmed: self.phone_confirmed_at.is_some(),
             has_password: self.password_hash.is_some(),
             created_at: self.created_at,
             last_sign_in_at: self.last_sign_in_at,
@@ -65,6 +89,7 @@ impl Row {
             public_metadata: self.public_metadata.0.clone(),
             unsafe_metadata: self.unsafe_metadata.0.clone(),
             private_metadata: None,
+            orgs: Vec::new(),
         }
     }
 }
@@ -186,12 +211,13 @@ pub async fn by_id(db: &PgPool, project: Uuid, id: Uuid) -> Result<Row> {
     .ok_or_else(|| Error::not_found("no such user"))
 }
 
-/// The user with this email, username or phone in the project.
+/// The user with this email, username or phone in the project. A phone number an account only
+/// claims doesn't find it.
 pub async fn find(db: &PgPool, project: Uuid, column: Ident<'_>) -> Result<Option<Row>> {
     let (col, value) = match column {
-        Ident::Email(v) => ("email", v),
-        Ident::Username(v) => ("username", v),
-        Ident::Phone(v) => ("phone", v),
+        Ident::Email(v) => ("email".to_owned(), v),
+        Ident::Username(v) => ("username".to_owned(), v),
+        Ident::Phone(v) => (format!("{HOLDS_PHONE} AND phone"), v),
     };
     Ok(sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM auth.users WHERE project_id = $1 AND {col} = $2"
@@ -254,7 +280,13 @@ pub async fn insert(db: &PgPool, project: Uuid, n: New) -> Result<Row> {
     .bind(&n.created_by)
     .execute(db)
     .await
-    .map_err(|e| match &e {
+    .map_err(taken)?;
+    by_id(db, project, id).await
+}
+
+/// Someone else has the email, username or phone number.
+fn taken(e: sqlx::Error) -> Error {
+    match &e {
         sqlx::Error::Database(d) if d.is_unique_violation() => {
             let what = match d.constraint() {
                 Some(c) if c.contains("username") => "username",
@@ -264,8 +296,7 @@ pub async fn insert(db: &PgPool, project: Uuid, n: New) -> Result<Row> {
             Error::conflict(format!("someone in this project already has that {what}"))
         }
         _ => e.into(),
-    })?;
-    by_id(db, project, id).await
+    }
 }
 
 /// A page of users, newest first, filtered by status and a search over name, email, username
@@ -288,24 +319,53 @@ pub async fn list(
         )
     });
     let limit = limit.clamp(1, 200);
+    const MATCHES: &str = "project_id = $1
+            AND ($2::text IS NULL OR status = $2)
+            AND ($3::text IS NULL OR name ILIKE $3 OR email ILIKE $3 OR username ILIKE $3 OR phone ILIKE $3)";
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM auth.users WHERE {MATCHES}"
+    )))
+    .bind(project)
+    .bind(status)
+    .bind(&like)
+    .fetch_one(db)
+    .await?;
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM auth.users
-          WHERE project_id = $1
-            AND ($2::text IS NULL OR status = $2)
-            AND ($3::text IS NULL OR name ILIKE $3 OR email ILIKE $3 OR username ILIKE $3 OR phone ILIKE $3)
+          WHERE {MATCHES}
             AND ($4::uuid IS NULL OR id < $4)
           ORDER BY id DESC LIMIT $5"
     )))
     .bind(project)
     .bind(status)
-    .bind(like)
+    .bind(&like)
     .bind(before)
     .bind(limit + 1)
     .fetch_all(db)
     .await?;
     let more = rows.len() as i64 > limit;
-    let users: Vec<AuthUser> = rows.iter().take(limit as usize).map(Row::full).collect();
+    let mut users: Vec<AuthUser> = rows.iter().take(limit as usize).map(Row::full).collect();
+    let ids: Vec<Uuid> = users.iter().map(|u| u.id).collect();
+    let orgs: Vec<(Uuid, Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT m.user_id, o.id, o.slug, o.name, m.role
+           FROM auth.memberships m JOIN auth.orgs o ON o.id = m.org_id
+          WHERE m.user_id = ANY($1) ORDER BY m.created_at",
+    )
+    .bind(&ids)
+    .fetch_all(db)
+    .await?;
+    for (user, id, slug, name, role) in orgs {
+        if let Some(u) = users.iter_mut().find(|u| u.id == user) {
+            u.orgs.push(AuthUserOrg {
+                id,
+                slug,
+                name,
+                role,
+            });
+        }
+    }
     Ok(AuthUsers {
+        total,
         next: more
             .then(|| users.last().map(|u| u.id.to_string()))
             .flatten(),
@@ -345,32 +405,62 @@ pub enum Address {
     Phone,
 }
 
-/// Notes that the person holds `address`: a code or link sent there came back. When that's the
-/// first thing anyone has shown about an account made by signing up, a password on it may be a
-/// stranger's, who signed up with an address that isn't theirs and waits for its owner. So that
-/// password goes, and so do the account's sessions.
-pub async fn confirm(db: &PgPool, project: Uuid, user: Uuid, address: Address) -> Result<Row> {
-    let unproven: Option<bool> = sqlx::query_scalar(
+/// What becomes of a password that was set before the first proof of an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Password {
+    /// The proof came with the password: a sign-up's own confirm link, or a password just chosen.
+    Keep,
+    /// It may be a stranger's.
+    Drop,
+}
+
+/// Notes that the person holds `address`: a code or link sent there came back.
+///
+/// On an account made by signing up, the first proof decides whose it is: the email's, when it has
+/// one. What was there before may be a stranger's, who signed up with an address that isn't theirs
+/// and waits for its owner. So the password goes (unless `password` says whose it is), the
+/// sessions end, and a phone number that was confirmed before the email is only a claim again.
+///
+/// With the email's proof the account also gets what a backend granted the address. The
+/// organization in it is returned, for the caller to put them in ([`crate::orgs::place`]).
+pub async fn confirm(
+    db: &PgPool,
+    project: Uuid,
+    user: Uuid,
+    address: Address,
+    password: Password,
+) -> Result<(Row, Option<String>)> {
+    let done: Option<(bool, bool, Option<String>)> = sqlx::query_as(
         "WITH old AS (
-             SELECT id, password_hash IS NOT NULL AND created_by = 'sign-up'
-                        AND email_confirmed_at IS NULL AND phone_confirmed_at IS NULL AS unproven
+             SELECT id, password_hash IS NOT NULL AS had_password, granted_role, granted_org,
+                    created_by = 'sign-up' AND email_confirmed_at IS NULL
+                        AND CASE WHEN phone_confirmed_at IS NULL THEN $4 ELSE $3 END AS strangers
                FROM auth.users WHERE project_id = $1 AND id = $2 FOR UPDATE)
          UPDATE auth.users u
             SET email_confirmed_at = CASE WHEN $3 THEN coalesce(u.email_confirmed_at, now())
                                           ELSE u.email_confirmed_at END,
-                phone_confirmed_at = CASE WHEN $3 THEN u.phone_confirmed_at
-                                          ELSE coalesce(u.phone_confirmed_at, now()) END,
-                password_hash = CASE WHEN old.unproven THEN NULL ELSE u.password_hash END
+                phone_confirmed_at = CASE WHEN NOT $3 THEN coalesce(u.phone_confirmed_at, now())
+                                          WHEN NOT old.strangers THEN u.phone_confirmed_at END,
+                password_hash = CASE WHEN NOT old.strangers THEN u.password_hash END,
+                role = CASE WHEN $3 THEN coalesce(old.granted_role, u.role) ELSE u.role END,
+                granted_role = CASE WHEN NOT $3 THEN old.granted_role END,
+                granted_org = CASE WHEN NOT $3 THEN old.granted_org END
            FROM old WHERE u.id = old.id
-         RETURNING old.unproven",
+         RETURNING old.strangers, old.strangers AND old.had_password,
+                   CASE WHEN $3 THEN old.granted_org END",
     )
     .bind(project)
     .bind(user)
     .bind(address == Address::Email)
+    .bind(password == Password::Drop)
     .fetch_optional(db)
-    .await?;
-    if unproven == Some(true) {
+    .await
+    .map_err(taken)?;
+    let (strangers, dropped, org) = done.unwrap_or_default();
+    if strangers {
         end_sessions(db, user, None).await?;
+    }
+    if dropped {
         crate::event(
             db,
             project,
@@ -381,7 +471,24 @@ pub async fn confirm(db: &PgPool, project: Uuid, user: Uuid, address: Address) -
         )
         .await;
     }
-    by_id(db, project, user).await
+    Ok((by_id(db, project, user).await?, org))
+}
+
+/// Keeps what a backend gave to an address its account only claims, until it's proven
+/// ([`confirm`]).
+pub async fn grant_when_proven(
+    db: &PgPool,
+    user: Uuid,
+    role: &str,
+    org: Option<&str>,
+) -> Result<()> {
+    sqlx::query("UPDATE auth.users SET granted_role = $2, granted_org = $3 WHERE id = $1")
+        .bind(user)
+        .bind(role)
+        .bind(org)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 /// Ends every session of a user (a password change, a disable).

@@ -29,7 +29,10 @@ export interface AuthUser {
   org?: string | null
   role?: string | null
   status: 'invited' | 'active' | 'disabled'
+  /** They showed the email is theirs, by a code or a link sent there. */
   email_confirmed: boolean
+  /** The same for the phone number: one only typed at sign-up doesn't sign anyone in. */
+  phone_confirmed: boolean
   has_password: boolean
   created_at: string
   last_sign_in_at?: string | null
@@ -163,7 +166,7 @@ function memoryStore(): Store {
 }
 
 export interface FloorAuthOptions {
-  /** Where floord answers, e.g. `https://usefloor.dev`. */
+  /** Where floord answers, e.g. `https://app.usefloor.dev`. */
   url: string
   /** The project's slug, e.g. `sac`. */
   project: string
@@ -180,7 +183,7 @@ export interface FloorAuthOptions {
  * A product's own sign-in, on Floor Auth: the product draws its pages, this does the rest.
  *
  * ```ts
- * const auth = createAuth({ url: 'https://usefloor.dev', project: 'sac', key: 'pk_sac_…' })
+ * const auth = createAuth({ url: 'https://app.usefloor.dev', project: 'sac', key: 'pk_sac_…' })
  * const { methods } = await auth.settings()   // draw only what's on
  * await auth.signInWithPassword({ email, password })
  * await auth.sendCode({ email }); await auth.verifyCode({ email, code })
@@ -196,6 +199,8 @@ export class FloorAuth {
   private readonly margin: number
   private current: AuthSession | null
   private refreshing: Promise<AuthSession | null> | null = null
+  /** A sign-in link being used, shared by calls that overlap. */
+  private opening: { token: string; session: Promise<AuthSession> } | null = null
   private readonly listeners = new Set<AuthChange>()
 
   constructor(o: FloorAuthOptions) {
@@ -299,16 +304,33 @@ export class FloorAuth {
     return this.signedIn(await this.call('POST', '/token', { grant_type: 'password', ...o }))
   }
 
-  /** Sends a code (or a link, as the project chose) to an email or a phone. */
+  /**
+   * Sends a code (or a link, as the project chose) to an email or a phone. Signed in, a code to
+   * the phone number given at sign-up confirms it (`verifyCode`), once the email is confirmed.
+   */
   async sendCode(
     to: { email: string } | { phone: string },
     o: { createUser?: boolean; redirectTo?: string } = {},
   ): Promise<void> {
-    await this.call('POST', '/code', { ...to, create_user: o.createUser ?? false, redirect_to: o.redirectTo })
+    await this.call(
+      'POST',
+      '/code',
+      { ...to, create_user: o.createUser ?? false, redirect_to: o.redirectTo },
+      await this.tokenIfSignedIn(),
+    )
   }
 
   async verifyCode(o: ({ email: string } | { phone: string }) & { code: string }): Promise<AuthSession> {
-    return this.signedIn(await this.call('POST', '/verify', o))
+    return this.signedIn(await this.call('POST', '/verify', o, await this.tokenIfSignedIn()))
+  }
+
+  /** For the calls that work signed out too: a session that can't be refreshed doesn't stop them. */
+  private async tokenIfSignedIn(): Promise<string | undefined> {
+    try {
+      return (await this.accessToken()) ?? undefined
+    } catch {
+      return undefined
+    }
   }
 
   /** A link from an email, read from the URL (`#type=…&token=…`); `null` when there's none. */
@@ -326,14 +348,38 @@ export class FloorAuth {
    * On the page a link opens: a magic link or a confirm link signs in. A reset, an invite or an
    * organization's invitation link is returned for the page to ask for a password
    * (`setPassword`, `acceptInvite`, `acceptOrgInvitation`).
+   *
+   * A link signs in once, so it then leaves the address bar: reloading the page doesn't open it
+   * again. Calls that overlap (React runs effects twice in development) share one answer.
    */
-  async handleLink(url: string = globalThis.location?.href ?? ''): Promise<{ link: AuthLink | null; session: AuthSession | null }> {
-    const link = this.readLink(url)
+  async handleLink(url?: string): Promise<{ link: AuthLink | null; session: AuthSession | null }> {
+    const link = this.readLink(url ?? globalThis.location?.href ?? '')
     if (!link) return { link: null, session: null }
-    if (link.type === 'sign_in' || link.type === 'confirm') {
-      return { link, session: this.signedIn(await this.call('POST', '/verify', { token: link.token })) }
+    if (link.type !== 'sign_in' && link.type !== 'confirm') return { link, session: null }
+    if (this.opening?.token !== link.token) {
+      this.opening = { token: link.token, session: this.open(link.token, url === undefined) }
     }
-    return { link, session: null }
+    return { link, session: await this.opening.session }
+  }
+
+  private async open(token: string, fromPage: boolean): Promise<AuthSession> {
+    try {
+      const session = this.signedIn(await this.call('POST', '/verify', { token }))
+      if (fromPage) this.forgetLink(token)
+      return session
+    } catch (e) {
+      // Floor said no: this link won't work again either. Not reaching Floor leaves it to retry.
+      if (fromPage && e instanceof FloorError) this.forgetLink(token)
+      this.opening = null
+      throw e
+    }
+  }
+
+  /** Takes a link that's been used out of the address bar, unless the page has moved on. */
+  private forgetLink(token: string) {
+    const at = globalThis.location
+    if (!at || this.readLink(at.href)?.token !== token) return
+    globalThis.history?.replaceState(globalThis.history.state, '', at.pathname + at.search)
   }
 
   /** "Forgot password": emails a reset link (the same answer whether or not there's an account). */
@@ -363,23 +409,51 @@ export class FloorAuth {
     return (await this.session())?.access_token ?? null
   }
 
-  /** A new access token now. Refreshes running at once share one call. */
+  /**
+   * A new access token now. Refreshes running at once share one call, in this tab and (where
+   * the browser has Web Locks) in all of them: a tab that waited takes the session another got.
+   */
   refresh(): Promise<AuthSession | null> {
     if (this.refreshing) return this.refreshing
     const s = this.current
     if (!s) return Promise.resolve(null)
-    this.refreshing = (async () => {
-      try {
-        return this.signedIn(await this.call<AuthSession>('POST', '/token', { grant_type: 'refresh_token', refresh_token: s.refresh_token }))
-      } catch (e) {
-        // A refused refresh means signed out; a network failure leaves the session for later.
-        if (e instanceof FloorError && (e.status === 401 || e.status === 403)) this.save(null)
-        throw e
-      } finally {
-        this.refreshing = null
-      }
-    })()
+    type Locks = { request: (name: string, run: () => Promise<AuthSession | null>) => Promise<AuthSession | null> }
+    const locks = (globalThis.navigator as { locks?: Locks } | undefined)?.locks
+    const run = () => this.refreshFrom(s)
+    this.refreshing = (locks ? locks.request(this.storageKey, run) : run()).finally(() => {
+      this.refreshing = null
+    })
     return this.refreshing
+  }
+
+  private async refreshFrom(s: AuthSession): Promise<AuthSession | null> {
+    // What another tab stored since, if it did.
+    const newer = () => {
+      const kept = this.load()
+      return kept && kept.refresh_token !== s.refresh_token ? kept : null
+    }
+    const theirs = newer()
+    if (theirs) return this.take(theirs)
+    try {
+      return this.signedIn(await this.call<AuthSession>('POST', '/token', { grant_type: 'refresh_token', refresh_token: s.refresh_token }))
+    } catch (e) {
+      // A refused refresh means signed out, unless another tab has the session by now. A
+      // network failure leaves it for later, and so does an app still open with a publishable
+      // key that was rolled since: loaded again, it has the new one.
+      if (e instanceof FloorError && (e.status === 401 || e.status === 403) && e.code !== 'wrong_key') {
+        const theirs = newer()
+        if (theirs) return this.take(theirs)
+        this.save(null)
+      }
+      throw e
+    }
+  }
+
+  /** The session another tab stored, for this one. */
+  private take(s: AuthSession): AuthSession {
+    this.current = s
+    this.emit()
+    return s
   }
 
   /** The signed-in person, fresh from Floor. */

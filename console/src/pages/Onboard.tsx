@@ -5,15 +5,16 @@ import type * as React from 'react'
 import { Link, Navigate, useNavigate } from 'react-router'
 
 import { FloorLogo } from '@/components/brand/FloorLogo'
+import { ColorPicker } from '@/components/project/ColorPicker'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { PROJECT_COLORS, projectColor } from '@/lib/colors'
+import { projectColor } from '@/lib/colors'
 import { addPasskey, deviceName, passkeyError, passkeysSupported } from '@/lib/passkeys'
 import { paths } from '@/lib/paths'
 import { keys, useMe } from '@/lib/queries'
-import { cn } from '@/lib/utils'
+import { cn, timeZoneName } from '@/lib/utils'
 import { slugError } from '@/lib/validate'
 
 /** "Kestrel Water" → "kestrel-water". */
@@ -31,6 +32,9 @@ function readToken(): string | null {
   const h = new URLSearchParams(window.location.hash.slice(1))
   return h.get('token')
 }
+
+/** Where the company from their request waits for the team step (it outlives a reload). */
+const COMPANY = 'floor.onboard.company'
 
 const STEPS = ['Sign-in', 'Your team', 'First project'] as const
 
@@ -50,7 +54,11 @@ export function Onboard() {
     if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname)
     if (started.current || !linkToken) return
     started.current = true
-    api.onboardRedeem(linkToken, true).then(
+    // The company they gave when they asked is their team's likely name. The link says it only
+    // until it's used.
+    const redeem = () => api.onboardRedeem(linkToken, true)
+    const about = api.onboardInfo(linkToken).then((i) => i.company && sessionStorage.setItem(COMPANY, i.company))
+    about.then(redeem, redeem).then(
       (res) => {
         signIn(res.token, true)
         setRedeemed(true)
@@ -152,7 +160,7 @@ function Shell({ children, email, step }: { children: React.ReactNode; email?: s
                   aria-hidden="true"
                   className={cn(
                     'flex size-6 items-center justify-center rounded-full text-[12px]',
-                    done ? 'bg-primary text-primary-foreground' : on ? 'bg-heading text-white' : 'border border-border bg-card',
+                    done ? 'bg-primary text-primary-foreground' : on ? 'bg-heading text-background' : 'border border-border bg-card',
                   )}
                 >
                   {done ? <CheckIcon className="size-3.5" /> : i + 1}
@@ -287,7 +295,7 @@ function SignInStep({ email, heading, onDone }: { email: string; heading?: strin
 
 function TeamStep({ name: yourName, onDone }: { name: string; onDone: () => void }) {
   const qc = useQueryClient()
-  const [name, setName] = useState('')
+  const [name, setName] = useState(() => sessionStorage.getItem(COMPANY) ?? '')
   const [slug, setSlug] = useState<string | null>(null)
   const [you, setYou] = useState(yourName)
   const [touched, setTouched] = useState(false)
@@ -308,6 +316,7 @@ function TeamStep({ name: yourName, onDone }: { name: string; onDone: () => void
     setError(null)
     try {
       await api.createTeam({ name: name.trim(), slug: shown, your_name: you.trim() })
+      sessionStorage.removeItem(COMPANY)
       await qc.invalidateQueries({ queryKey: keys.me })
       onDone()
     } catch (err) {
@@ -370,8 +379,8 @@ function ProjectStep({ team }: { team: string }) {
     setError(null)
     try {
       const project = await api.createProject({ slug, name: name.trim(), hostnames: [] })
-      // A colour is set once the project exists; failing it only leaves the default.
-      await api.updateProject(project.slug, { color: pick }).catch(() => {})
+      // Set once the project exists; failing it only leaves the defaults.
+      await api.updateProject(project.slug, { color: pick, timezone: timeZoneName() }).catch(() => {})
       await qc.invalidateQueries({ queryKey: keys.projects })
       navigate(paths.project(project.slug), { replace: true })
     } catch (err) {
@@ -393,25 +402,7 @@ function ProjectStep({ team }: { team: string }) {
         <span id="ob-color" className="text-[14px] font-medium text-heading">
           Colour
         </span>
-        <div role="radiogroup" aria-labelledby="ob-color" className="flex flex-wrap gap-2.5">
-          {PROJECT_COLORS.map((c) => {
-            const on = c.value === pick
-            return (
-              <button
-                key={c.value}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                aria-label={c.label}
-                onClick={() => setColor(c.value)}
-                className={cn('flex size-9 cursor-pointer items-center justify-center rounded-full text-white', on && 'ring-2 ring-offset-2')}
-                style={{ background: c.value, ['--tw-ring-color' as string]: c.value }}
-              >
-                {on ? <CheckIcon className="size-4" aria-hidden="true" /> : null}
-              </button>
-            )
-          })}
-        </div>
+        <ColorPicker labelId="ob-color" value={pick} onChange={setColor} />
       </div>
       <p className="m-0 rounded-[12px] bg-background px-3.5 py-3 text-[14px] text-subtle">
         It comes with sign-in for your app's users, storage, key-value, queues and an MQTT address for

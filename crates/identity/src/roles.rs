@@ -12,7 +12,8 @@ pub async fn list(db: &PgPool, project_slug: &str) -> Result<Vec<RoleInUse>> {
     let project_id = projects::id_for_slug(db, project_slug).await?;
     let rows: Vec<(String, String, i64)> = sqlx::query_as(
         "SELECT r.role, r.description,
-                (SELECT count(*) FROM auth.users u WHERE u.project_id = r.project_id AND u.role = r.role)
+                (SELECT count(*) FROM auth.users u
+                  WHERE u.project_id = r.project_id AND r.role IN (u.role, u.granted_role))
            FROM identity.project_roles r
           WHERE r.project_id = $1 ORDER BY r.role",
     )
@@ -34,8 +35,8 @@ pub async fn set(db: &PgPool, project_slug: &str, defs: Vec<RoleDef>) -> Result<
     replace(db, project_slug, defs, &BTreeMap::new(), "").await
 }
 
-/// Replace a project's role set. A role left out that the project's own users hold, or that new
-/// sign-ups get, needs one in `moves` for them to hold instead; without it this is refused (409),
+/// Replace a project's role set. A role left out that the project's own users hold (or will, once
+/// they prove their address), or that new sign-ups get, needs one in `moves` for them to hold instead; without it this is refused (409),
 /// since their tokens would go on carrying it. Floor accounts that hold it move too, or lose it.
 pub async fn replace(
     db: &PgPool,
@@ -81,6 +82,15 @@ pub async fn replace(
         .await?;
     }
     for (from, to) in moves {
+        // One that waits for its address to be proven would come back with the proof.
+        sqlx::query(
+            "UPDATE auth.users SET granted_role = $3 WHERE project_id = $1 AND granted_role = $2",
+        )
+        .bind(project_id)
+        .bind(from)
+        .bind(to)
+        .execute(&mut *tx)
+        .await?;
         // Their sessions go on: the next token carries the new role.
         sqlx::query(
             "WITH moved AS (
@@ -122,8 +132,9 @@ pub async fn replace(
     .fetch_all(&mut *tx)
     .await?;
     let held: Option<(String, i64)> = sqlx::query_as(
-        "SELECT role, count(*) FROM auth.users WHERE project_id = $1 AND role = ANY($2)
-          GROUP BY role ORDER BY role LIMIT 1",
+        "SELECT g.role, count(*) FROM auth.users u, unnest($2::text[]) AS g (role)
+          WHERE u.project_id = $1 AND g.role IN (u.role, u.granted_role)
+          GROUP BY g.role ORDER BY g.role LIMIT 1",
     )
     .bind(project_id)
     .bind(&gone)

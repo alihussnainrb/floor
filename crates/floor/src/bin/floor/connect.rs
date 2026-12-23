@@ -35,7 +35,7 @@ fn ws_url(endpoint: &str, path: &str) -> String {
 /// Open a shell on `target` (`project/device`) in this terminal. Ctrl-] leaves.
 pub async fn open(client: &Client, endpoint: &str, target: &str) -> anyhow::Result<()> {
     let Some((project, hw)) = target.split_once('/') else {
-        bail!("name the device as project/device, e.g. sl/SL-GW-0141");
+        bail!("name the device as project/device, e.g. gates/GW-0141");
     };
     let (cols, rows) = crossterm::terminal::size()
         .ok()

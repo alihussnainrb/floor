@@ -128,9 +128,9 @@ export function ConnectionDialog({
               <dd className="m-0 font-mono">{c.namespace}</dd>
             </dl>
             <p className="m-0 rounded-md bg-accent px-3 py-2.5 text-[14px] text-accent-foreground">
-              A backend with one of this project&apos;s service clients can fetch these at startup
+              A server with one of this project&apos;s keys (Auth, Keys and URLs) can fetch these at startup
               instead of keeping them in its env: <span className="font-mono">{service}</span>{' '}
-              with its service token.
+              with its token.
             </p>
           </div>
         )}

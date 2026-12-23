@@ -261,6 +261,67 @@ fn env_line(name: &str, value: &str) -> String {
     format!("{name}=\"{v}\"\n")
 }
 
+/// The variables in an environment file of [`env_line`]s; a value may have lines of its own.
+fn env_pairs(file: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = file;
+    while let Some((name, quoted)) = rest.split_once("=\"") {
+        let mut value = String::new();
+        let mut chars = quoted.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => break,
+                '\\' => value.extend(chars.next()),
+                c => value.push(c),
+            }
+        }
+        out.push((name.trim_start().to_owned(), value));
+        rest = chars.as_str();
+    }
+    out
+}
+
+/// What an app run as a child process keeps of floord's environment: enough to find programs and
+/// a temporary folder. The rest is Floor's own (its master key, its database), and an app that
+/// got its settings from there would work here and fail on a server.
+const INHERITED: &[&str] = &[
+    "PATH",
+    "HOME",
+    "LANG",
+    "TMPDIR",
+    "SystemRoot",
+    "SystemDrive",
+    "ComSpec",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+];
+
+/// Deployment `id`'s own command, as a child process in its folder with its variables (in
+/// development): `script` there, or on Windows `line`, which has no `sh`.
+fn child(s: &DeploysState, id: Uuid, line: &str, script: &str) -> Command {
+    let mut cmd;
+    if cfg!(windows) {
+        cmd = Command::new("cmd");
+        cmd.args(["/C", line]);
+    } else {
+        cmd = Command::new("sh");
+        cmd.arg(script);
+    }
+    let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
+    cmd.env_clear()
+        .envs(
+            INHERITED
+                .iter()
+                .filter_map(|k| Some((k, std::env::var_os(k)?))),
+        )
+        .envs(env_pairs(&env))
+        .current_dir(dir(s, id))
+        .kill_on_drop(true);
+    cmd
+}
+
 fn check_health(health: &str) -> Result<()> {
     // A path, nothing else: `@169.254.169.254/…` would turn the health check into a request
     // to any address.
@@ -328,6 +389,7 @@ async fn start_on(
             .await?;
     let env_name = named.unwrap_or_else(|| environment.to_owned());
     env.push(("PORT".into(), port.to_string()));
+    env.push(("FLOOR_URL".into(), s.identity.issuer.clone()));
     env.push(("FLOOR_PROJECT".into(), project.to_owned()));
     env.push(("FLOOR_ENVIRONMENT".into(), env_name));
     env.push(("FLOOR_DEPLOYMENT".into(), id.to_string()));
@@ -386,7 +448,7 @@ async fn start_on(
     }
     write_env(s, id, &env, &run).await?;
     if let Some(m) = migrate {
-        migrate_step(s, id, m).await?;
+        migrate_step(s, project, id, m).await?;
     }
 
     let unit = launch(s, id, port, settings).await?;
@@ -430,7 +492,7 @@ pub fn migrate_unit_name(id: Uuid) -> String {
 /// The release's migration step: `migrate` run once in its sandbox with its variables
 /// (`floor-migrate@<deployment>.service`, a oneshot), before the release starts. Its output goes to
 /// the deployment's log; if it fails, so does the deploy.
-async fn migrate_step(s: &DeploysState, id: Uuid, migrate: &str) -> Result<()> {
+async fn migrate_step(s: &DeploysState, project: &str, id: Uuid, migrate: &str) -> Result<()> {
     write_script(&dir(s, id), ".floor-migrate", migrate).map_err(|e| Error::Internal(e.into()))?;
     event(s, id, "info", format!("Migrating: {migrate}")).await;
     let started = tokio::time::Instant::now();
@@ -459,26 +521,7 @@ async fn migrate_step(s: &DeploysState, id: Uuid, migrate: &str) -> Result<()> {
             (ok, output)
         }
         Runner::Process(_) => {
-            let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
-            let mut cmd = if cfg!(windows) {
-                let mut c = Command::new("cmd");
-                c.args(["/C", migrate]);
-                c
-            } else {
-                let mut c = Command::new("sh");
-                c.arg(".floor-migrate");
-                c
-            };
-            for line in env.lines() {
-                if let Some((k, v)) = line.split_once('=') {
-                    let v = v
-                        .trim_matches('"')
-                        .replace("\\\"", "\"")
-                        .replace("\\\\", "\\");
-                    cmd.env(k, v);
-                }
-            }
-            cmd.current_dir(dir(s, id)).kill_on_drop(true);
+            let mut cmd = child(s, id, migrate, ".floor-migrate");
             match tokio::time::timeout(MIGRATE_WITHIN, cmd.output()).await {
                 Ok(Ok(o)) => {
                     let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
@@ -508,8 +551,17 @@ async fn migrate_step(s: &DeploysState, id: Uuid, migrate: &str) -> Result<()> {
             MIGRATE_WITHIN.as_secs()
         )))
     } else {
+        // A backend without migrations passes with no database; one with them can't.
+        let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
         Err(Error::invalid(
-            "migrating failed: the old version keeps serving",
+            if env_pairs(&env).iter().any(|(k, _)| k == "DATABASE_URL") {
+                "migrating failed: this version isn't serving".to_owned()
+            } else {
+                format!(
+                    "{project} has no database for its migrations: `floor db create {project}`, \
+                     then deploy again"
+                )
+            },
         ))
     }
 }
@@ -632,38 +684,15 @@ pub(crate) async fn launch(
                 )
                 .await;
             }
-            let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
-            let mut cmd = if cfg!(windows) {
-                let run = std::fs::read_to_string(dir(s, id).join(".floor-run"))
-                    .unwrap_or_default()
-                    .lines()
-                    .find_map(|l| l.strip_prefix("exec ").map(str::to_owned))
-                    .unwrap_or_default();
-                let mut c = Command::new("cmd");
-                c.args(["/C", &run]);
-                c
-            } else {
-                let mut c = Command::new("sh");
-                c.arg(".floor-run");
-                c
-            };
-            for line in env.lines() {
-                if let Some((k, v)) = line.split_once('=') {
-                    let v = v
-                        .trim_matches('"')
-                        .replace("\\\"", "\"")
-                        .replace("\\\\", "\\");
-                    cmd.env(k, v);
-                }
-            }
+            let run = std::fs::read_to_string(dir(s, id).join(".floor-run")).unwrap_or_default();
+            let run = run.lines().find_map(|l| l.strip_prefix("exec "));
+            let mut cmd = child(s, id, run.unwrap_or_default(), ".floor-run");
             let log =
                 std::fs::File::create(log_file(s, id)).map_err(|e| Error::Internal(e.into()))?;
             let err = log.try_clone().map_err(|e| Error::Internal(e.into()))?;
             let child = cmd
-                .current_dir(dir(s, id))
                 .stdout(log)
                 .stderr(err)
-                .kill_on_drop(true)
                 .spawn()
                 .map_err(|e| Error::invalid(format!("starting the app failed: {e}")))?;
             children.lock().await.insert(unit.clone(), child);
@@ -830,7 +859,45 @@ pub(crate) async fn ready(
     }
 }
 
+/// An app's output for a person: a JSON line (a framework backend's, many loggers') as its level,
+/// message and fields.
+fn as_text(output: &str) -> String {
+    let line = |l: &str| -> Option<String> {
+        let Value::Object(mut o) = serde_json::from_str(l.trim()).ok()? else {
+            return None;
+        };
+        let message = o.remove("message").or_else(|| o.remove("msg"))?;
+        let mut out = String::new();
+        if let Some(Value::String(level)) = o.remove("level") {
+            out = format!("{level} ");
+        }
+        out.push_str(message.as_str()?);
+        for (k, v) in o {
+            if matches!(
+                k.as_str(),
+                "timestamp" | "time" | "target" | "span" | "spans"
+            ) {
+                continue;
+            }
+            match v {
+                Value::String(v) => out.push_str(&format!(" {k}={v:?}")),
+                v => out.push_str(&format!(" {k}={v}")),
+            }
+        }
+        Some(out)
+    };
+    output
+        .lines()
+        .map(|l| line(l).unwrap_or_else(|| l.to_owned()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 async fn last_lines(s: &DeploysState, id: Uuid, unit: &str) -> String {
+    as_text(&last_output(s, id, unit).await)
+}
+
+async fn last_output(s: &DeploysState, id: Uuid, unit: &str) -> String {
     match s.runner() {
         Ok(Runner::Systemd) => Command::new("journalctl")
             .args([
@@ -901,19 +968,10 @@ pub(crate) async fn restore(s: &DeploysState) -> Result<()> {
             .iter()
             .flat_map(|a| [unit_name(a.id), old_unit_name(a.id)])
             .collect();
-        let listed = systemctl(&[
-            "list-units",
-            "floor-app@*",
-            "--all",
-            "--plain",
-            "--no-legend",
-        ])
-        .await
-        .unwrap_or_default();
-        for unit in listed.lines().filter_map(|l| l.split_whitespace().next()) {
-            if !keep.iter().any(|k| k == unit) {
+        for unit in app_units().await.unwrap_or_default() {
+            if !keep.contains(&unit) {
                 tracing::info!(%unit, "stopping an app nothing serves");
-                stop(s, unit).await;
+                stop(s, &unit).await;
             }
         }
     }
@@ -925,6 +983,20 @@ pub(crate) async fn restore(s: &DeploysState) -> Result<()> {
             .await;
     });
     Ok(())
+}
+
+/// The app units systemd knows, running or not.
+async fn app_units() -> Result<Vec<String>> {
+    let listed = systemctl(&[
+        "list-units",
+        "floor-app@*",
+        "--all",
+        "--plain",
+        "--no-legend",
+    ])
+    .await?;
+    let names = listed.lines().filter_map(|l| l.split_whitespace().next());
+    Ok(names.map(str::to_owned).collect())
 }
 
 /// An app that serves, as floord finds it when it starts.
@@ -1034,18 +1106,55 @@ pub(crate) async fn prune(s: &DeploysState, target_id: Uuid) {
     .await
     .unwrap_or_default();
     for id in old {
-        remove_files(s, id).await;
+        if let Err(e) = remove_files(s, id).await {
+            tracing::warn!(deployment = %id, error = %e, "removing an old release's files failed");
+        }
     }
 }
 
-/// Remove deployment `id`'s files, by their old names too (see [`link_old_files`]).
-async fn remove_files(s: &DeploysState, id: Uuid) {
-    for name in [floor_core::unit_instance(id), id.simple().to_string()] {
-        let at = |extension: &str| s.config.apps_dir.join(format!("{name}{extension}"));
-        let _ = tokio::fs::remove_dir_all(at("")).await;
-        let _ = tokio::fs::remove_file(at(".env")).await;
-        let _ = tokio::fs::remove_file(at(".log")).await;
+/// A deleted project's deployments: stop the apps that run, and remove their folders and the
+/// files that hold their variables. Returns how many ran.
+pub(crate) async fn forget(s: &DeploysState, ids: &[Uuid]) -> Result<usize> {
+    s.idle.forget(ids);
+    let running: Vec<String> = match s.runner() {
+        Ok(Runner::Systemd) => app_units().await?,
+        Ok(Runner::Process(children)) => children.lock().await.keys().cloned().collect(),
+        Err(_) => vec![],
+    };
+    let mut stopped = 0;
+    for id in ids {
+        for unit in [unit_name(*id), old_unit_name(*id)] {
+            if running.contains(&unit) {
+                stop(s, &unit).await;
+                stopped += 1;
+            } else {
+                s.ports.release(&unit);
+            }
+        }
+        remove_files(s, *id).await.map_err(|e| {
+            Error::Internal(anyhow::Error::from(e).context("removing an app's files"))
+        })?;
     }
+    Ok(stopped)
+}
+
+/// Remove deployment `id`'s files, by their old names too (see [`link_old_files`]).
+async fn remove_files(s: &DeploysState, id: Uuid) -> std::io::Result<()> {
+    for name in [floor_core::unit_instance(id), id.simple().to_string()] {
+        for extension in ["", ".env", ".log"] {
+            let path = s.config.apps_dir.join(format!("{name}{extension}"));
+            let gone = match tokio::fs::symlink_metadata(&path).await {
+                Ok(m) if m.is_dir() => tokio::fs::remove_dir_all(&path).await,
+                Ok(_) => tokio::fs::remove_file(&path).await,
+                Err(e) => Err(e),
+            };
+            match gone {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1185,12 +1294,37 @@ mod tests {
     }
 
     #[test]
+    fn json_output_reads_as_text() {
+        let out = as_text(
+            "{\"timestamp\":\"t\",\"level\":\"ERROR\",\"message\":\"the backend stopped\",\"error\":\"no db\",\"target\":\"floor::server\"}\n\
+             plain: {not json}\n{\"a\":1}",
+        );
+        assert_eq!(
+            out,
+            "ERROR the backend stopped error=\"no db\"\nplain: {not json}\n{\"a\":1}"
+        );
+    }
+
+    #[test]
     fn env_values_are_quoted() {
         assert_eq!(env_line("A", "x"), "A=\"x\"\n");
         assert_eq!(
             env_line("B", "a \"b\" $c `d` \\e"),
             "B=\"a \\\"b\\\" \\$c \\`d\\` \\\\e\"\n"
         );
+        // Read back as written, whatever is in them.
+        let vars = [
+            ("PLAIN", "x"),
+            ("EMPTY", ""),
+            ("QUOTES", "a \"b\" $c `d` \\e\""),
+            ("LINES", "-----BEGIN KEY-----\nA=\"B\"\n-----END KEY-----\n"),
+        ];
+        let file: String = vars.iter().map(|(k, v)| env_line(k, v)).collect();
+        assert_eq!(
+            env_pairs(&file),
+            vars.map(|(k, v)| (k.to_owned(), v.to_owned()))
+        );
+        assert_eq!(env_pairs(""), []);
     }
 
     #[tokio::test]

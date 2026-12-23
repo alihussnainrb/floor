@@ -85,7 +85,7 @@ export function decodeJwt<T = Record<string, unknown>>(jwt: string): T {
  * Floor account across products.
  *
  * ```ts
- * const auth = new FloorSignIn({ issuer: 'https://usefloor.dev', clientId: 'sl-dashboard', redirectUri: location.origin + '/callback' })
+ * const auth = new FloorSignIn({ issuer: 'https://app.usefloor.dev', clientId: 'sl-dashboard', redirectUri: location.origin + '/callback' })
  * await auth.signIn()                     // on the sign-in button
  * const tokens = await auth.handleRedirect() // on /callback
  * ```
@@ -259,8 +259,20 @@ export interface AccessClaims {
   token_use: 'access' | 'service' | string
   roles?: string[]
   email?: string
+  /** They showed that the email is theirs, by a code or a link sent there. */
+  email_verified?: boolean
+  phone?: string | null
+  phone_number_verified?: boolean
   name?: string
+  /** The active organization's slug (with organizations off, the person's `org`). */
   org?: string | null
+  /** The active organization's id: what a multi-tenant backend keeps its rows under. */
+  org_id?: string
+  /** The person's role in the active organization, and everything it allows there. */
+  org_role?: string
+  org_permissions?: string[]
+  /** `choose_org`: the project requires an organization and the person has none active. */
+  pending?: 'choose_org' | string
   scope?: string
   client_id?: string
   [k: string]: unknown

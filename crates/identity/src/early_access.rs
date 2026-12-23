@@ -49,8 +49,8 @@ pub fn public_router(state: IdentityState) -> Router {
 
 /// Super admins, on the hosted service: the requests and the setting. (A customer makes their
 /// team in [`crate::team`].)
-pub fn operator_router(state: IdentityState) -> Router {
-    if !state.hosted {
+pub fn admin_routes(hosted: bool) -> Router<IdentityState> {
+    if !hosted {
         return Router::new();
     }
     Router::new()
@@ -59,7 +59,6 @@ pub fn operator_router(state: IdentityState) -> Router {
         .route("/early-access/requests/{id}/decline", post(decline))
         .route("/early-access/requests/{id}/resend", post(resend))
         .route("/early-access/mode", put(set_mode))
-        .with_state(state)
 }
 
 // --- the setting -------------------------------------------------------------------------------

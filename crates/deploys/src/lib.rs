@@ -33,6 +33,9 @@ use uuid::Uuid;
 pub struct DeploysConfig {
     /// Previews live at `<target>-<project>-pr-<n>.<preview_domain>`; unset turns previews off.
     pub preview_domain: Option<String>,
+    /// Where projects get addresses of their own (`gate.<domain>`): what a target without a
+    /// hostname answers at.
+    pub projects_domain: Option<floor_core::ProjectsDomain>,
     /// `https` when the gateway has certificates for the hostnames.
     pub scheme: String,
     /// Each app release's files, its variables file and (in development) its log.
@@ -56,6 +59,7 @@ impl Default for DeploysConfig {
     fn default() -> Self {
         Self {
             preview_domain: None,
+            projects_domain: None,
             scheme: "http".into(),
             apps_dir: "apps".into(),
             releases_dir: "releases".into(),
@@ -246,6 +250,17 @@ impl DeploysState {
         }
         sites::reload(self).await?;
         Ok(())
+    }
+
+    /// A deleted project (its rows are gone): its addresses stop leading anywhere, its `apps`
+    /// (their deployments) stop, and their files and its releases go. Returns how many ran.
+    pub async fn forget_project(&self, slug: &str, apps: &[Uuid]) -> floor_core::Result<usize> {
+        // First what sends people there, so nobody meets an app that has just stopped.
+        self.gateway.reload().await?;
+        sites::reload(self).await?;
+        let stopped = apps::forget(self, apps).await?;
+        bundles::forget(self, slug).await?;
+        Ok(stopped)
     }
 
     /// While running: a deployment 'deploying' for over an hour, or 'pending' for a day, is

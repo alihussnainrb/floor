@@ -25,10 +25,11 @@ use sqlx::{
     AssertSqlSafe, Column, Connection, Executor, PgConnection, Row, SqlSafeStr, TypeInfo, ValueRef,
 };
 use time::OffsetDateTime;
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::DataState;
+use crate::capped::{self, Over};
 
 /// The longest one statement may run.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
@@ -41,22 +42,62 @@ const MAX_CELL: usize = 10_000;
 const MAX_SQL: usize = 100_000;
 /// Writes one project may hold open at once (each holds a connection and its locks).
 const MAX_PENDING_PER_PROJECT: usize = 3;
-/// Statements running at once across Floor: each takes a connection to the project server.
+/// The same across Floor: each holds a connection to the project server.
+const MAX_PENDING: usize = 32;
+/// Statements one project may run at once, so it can't take every place there is.
+const MAX_RUNNING_PER_PROJECT: usize = 3;
+/// Statements running at once across Floor: each takes a connection to the project server, and up
+/// to [`MAX_ANSWER`] of memory.
 const MAX_RUNNING: usize = 16;
+/// The most a statement's answer may be. Past it the connection is cut: a read keeps the rows it
+/// had, a write fails.
+const MAX_ANSWER: u64 = 32 * 1024 * 1024;
 const KEEP_DAYS: i32 = 30;
 
 /// The writes waiting for a commit, and the gate on how many statements run at once.
 #[derive(Default)]
 pub struct Editor {
     pending: Mutex<HashMap<Uuid, Held>>,
-    running: Option<Arc<Semaphore>>,
+    /// Statements running now, by project.
+    running: std::sync::Mutex<HashMap<String, usize>>,
 }
 
 impl Editor {
-    pub fn new() -> Self {
-        Self {
-            pending: Mutex::default(),
-            running: Some(Arc::new(Semaphore::new(MAX_RUNNING))),
+    /// A place to run one statement in, given back when dropped.
+    fn place(self: &Arc<Self>, slug: &str) -> Result<Place> {
+        let mut running = self.running.lock().expect("editor lock");
+        let mine = running.get(slug).copied().unwrap_or_default();
+        if mine >= MAX_RUNNING_PER_PROJECT {
+            return Err(Error::TooManyRequests(format!(
+                "this project is already running {mine} statements: wait for one to finish"
+            )));
+        }
+        if running.values().sum::<usize>() >= MAX_RUNNING {
+            return Err(Error::TooManyRequests(
+                "Floor is running a lot of SQL right now: try again in a moment".into(),
+            ));
+        }
+        running.insert(slug.to_owned(), mine + 1);
+        Ok(Place {
+            editor: self.clone(),
+            project: slug.to_owned(),
+        })
+    }
+}
+
+struct Place {
+    editor: Arc<Editor>,
+    project: String,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut running = self.editor.running.lock().expect("editor lock");
+        match running.get_mut(&self.project) {
+            Some(n) if *n > 1 => *n -= 1,
+            _ => {
+                running.remove(&self.project);
+            }
         }
     }
 }
@@ -202,8 +243,8 @@ async fn project_options(s: &DataState, slug: &str) -> Result<(Uuid, PgConnectOp
     Ok((project_id, opts))
 }
 
-async fn connect(opts: &PgConnectOptions) -> Result<PgConnection> {
-    let conn = tokio::time::timeout(Duration::from_secs(10), PgConnection::connect_with(opts))
+async fn connect(opts: &PgConnectOptions) -> Result<(PgConnection, Over)> {
+    let conn = tokio::time::timeout(Duration::from_secs(10), capped::connect(opts, MAX_ANSWER))
         .await
         .map_err(|_| Error::Upstream("the project's database server isn't answering".into()))?
         .map_err(|e| {
@@ -213,9 +254,13 @@ async fn connect(opts: &PgConnectOptions) -> Result<PgConnection> {
     Ok(conn)
 }
 
-/// Run `sql` and collect what it gives back: the first [`MAX_ROWS`] rows, the count of the rest.
-async fn collect(conn: &mut PgConnection, sql: &str) -> Result<SqlResult, sqlx::Error> {
-    let mut out = SqlResult::default();
+/// Run `sql` and collect what it gives back into `out`: the first [`MAX_ROWS`] rows, the count of
+/// the rest.
+async fn collect(
+    conn: &mut PgConnection,
+    sql: &str,
+    out: &mut SqlResult,
+) -> Result<(), sqlx::Error> {
     let mut stream = sqlx::raw_sql(AssertSqlSafe(sql.to_owned())).fetch_many(&mut *conn);
     while let Some(item) = stream.try_next().await? {
         match item {
@@ -264,7 +309,54 @@ async fn collect(conn: &mut PgConnection, sql: &str) -> Result<SqlResult, sqlx::
     ) {
         out.rows_affected = 0;
     }
-    Ok(out)
+    Ok(())
+}
+
+/// What a statement gave back once it stopped: its rows, or what went wrong. `None` when the
+/// connection was lost for no reason of the statement's.
+fn stopped(
+    ran: std::result::Result<Result<(), sqlx::Error>, tokio::time::error::Elapsed>,
+    mut rows: SqlResult,
+    over: &Over,
+    read: bool,
+    sql: &str,
+) -> std::result::Result<SqlResult, sqlx::Error> {
+    let failed = |message: String, code: Option<&str>| SqlResult {
+        error: Some(SqlError {
+            message,
+            code: code.map(Into::into),
+            line: None,
+            column: None,
+        }),
+        ..SqlResult::default()
+    };
+    match ran {
+        Ok(Ok(())) => Ok(rows),
+        Err(_) => Ok(failed(
+            format!("Stopped after {} s: it ran too long", TIMEOUT.as_secs()),
+            Some("57014"),
+        )),
+        Ok(Err(_)) if over.is() && read && !rows.rows.is_empty() => {
+            rows.truncated = true;
+            rows.more = true;
+            Ok(rows)
+        }
+        Ok(Err(_)) if over.is() => Ok(failed(
+            format!(
+                "Stopped: it gave back more than {} MB. Ask for fewer columns, or a part of a long \
+                 value with left(…)",
+                MAX_ANSWER / 1024 / 1024
+            ),
+            None,
+        )),
+        Ok(Err(e)) => match sql_error(&e, sql) {
+            Some(err) => Ok(SqlResult {
+                error: Some(err),
+                ..SqlResult::default()
+            }),
+            None => Err(e),
+        },
+    }
 }
 
 /// Open a transaction as the project's role, with the time limit, and check `sql` is one
@@ -298,58 +390,36 @@ pub async fn run(
     check(sql)?;
     let (project_id, opts) = project_options(s, slug).await?;
     if write {
-        let held = s
-            .editor
-            .pending
-            .lock()
-            .await
-            .values()
-            .filter(|h| h.project == slug)
-            .count();
+        let pending = s.editor.pending.lock().await;
+        if pending.len() >= MAX_PENDING {
+            return Err(Error::TooManyRequests(
+                "Floor is holding a lot of writes right now: try again in a moment".into(),
+            ));
+        }
+        let held = pending.values().filter(|h| h.project == slug).count();
         if held >= MAX_PENDING_PER_PROJECT {
             return Err(Error::TooManyRequests(format!(
                 "{held} writes are already waiting for a commit in this project: commit or roll one back first"
             )));
         }
     }
-    let _slot = match &s.editor.running {
-        Some(sem) => Some(sem.clone().try_acquire_owned().map_err(|_| {
-            Error::TooManyRequests(
-                "Floor is running a lot of SQL right now: try again in a moment".into(),
-            )
-        })?),
-        None => None,
-    };
-    let mut conn = connect(&opts).await?;
+    let _place = s.editor.place(slug)?;
+    let (mut conn, over) = connect(&opts).await?;
     let started = Instant::now();
+    let mut rows = SqlResult::default();
     let ran = async {
         begin(&mut conn, sql, !write).await?;
-        collect(&mut conn, sql).await
+        collect(&mut conn, sql, &mut rows).await
     };
     let ran = tokio::time::timeout(TIMEOUT + Duration::from_secs(5), ran).await;
     let ms = started.elapsed().as_millis().min(i32::MAX as u128) as u64;
     let mode = if write { "write" } else { "read" };
-    let mut result = match ran {
-        Err(_) => SqlResult {
-            error: Some(SqlError {
-                message: format!("Stopped after {} s: it ran too long", TIMEOUT.as_secs()),
-                code: Some("57014".into()),
-                line: None,
-                column: None,
-            }),
-            ..SqlResult::default()
-        },
-        Ok(Err(e)) => match sql_error(&e, sql) {
-            Some(err) => SqlResult {
-                error: Some(err),
-                ..SqlResult::default()
-            },
-            None => {
-                let _ = conn.close().await;
-                return Err(e.into());
-            }
-        },
-        Ok(Ok(r)) => r,
+    let mut result = match stopped(ran, rows, &over, !write, sql) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = conn.close().await;
+            return Err(e.into());
+        }
     };
     result.ms = ms;
 
@@ -468,34 +538,21 @@ pub async fn finish(
 pub async fn explain(s: &DataState, slug: &str, actor: &str, sql: &str) -> Result<SqlResult> {
     check(sql)?;
     let (project_id, opts) = project_options(s, slug).await?;
-    let mut conn = connect(&opts).await?;
+    let _place = s.editor.place(slug)?;
+    let (mut conn, over) = connect(&opts).await?;
     let started = Instant::now();
     let explained = format!("EXPLAIN (FORMAT TEXT, VERBOSE OFF, COSTS ON) {sql}");
+    let mut plan = SqlResult::default();
     let ran = async {
         // Parse the statement alone first: EXPLAIN takes one, but say so in the user's words.
         begin(&mut conn, sql, true).await?;
-        collect(&mut conn, &explained).await
+        collect(&mut conn, &explained, &mut plan).await
     };
     let ran = tokio::time::timeout(TIMEOUT, ran).await;
     let ms = started.elapsed().as_millis() as u64;
     let _ = conn.execute("ROLLBACK").await;
     let _ = conn.close().await;
-    let mut result = match ran {
-        Err(_) => SqlResult {
-            error: Some(SqlError {
-                message: "Postgres took too long to plan it".into(),
-                code: Some("57014".into()),
-                line: None,
-                column: None,
-            }),
-            ..SqlResult::default()
-        },
-        Ok(Err(e)) => SqlResult {
-            error: Some(sql_error(&e, sql).ok_or_else(|| Error::from(e))?),
-            ..SqlResult::default()
-        },
-        Ok(Ok(r)) => r,
-    };
+    let mut result = stopped(ran, plan, &over, true, sql)?;
     result.ms = ms;
     let err = result.error.as_ref().map(|e| e.message.clone());
     let o = if err.is_some() { "error" } else { "ok" };
@@ -515,12 +572,13 @@ pub async fn explain(s: &DataState, slug: &str, actor: &str, sql: &str) -> Resul
     Ok(result)
 }
 
-/// schema, table, kind, row estimate, column, type, nullable, primary key
+/// schema, table, kind, row estimate, size, column, type, nullable, primary key
 type SchemaRow = (
     String,
     String,
     String,
     Option<f32>,
+    Option<i64>,
     String,
     String,
     bool,
@@ -528,31 +586,67 @@ type SchemaRow = (
 );
 
 /// The tables, views and their columns the project's role can see.
+///
+/// Rows and sizes are Postgres's own estimates, from the last vacuum or analyze.
+/// `pg_total_relation_size` would be exact, but it waits for each table's lock: one long
+/// `ALTER TABLE` would hang the whole list. A partitioned table counts its partitions, and a
+/// TimescaleDB hypertable its chunks, which aren't listed themselves.
 pub async fn schema(s: &DataState, slug: &str) -> Result<Vec<SqlTable>> {
     let (_, opts) = project_options(s, slug).await?;
-    let mut conn = connect(&opts).await?;
+    let _place = s.editor.place(slug)?;
+    let (mut conn, _) = connect(&opts).await?;
     let rows: Vec<SchemaRow> = sqlx::query_as(
-        "SELECT n.nspname, c.relname,
-                CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view'
+        "WITH RECURSIVE listed AS (
+             SELECT c.oid, c.relkind, c.relname, c.reltuples, n.nspname
+               FROM pg_class c
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.relkind IN ('r', 'v', 'm', 'f', 'p')
+                AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+                AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
+                AND has_table_privilege(c.oid, 'SELECT')
+         ), parts (root, oid) AS (
+             SELECT oid, oid FROM listed WHERE relkind IN ('r', 'm', 'p')
+             UNION
+             SELECT p.root, i.inhrelid
+               FROM parts p
+               JOIN pg_inherits i ON i.inhparent = p.oid
+               JOIN pg_class pc ON pc.oid = i.inhparent
+               JOIN pg_class cc ON cc.oid = i.inhrelid
+               JOIN pg_namespace cn ON cn.oid = cc.relnamespace
+              WHERE pc.relkind = 'p' OR cn.nspname LIKE '\\_timescaledb%'
+         ), stored AS (
+             SELECT p.root,
+                    sum(c.reltuples) FILTER (WHERE c.reltuples >= 0 AND c.relkind <> 'p') AS rows,
+                    (sum(c.relpages::bigint
+                         + COALESCE(t.relpages, 0)
+                         + COALESCE((SELECT sum(x.relpages)
+                                       FROM pg_index i JOIN pg_class x ON x.oid = i.indexrelid
+                                      WHERE i.indrelid IN (c.oid, c.reltoastrelid)), 0))
+                       FILTER (WHERE c.reltuples >= 0 AND c.relkind <> 'p')
+                     * current_setting('block_size')::bigint)::bigint AS bytes
+               FROM parts p
+               JOIN pg_class c ON c.oid = p.oid
+               LEFT JOIN pg_class t ON t.oid = c.reltoastrelid AND c.reltoastrelid <> 0
+              GROUP BY p.root
+         )
+         SELECT l.nspname, l.relname,
+                CASE l.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view'
                                WHEN 'f' THEN 'foreign table' ELSE 'partitioned table' END,
-                CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples END,
+                COALESCE(st.rows, CASE WHEN l.relkind = 'f' AND l.reltuples >= 0 THEN l.reltuples END)::real,
+                st.bytes,
                 a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull,
-                EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisprimary AND a.attnum = ANY (i.indkey))
-           FROM pg_class c
-           JOIN pg_namespace n ON n.oid = c.relnamespace
-           JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-          WHERE c.relkind IN ('r', 'v', 'm', 'f', 'p')
-            AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-            AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
-            AND has_table_privilege(c.oid, 'SELECT')
-          ORDER BY n.nspname = 'public' DESC, n.nspname, c.relname, a.attnum
+                EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = l.oid AND i.indisprimary AND a.attnum = ANY (i.indkey))
+           FROM listed l
+           LEFT JOIN stored st ON st.root = l.oid
+           JOIN pg_attribute a ON a.attrelid = l.oid AND a.attnum > 0 AND NOT a.attisdropped
+          ORDER BY l.nspname = 'public' DESC, l.nspname, l.relname, a.attnum
           LIMIT 20000",
     )
     .fetch_all(&mut conn)
     .await?;
     let _ = conn.close().await;
     let mut out: Vec<SqlTable> = Vec::new();
-    for (schema, name, kind, est, col, ty, nullable, pk) in rows {
+    for (schema, name, kind, est, size, col, ty, nullable, pk) in rows {
         if out
             .last()
             .is_none_or(|t| t.schema != schema || t.name != name)
@@ -562,6 +656,7 @@ pub async fn schema(s: &DataState, slug: &str) -> Result<Vec<SqlTable>> {
                 name,
                 kind,
                 rows_estimate: est.map(|e| e as i64),
+                size_bytes: size,
                 columns: Vec::new(),
             });
         }

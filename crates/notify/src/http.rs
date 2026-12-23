@@ -31,14 +31,20 @@ pub fn public_router(state: NotifyState) -> Router {
         .with_state(state)
 }
 
-/// Operator routes; floord wraps them in `require_operator`.
-pub fn operator_router(state: NotifyState) -> Router {
+/// Every project's messages and templates: super users only (`/v1/admin`).
+pub fn admin_router(state: NotifyState) -> Router {
     Router::new()
         .route("/messages", get(all_messages))
         .route("/messages/stats", get(all_stats))
         .route("/messages/{id}", get(any_message))
         .route("/messages/{id}/retry", post(any_retry))
         .route("/templates", get(all_templates))
+        .with_state(state)
+}
+
+/// Operator routes; floord wraps them in `require_operator`.
+pub fn operator_router(state: NotifyState) -> Router {
+    Router::new()
         .route("/email", get(overview))
         .route("/email/domains", post(add_domain))
         .route("/email/domains/{id}", get(get_domain).delete(remove_domain))
@@ -109,7 +115,22 @@ pub fn project_router(state: NotifyState) -> Router {
 struct LogParams {
     project: Option<String>,
     status: Option<String>,
+    channel: Option<String>,
+    q: Option<String>,
+    before: Option<Uuid>,
     limit: Option<i64>,
+}
+
+impl LogParams {
+    fn filter(&self) -> messages::Filter<'_> {
+        messages::Filter {
+            status: self.status.as_deref(),
+            channel: self.channel.as_deref(),
+            q: self.q.as_deref(),
+            before: self.before,
+            limit: self.limit,
+        }
+    }
 }
 
 async fn all_messages(
@@ -117,7 +138,7 @@ async fn all_messages(
     Query(q): Query<LogParams>,
 ) -> Result<Json<Vec<Message>>> {
     Ok(Json(
-        messages::list(&s, q.project.as_deref(), q.status.as_deref(), q.limit).await?,
+        messages::list(&s, q.project.as_deref(), q.filter()).await?,
     ))
 }
 
@@ -229,9 +250,7 @@ async fn list(
     Query(q): Query<LogParams>,
 ) -> Result<Json<Vec<Message>>> {
     floor_core::projects::id_for_slug(&s.db, &slug).await?;
-    Ok(Json(
-        messages::list(&s, Some(&slug), q.status.as_deref(), q.limit).await?,
-    ))
+    Ok(Json(messages::list(&s, Some(&slug), q.filter()).await?))
 }
 
 async fn send(

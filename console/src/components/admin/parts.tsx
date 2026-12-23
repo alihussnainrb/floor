@@ -206,7 +206,7 @@ export function NeedsYou({ needs }: { needs: Need[] }) {
 /** The page's right rail. */
 export function Rail({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <aside aria-label={label} className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+    <aside aria-label={label} className="rail">
       {children}
     </aside>
   )
