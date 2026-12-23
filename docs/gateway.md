@@ -53,7 +53,8 @@ floor gateway routes
 ## Certificates
 
 Every hostname with an enabled route gets its own certificate, issued as soon as the route
-exists and renewed 30 days before it expires:
+exists and renewed 30 days before it expires. So does the
+[address of a project with devices](#project-addresses):
 
 - **Production**: Let's Encrypt through ACME HTTP-01. Let's Encrypt fetches
   `http://<hostname>/.well-known/acme-challenge/…` from the gateway, so the hostname's DNS must
@@ -150,13 +151,46 @@ every trust store, ESP-IDF's bundle included), and sign in to floord's broker wi
 device token ([mqtt.md](mqtt.md)).
 
 - **Hostname check.** The gateway accepts TLS only for floord's own hostname
-  (`server.public_url`'s, where the device SDKs connect unless told otherwise) and for hostnames
-  with an `mqtt` route. A project's hostname is neither until it has such a route.
+  (`server.public_url`'s), for [projects' addresses](#project-addresses), and for hostnames with
+  an `mqtt` route.
 - **Broker connection.** It connects to `mqtt_upstream` and passes the bytes both ways.
 - **Device addresses.** `mqtt_proxy_protocol` (on by default) sends a PROXY v2 header, so the
-  broker sees each device's real address. The broker believes the header only from this
-  machine.
+  broker sees each device's real address, the hostname it called, and whose address that is. The
+  broker believes the header only from this machine. With it off, projects' addresses are refused
+  on this port: the broker couldn't keep other projects' devices out.
 - **Status.** `floor gateway status` shows open connections.
+
+## Project addresses
+
+With `[deploys] projects_domain` set ([deploys.md](deploys.md#project-addresses)), a project's
+devices use its own address for everything: `gate.floor-apps.example` on 443 and 8883. Floor
+answers these there itself, whatever the project deploys, each path exactly as written:
+
+| Request | For |
+|---|---|
+| `POST /v1/devices/claim` | [Claiming](devices.md#2-claim-once-and-again-after-a-factory-reset) |
+| `POST /v1/devices/token` | [Device tokens](devices.md#3-get-a-device-token-every-hour) |
+| WebSocket at `/v1/connect/agent` | [Floor Connect](devices.md#floor-connect-a-shell-on-a-linux-device) |
+| WebSocket at `/mqtt` | MQTT over WebSocket |
+
+Everything else there is the project's: another method, a page at `/mqtt`, `/v1/devices/other`.
+The list is `FLOORS` in `crates/core/src/addresses.rs`, and the gateway, floord and deploys all go
+by it.
+
+- **That project only.** Another project's device is refused at the address, on both ports.
+- **When it starts.** The address gets its certificate when the project gets its first device,
+  claim code, device type or enrollment group, with nothing deployed. Not earlier, because
+  Let's Encrypt limits how many new certificates a domain gets in a week. Until then TLS to it
+  fails. A project from before `projects_domain` was set gets its address within a minute of its
+  first device.
+- **When the domain changes.** Set another `projects_domain` and projects with devices get an
+  address there too; the old one keeps working for the devices that have it built in, for as long
+  as its DNS record points here and it stays among the project's hostnames.
+- **Customers' own hostnames.** Floor answers the same requests there too, unless a route of the
+  project covers the path: then the project's app gets them, as it always did.
+- **Which address devices use.** A device's `address` is the URL it last signed in at, and
+  `mqtt_host` the hostname it last connected to MQTT at. Floor's own address goes on working for
+  every project's devices.
 
 ## Access logs and traffic
 

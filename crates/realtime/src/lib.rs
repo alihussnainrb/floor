@@ -32,6 +32,8 @@ pub struct RealtimeState {
     pub webhooks: Option<floor_webhooks::WebhooksState>,
     /// Who hears devices' update progress (`<project>/<device>/ota/status`): the releases module.
     pub ota: Arc<std::sync::OnceLock<OtaHandler>>,
+    /// Whether the project's backend can take more messages ([`RealtimeState::set_room`]).
+    pub(crate) room: Arc<std::sync::OnceLock<RoomCheck>>,
     /// Desired-config publishes one at a time, so the retained message is always the newest.
     pub(crate) config_publish: Arc<tokio::sync::Mutex<()>>,
     /// Floor Connect sessions not over yet.
@@ -42,6 +44,9 @@ pub struct RealtimeState {
 
 /// Called with (project, hardware id, payload) for each `ota/status` message.
 pub type OtaHandler = Arc<dyn Fn(String, String, Vec<u8>) + Send + Sync>;
+
+/// Whether `n` more messages on a topic have room to wait for the project's backend.
+pub type RoomCheck = Arc<dyn Fn(&str, usize) -> bool + Send + Sync>;
 
 impl RealtimeState {
     pub fn new(identity: IdentityState) -> Self {
@@ -56,6 +61,7 @@ impl RealtimeState {
             telemetry: None,
             webhooks: None,
             ota: Arc::default(),
+            room: Arc::default(),
         }
     }
 
@@ -69,6 +75,12 @@ impl RealtimeState {
     /// exists; every clone sees it).
     pub fn set_ota(&self, handler: OtaHandler) {
         let _ = self.ota.set(handler);
+    }
+
+    /// Ask `check` before a batch's readings go on to the project's backend: while it has no
+    /// room, the batch waits and the device sends no more (set once, like [`Self::set_ota`]).
+    pub fn set_room(&self, check: RoomCheck) {
+        let _ = self.room.set(check);
     }
 
     /// Send device events to the project's webhook endpoints too.

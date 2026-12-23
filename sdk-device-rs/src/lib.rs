@@ -25,7 +25,7 @@
 //! async fn main() -> floor_device::Result<()> {
 //!     let (key, _) = DeviceKey::load_or_create("/var/lib/floor/device.key")?;
 //!     let device = Device::new(
-//!         Config::new("https://usefloor.dev", "sl", "SL-GW-0142")
+//!         Config::new("https://sl.floor.example", "sl", "SL-GW-0142")
 //!             .claim_code("K4M7-77Q2-X9AB")
 //!             .kind("sl-gateway")
 //!             .firmware_version("3.0.11"),
@@ -49,20 +49,29 @@
 //! }
 //! ```
 
+mod clock;
 mod config;
+#[cfg(feature = "connect")]
+mod connect;
 mod connection;
 mod device;
+mod download;
 mod error;
 mod gateway;
 mod key;
 mod messages;
+mod outbox;
+mod spool;
 
 pub use config::{Config, valid_hardware_id};
+#[cfg(feature = "connect")]
+pub use connect::{ConnectEvent, ConnectPolicy};
 pub use connection::{Connection, Event, Publisher, QoS};
 pub use device::{Claim, Device, Status, Token};
 pub use error::{Error, Result};
 pub use gateway::Gateway;
 pub use key::DeviceKey;
 pub use messages::{Command, Desired, OtaOffer, OtaState};
+pub use outbox::{Outbox, OutboxStats};
 /// The P-256 public key type, for [`OtaOffer::verify`].
 pub use p256::ecdsa::VerifyingKey;

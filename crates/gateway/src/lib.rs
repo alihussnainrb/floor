@@ -90,6 +90,8 @@ pub struct GatewayConfig {
     /// are served with it instead of a certificate of their own. With ACME they need
     /// `acme.dns`; without it each hostname still gets its own.
     pub wildcards: Vec<String>,
+    /// Where projects get addresses of their own (`deploys.projects_domain`).
+    pub projects_domain: Option<floor_core::ProjectsDomain>,
     /// floord's own hostname (from `server.public_url`). Subdomains are told to CNAME to it,
     /// and what it resolves to is taken as this server's address unless `public_ips` says.
     pub server_hostname: Option<String>,
@@ -191,6 +193,7 @@ impl GatewayConfig {
             upstream_timeout: Duration::from_secs(60),
             acme: None,
             wildcards: vec![],
+            projects_domain: None,
             server_hostname: None,
             public_ips: vec![],
         }
@@ -356,10 +359,11 @@ impl GatewayState {
     }
 
     /// Rebuild the routing table from the database and wake the certificate worker, when the
-    /// routes (or their projects' hostnames) changed since last time.
+    /// routes, their projects' hostnames or the projects with devices changed since last time.
     pub async fn reload(&self) -> anyhow::Result<()> {
         let rows = routes::routing_rows(&self.db).await?;
-        let print = routes::fingerprint(&rows);
+        let addresses = self.addresses().await?;
+        let print = routes::fingerprint(&rows, &addresses);
         let last = self
             .loaded
             .swap(print, std::sync::atomic::Ordering::Relaxed);
@@ -370,9 +374,32 @@ impl GatewayState {
             .iter()
             .filter_map(|r| routes::to_route(self, r))
             .collect();
-        *self.table.write().expect("table lock") = Arc::new(RouteTable::new(list));
+        *self.table.write().expect("table lock") =
+            Arc::new(RouteTable::new(list).with_addresses(addresses));
         self.wake.notify_one();
         Ok(())
+    }
+
+    /// The hostnames of projects with devices: (hostname, project, whether it's on Floor's
+    /// domain).
+    async fn addresses(&self) -> anyhow::Result<Vec<(String, String, bool)>> {
+        let rows: Vec<(String, String, bool)> = sqlx::query_as(
+            "SELECT h.hostname, v.slug, h.from_floor
+               FROM devices.projects v JOIN core.project_hostnames h ON h.project_id = v.id
+              ORDER BY h.hostname",
+        )
+        .fetch_all(&self.db)
+        .await?;
+        let domain = self.config.projects_domain.as_ref();
+        Ok(rows
+            .into_iter()
+            // Floor's own hostname serves every project, even if one lists it.
+            .filter(|(host, ..)| self.config.server_hostname.as_ref() != Some(host))
+            .map(|(host, slug, from_floor)| {
+                let on_floors = from_floor || domain.is_some_and(|d| d.address(&slug) == host);
+                (host, slug, on_floors)
+            })
+            .collect())
     }
 
     pub(crate) async fn reload_or_log(&self) {

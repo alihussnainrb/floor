@@ -436,6 +436,26 @@ impl Functions {
         }
     }
 
+    /// Whether `n` more messages on `topic` can wait for the functions that hear it without
+    /// pushing others out.
+    pub(crate) fn has_mqtt_room(&self, topic: &str, n: usize) -> bool {
+        let mut levels = topic.split('/');
+        let Some(p) = levels.next().and_then(|name| self.project(name)) else {
+            return true;
+        };
+        let device = levels.next().unwrap_or_default();
+        let st = p.state.lock().expect("project lock");
+        let Some(v) = &st.version else { return true };
+        let hear: Vec<&Arc<str>> = v
+            .manifest
+            .handlers
+            .iter()
+            .filter(|h| matches!(&h.on, On::Mqtt { filter, .. } if floor_mqtt::topic::matches(filter, topic)))
+            .map(|h| &h.name)
+            .collect();
+        st.queue.has_room(&hear, device, n)
+    }
+
     fn on_device(&self, p: &Arc<Project>, event: &str, json: &str) {
         let mut st = p.state.lock().expect("project lock");
         let Some(v) = st.version.clone() else { return };

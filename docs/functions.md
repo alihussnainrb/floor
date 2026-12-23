@@ -228,6 +228,8 @@ Metrics: `floor_functions_events_total{project, type, outcome}` with `outcome` =
 - At most 10,000 events and 64 MiB wait per project, one device having at most a tenth of that;
   beyond it the oldest are dropped and counted. They wait in memory: a restart of floord loses
   what waits (jobs and cron runs are in the database and aren't lost).
+  A device's `telemetry/batch` pushes nothing out at first: while its readings don't fit, it
+  waits up to 30 s, and the device with it.
 
 Delivery is at least once: a handler must tolerate seeing an event twice. Use
 `floor-event-id` (for example a unique key in the database, or KV compare-and-set).

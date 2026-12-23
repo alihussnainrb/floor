@@ -29,7 +29,7 @@ floor::permissions! {
 }
 ```
 
-That defines `visits:read`, `visits:remark`, `visits:reopen`, `gates:open`, `vehicles:read` and `vehicles:write`, and which roles have each. A role not listed doesn't have it. Name roles with `_`, not `-`: `group_admin` can be written here, `group-admin` can't.
+That defines `visits:read`, `visits:remark`, `visits:reopen`, `gates:open`, `vehicles:read` and `vehicles:write`, and which roles have each. A role not listed doesn't have it. A role whose name has a `-` goes in quotes: `"group-admin"`.
 
 ## On a route: `can`
 
@@ -66,6 +66,75 @@ pub async fn post(cx: Cx, Path(id): Path<i64>, Json(r): Json<Remark>) -> Result<
 
 - **`cx.can("gates:open")`** is `true` when the caller's roles allow it, `false` otherwise (and when nobody is signed in).
 - **`cx.require("gates:open")?`** is a 403 unless they do.
+
+## Limits: only their own records
+
+Some rules aren't yes or no: a user may edit a vehicle, but only their own. Put the limit in brackets after the role:
+
+```rust
+// permissions.rs
+floor::permissions! {
+    vehicles: { read: [admin, guard, user(own)], edit: [admin, user(own)] },
+    members: { manage: [admin, group_admin(group)] };
+    group = groups_of,
+}
+
+/// The groups this person runs, from your own tables.
+async fn groups_of(cx: floor::Cx) -> floor::Result<Vec<String>> {
+    let me = cx.user()?.sub.clone();
+    Ok(floor::sqlx::query_scalar("select id::text from groups where admin_id = $1::uuid")
+        .bind(me)
+        .fetch_all(cx.db())
+        .await?)
+}
+```
+
+- **`own`** is built in: the caller's user id.
+- **Any other limit** is a function of yours, after the `;`. It gives the keys the caller has. Floor runs it only for a role that has the limit.
+- **`user(own, group)`** is either one.
+
+Say once which keys a record has:
+
+```rust
+impl Limited for Vehicle {
+    fn limit_key(&self, limit: &str) -> Option<String> {
+        match limit {
+            "own" => Some(self.owner_id.to_string()),
+            _ => None,
+        }
+    }
+}
+```
+
+A handler takes the caller's `Limit` and checks the record with it:
+
+```rust
+#[patch(can = "vehicles:edit")]
+pub async fn patch(cx: Cx, limit: Limit, Path(id): Path<Uuid>, Json(e): Json<Edit>) -> Result<NoContent> {
+    let vehicle = load(&cx, id).await?;
+    limit.check(&vehicle)?;          // 403 when it isn't theirs
+    // …
+}
+```
+
+A list asks the database for only the records inside it:
+
+```rust
+#[get(can = "vehicles:read")]
+pub async fn get(cx: Cx, limit: Limit) -> Result<Json<Vec<Vehicle>>> {
+    Ok(Json(sqlx::query_as("select * from vehicles where $1 or owner_id = any($2::uuid[])")
+        .bind(limit.all())           // an admin: every record
+        .bind(limit.keys("own"))
+        .fetch_all(cx.db())
+        .await?))
+}
+```
+
+- **A handler that forgets it doesn't ship.** When a route's permission has a limited role and the handler doesn't take a `Limit`, the backend stops at start and its tests fail. Floor can't see whether you then use it, so test it with `t.sign_in_user(id, roles)`.
+- **When a record changes hands,** check it before and after: `limit.check` on the edited vehicle keeps a user from giving theirs away.
+- **`cx.can("vehicles:edit")`** is `false` for a role with a limit, because it can't do it to every record. Ask `cx.limit("vehicles:edit").await?` instead, in a WebSocket or a `signed_in` route too.
+- **Realtime channels** can't use a limited permission: everyone on a channel hears every message.
+- **A role in an organization** that has the permission has it without limits.
 
 ## Organizations
 
@@ -137,7 +206,7 @@ if (can(user, 'gates:open')) showOpenButton()                       // 'gates:cl
 listen(floor.realtime, channels.lanes, (card) => showCard(card.plate)) // card: LaneCard
 ```
 
-`can` decides as the backend does, from the same table. `listen` takes `@usefloor/floor`'s `floor.realtime` or anything with the same `subscribe`. See [The dashboard client](/docs/build/dashboard-client).
+`can` decides as the backend does, from the same table. When a role has a limit, the client also has `limitOf(user, 'vehicles:edit')`: `'all'`, the limits (`['own']`), or `[]` for none. `listen` takes `@usefloor/floor`'s `floor.realtime` or anything with the same `subscribe`. See [The dashboard client](/docs/build/dashboard-client).
 
 ## In tests
 

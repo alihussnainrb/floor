@@ -107,14 +107,24 @@ const DEVICE_FILTER: &str = "d.project_id = $1 AND d.status = 'active'
            AND ($3::text IS NULL OR d.kind = $3) AND d.labels @> $4::jsonb
            AND (cardinality($6::text[]) = 0 OR d.hardware_id = ANY($6))";
 
-fn series_sql(plan: &Plan, agg: Aggregate, key: &str) -> String {
+/// `named`: the query names its devices (`$6`). Their readings then come from the index that
+/// leads with the device, so one device's chart doesn't read the whole fleet's.
+fn series_sql(plan: &Plan, agg: Aggregate, key: &str, named: bool) -> String {
     let raw = plan.tier == "raw";
+    let only = if named {
+        format!(
+            "
+             AND r.device_id = ANY(ARRAY(SELECT d.id FROM devices.devices d WHERE {DEVICE_FILTER}))"
+        )
+    } else {
+        String::new()
+    };
     format!(
         "WITH per_device AS (
            SELECT date_bin(make_interval(secs => $7), r.{time}, timestamptz '2000-01-01 00:00:00+00') AS b,
                   r.device_id, {dev} AS v
            FROM {table} r
-           WHERE r.project_id = $1 AND r.field = $2 AND r.{time} >= $8 AND r.{time} < $9
+           WHERE r.project_id = $1 AND r.field = $2 AND r.{time} >= $8 AND r.{time} < $9{only}
            GROUP BY 1, 2)
          SELECT {key} AS key, extract(epoch FROM pd.b)::int8 AS t, {grp} AS value
          FROM per_device pd JOIN devices.devices d ON d.id = pd.device_id
@@ -136,7 +146,7 @@ async fn series(
     from: OffsetDateTime,
     to: OffsetDateTime,
 ) -> Result<Vec<(String, i64, f64)>> {
-    let sql = series_sql(plan, agg, key);
+    let sql = series_sql(plan, agg, key, !f.devices.is_empty());
     let rows: Vec<(String, i64, Option<f64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(f.project)
         .bind(&f.field)

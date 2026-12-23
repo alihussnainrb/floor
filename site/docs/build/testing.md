@@ -67,6 +67,7 @@ sqlx::query("insert into edge_events (event_id, lane_id, action, at) values ('ol
 | Method | Gives |
 |---|---|
 | `t.sign_in(&["guard"])` | A token for a new user with those roles, in the organization `test-org` |
+| `t.sign_in_user(id, &["user"])` | The same for the user whose id is `id`, to test what they may do with their own records |
 | `t.sign_in_device("dev-1")` | A token for the project's device `dev-1`, for `device` routes |
 | `t.sign_in_as(user)` | A token for a `floor::User` you build: another organization, no organization, a service client |
 

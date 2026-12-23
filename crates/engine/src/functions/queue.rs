@@ -263,6 +263,25 @@ impl Queue {
         (gone, timers)
     }
 
+    /// Whether `n` more of `device`'s messages can wait for each of `handlers` without dropping
+    /// any that wait. True for more than ever fits once nothing waits: waiting longer won't help.
+    pub fn has_room(&self, handlers: &[&Arc<str>], device: &str, n: usize) -> bool {
+        if handlers.is_empty() || self.order.is_empty() {
+            return true;
+        }
+        let most = (self.caps.items / 10).max(1);
+        let lanes_have = handlers.iter().all(|name| {
+            self.handlers
+                .get(*name)
+                .filter(|h| h.batch.is_none())
+                .and_then(|h| h.lanes.get(device))
+                .is_none_or(|l| l.waiting.is_empty() || l.waiting.len() + n <= most)
+        });
+        lanes_have
+            && self.items + n * handlers.len() <= self.caps.items
+            && self.bytes < self.caps.bytes
+    }
+
     /// Adds an event for `handler`, dropping the oldest waiting ones when there's no room.
     pub fn push(&mut self, handler: &Arc<str>, item: Item, now: Instant) -> Pushed {
         let mut out = Pushed::default();
@@ -689,6 +708,31 @@ mod tests {
         }
         assert_eq!(q.len(), 20);
         assert_eq!(text(&q.next().unwrap()), ["d5:5"]);
+    }
+
+    #[test]
+    fn room_is_what_fits_without_dropping_anything() {
+        let (one, all): (Arc<str>, Arc<str>) = (Arc::from("events"), Arc::from("all"));
+        let mut q = queue(100, &[shape("events", None), shape("all", batch(500, 200))]);
+        // Nothing waits: even more than fits may come, since it won't get better.
+        assert!(q.has_room(&[&one], "a", 500));
+        for n in 0..4 {
+            assert!(q.push(&one, msg("a", n), Instant::now()).dropped.is_empty());
+        }
+        // One device has a tenth of the room in a handler that takes one at a time.
+        assert!(q.has_room(&[&one], "a", 6));
+        assert!(!q.has_room(&[&one], "a", 7));
+        assert!(q.has_room(&[&one], "b", 96), "another device's are its own");
+        // A batching handler has one lane for all; each handler counts its own copy.
+        assert!(q.has_room(&[&all], "a", 96));
+        assert!(!q.has_room(&[&all], "a", 97));
+        assert!(!q.has_room(&[&one, &all], "b", 49));
+        assert!(q.has_room(&[], "a", 1000), "nobody hears it");
+        // What it says fits, does.
+        for n in 0..6 {
+            assert!(q.push(&one, msg("a", n), Instant::now()).dropped.is_empty());
+        }
+        assert_eq!(q.push(&one, msg("a", 9), Instant::now()).dropped.len(), 1);
     }
 
     #[test]

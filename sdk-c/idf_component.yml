@@ -1,0 +1,26 @@
+version: "0.2.0"
+description: "Floor's device SDK: claim, device tokens, MQTT, telemetry with an offline outbox, commands, settings, firmware updates and Floor Connect rings"
+url: "https://github.com/alihussnainrb/floor"
+repository: "https://github.com/alihussnainrb/floor.git"
+repository_info:
+  path: "sdk-c"
+license: "Apache-2.0"
+tags:
+  - iot
+  - mqtt
+  - floor
+  - ota
+targets:
+  - esp32
+  - esp32s2
+  - esp32s3
+  - esp32c3
+  - esp32c6
+dependencies:
+  idf: ">=5.1"
+files:
+  exclude:
+    - "tests/**/*"
+    - "examples/linux/**/*"
+    - "ports/openssl/**/*"
+    - "ports/posix/**/*"

@@ -715,6 +715,10 @@ async fn too_many_waiting_drop_the_oldest() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(w.status().waiting, 20);
     assert_eq!(w.counts("mqtt.events").dropped, 30);
+    // So a device's batch of readings waits, unless nobody there hears them.
+    assert!(!w.engine.has_mqtt_room("sac/dev-99/events", 1));
+    assert!(w.engine.has_mqtt_room("sac/dev-99/other", 500));
+    assert!(w.engine.has_mqtt_room("sl/dev-99/events", 500));
     let mut f = function().await;
     w.point("v1", Ok(Upstream::Tcp(f.at)));
     let mut got: Vec<u32> = f

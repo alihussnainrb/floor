@@ -276,6 +276,10 @@ impl Runtime {
         };
         let handler = route.handler.clone();
         let (hcx, hinfo) = (cx.clone(), info.clone());
+        let limited = match route.auth {
+            Auth::Can(p) if route.takes_limit => Some(p),
+            _ => None,
+        };
         let fut = async move {
             if let Some(e) = refused {
                 return e.into_response();
@@ -286,6 +290,12 @@ impl Runtime {
                         return e.into_response();
                     }
                 }
+            }
+            if let Some(p) = limited {
+                match hcx.limit(p).await {
+                    Ok(l) => hcx.set(crate::limit::RouteLimit(l)),
+                    Err(e) => return e.into_response(),
+                };
             }
             handler(hcx, req).await
         };
@@ -388,6 +398,10 @@ impl Runtime {
                 if self.shared.permissions.allows(&u.roles, p)
                     || u.org_permissions.iter().any(|q| q == p) =>
             {
+                Ok(())
+            }
+            // Only on some records: the handler takes the limit (App::check sees to it).
+            (Auth::Can(p), Some(u)) if !self.shared.permissions.limits(&u.roles, p).is_empty() => {
                 Ok(())
             }
             (Auth::Can(p), Some(_)) => {

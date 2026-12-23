@@ -89,9 +89,10 @@ pub(crate) async fn routing_rows(db: &PgPool) -> Result<Vec<RouteRow>> {
 }
 
 /// What about the routes changes routing: when it's the same, the table needn't be rebuilt.
-pub(crate) fn fingerprint(rows: &[RouteRow]) -> u64 {
+pub(crate) fn fingerprint(rows: &[RouteRow], addresses: &[(String, String, bool)]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    addresses.hash(&mut h);
     for r in rows {
         (
             r.id,

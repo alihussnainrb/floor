@@ -98,8 +98,8 @@ To turn it on:
    [sharing Floor's domain](#sharing-floors-domain).
 2. **Point `*.<domain>` at the server** and give floord DNS access for the certificate
    ([gateway.md](gateway.md#certificates)). Without `[gateway.acme.dns]` each address gets a
-   certificate of its own once something is deployed to it, and Let's Encrypt limits how many a
-   domain gets in a week.
+   certificate of its own once the project has devices or something is deployed to it, and Let's
+   Encrypt limits how many a domain gets in a week.
 3. **Before customers use it, get the domain on the
    [Public Suffix List](https://publicsuffix.org/submit/).** Until browsers know it, a page at
    `a.<domain>` can set a cookie for `<domain>` that they then send to every other project there:
@@ -135,6 +135,10 @@ trusted_projects = true
 
 What to know about addresses:
 
+- **Devices use them too.** On this address Floor answers a project's devices itself, at
+  [four exact paths](gateway.md#project-addresses). A deploy can't mount an app at one of them,
+  and an app that covers one (mounted at `/`, say) is told in the deploy's events what it won't
+  get.
 - **Projects from before it was set** have no address yet. They get it with their first deploy
   that names no hostname, or when it's added in Settings › General.
 - **Customers may drop their project's address and take it back,** but no other name on the

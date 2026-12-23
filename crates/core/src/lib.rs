@@ -1,6 +1,7 @@
 //! Floor core module: projects (tenants), hostnames, encrypted secrets, the shared error type
 //! and the platform-wide migrations.
 
+pub mod addresses;
 pub mod audit;
 pub mod crypto;
 pub mod domain;
@@ -15,6 +16,7 @@ pub mod secrets;
 pub mod uds;
 pub mod validate;
 
+pub use addresses::ProjectAddress;
 pub use audit::AuditNote;
 pub use crypto::SecretBox;
 pub use domain::ProjectsDomain;

@@ -366,6 +366,13 @@ floor::channel!(pub Gates = "gates", crate::model::GateEvent, can = "gates:read"
 A `can = "…"` (on a route or a channel) that `permissions.rs` doesn't define stops the backend
 at start, and fails its tests.
 
+**Limits on records:** `user(own)` lets a role only on its own records, and `; group = groups_of`
+at the end defines another limit as an `async fn(Cx)` giving the caller's keys. A route on such a
+permission must take `limit: Limit` (`limit.check(&record)?`, `limit.keys("own")` for a query), or
+the backend stops at start. `cx.can` is `false` for a limited role; `cx.limit("…").await?` asks
+which records. Channels and `#[ws(can)]` can't use one. The manifest has it as `limited`, and the
+client as `limitOf`.
+
 **Who may listen:** the backend declares its channels when it links, and Floor's realtime hub
 enforces them for signed-in users (operators, service tokens and backends hear everything):
 

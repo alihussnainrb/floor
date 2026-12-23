@@ -32,6 +32,9 @@ typedef struct {
     int fd;
     uint16_t next_id;
     time_t last_sent;
+    /* PUBACKs and SUBACKs that came while a nested wait (a publish from inside a callback)
+     * was reading: (type << 16) | packet id. */
+    uint32_t early[8];
     uint8_t buf[16384];
 } mini_t;
 
@@ -158,9 +161,19 @@ static int dispatch(mini_t *m, int type, size_t len)
 static int wait_for(mini_t *m, uint8_t want, uint16_t id, uint8_t *code)
 {
     time_t until = time(NULL) + 10;
+    size_t i;
     while (time(NULL) < until) {
         size_t len = 0;
-        int type = read_packet(m, &len, 1000);
+        int type;
+        /* Already taken by a nested wait (a callback publishing while we waited)? */
+        for (i = 0; id && i < 8; i++)
+            if (m->early[i] == ((uint32_t)want << 16 | id)) {
+                m->early[i] = 0;
+                if (code)
+                    *code = 0; /* a granted QoS or success: refusals aren't kept */
+                return 0;
+            }
+        type = read_packet(m, &len, 1000);
         if (type < 0)
             return -1;
         if (type == 0)
@@ -169,6 +182,16 @@ static int wait_for(mini_t *m, uint8_t want, uint16_t id, uint8_t *code)
             if (code)
                 *code = want == 0x20 ? m->buf[1] : m->buf[2];
             return 0;
+        }
+        if (((type & 0xF0) == 0x40 || ((type & 0xF0) == 0x90 && len >= 3 && m->buf[2] != 0x80)) &&
+            len >= 2) {
+            /* An outer wait's acknowledgment: keep it for them. */
+            for (i = 0; i < 8; i++)
+                if (!m->early[i]) {
+                    m->early[i] = (uint32_t)(type & 0xF0) << 16 | (uint32_t)(m->buf[0] << 8 | m->buf[1]);
+                    break;
+                }
+            continue;
         }
         if (dispatch(m, type, len) != 0)
             return -1;
@@ -392,6 +415,41 @@ int main(void)
     }
     /* One more telemetry message, after the script's type is in place. */
     floor_publish_telemetry(&dev, "{\"temp_c\":22.5,\"lamps_on\":5}");
+
+    /* Offline: readings wait in the outbox, each with its own time, and go as one
+     * telemetry/batch message after the next connect (this client returns from a QoS 1
+     * publish once the broker acknowledged it). */
+    {
+        static char box[4096];
+        char r[96];
+        int i;
+        floor_disconnect(&dev);
+        floor_outbox_init(&dev, box, sizeof box);
+        for (i = 0; i < 3; i++) {
+            snprintf(r, sizeof r, "{\"temp_c\":%d.5,\"ts\":%lld}", 18 + i,
+                     (long long)(now_s(NULL) - 300 + i * 60));
+            if (floor_publish_telemetry(&dev, r) != FLOOR_OK)
+                FAIL("keeping a reading offline failed");
+        }
+        printf("e2e: %zu readings wait offline\n", floor_outbox_stats(&dev).queued);
+        if ((rc = floor_connect(&dev)) != FLOOR_OK)
+            FAIL("connecting again: %s", floor_strerror(rc));
+        until = time(NULL) + 10;
+        while (floor_outbox_stats(&dev).queued > 0 && time(NULL) < until) {
+            size_t len = 0;
+            int type = read_packet(&mini, &len, 500);
+            if (type > 0)
+                dispatch(&mini, type, len);
+            floor_tick(&dev);
+        }
+        if (floor_outbox_stats(&dev).queued != 0 || floor_outbox_stats(&dev).sent != 3)
+            FAIL("the outbox should have sent its 3 readings");
+        printf("e2e: the outbox sent its backlog in a batch\n");
+        /* Online it goes through the outbox too, and leaves once it's acknowledged. */
+        if (floor_publish_telemetry(&dev, "{\"temp_c\":23.5}") != FLOOR_OK ||
+            floor_outbox_stats(&dev).queued != 0 || floor_outbox_stats(&dev).sent != 4)
+            FAIL("a reading taken online should be acknowledged at once");
+    }
     floor_disconnect(&dev);
     floor_openssl_free(&key);
     if (!answered)

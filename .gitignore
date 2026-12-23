@@ -8,3 +8,6 @@ target/
 *.key
 /deploy/.data/
 floord.local.toml
+
+# C SDK builds (cmake -B build/sdk-c).
+/build/

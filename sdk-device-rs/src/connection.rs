@@ -1,26 +1,52 @@
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use rumqttc::QoS;
 use rumqttc::{
     AsyncClient, ConnectReturnCode, ConnectionError, Event as MqttEvent, EventLoop, MqttOptions,
-    Packet, Publish, SubscribeReasonCode, TlsConfiguration, Transport,
+    NetworkOptions, Outgoing, Packet, Publish, SubscribeReasonCode, TlsConfiguration, Transport,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
+use crate::clock::{parse_rfc3339_ms, unix_now_ms};
 use crate::config::Endpoint;
 use crate::device::unix_now;
 use crate::messages::ota_status_body;
+use crate::outbox::{Batch, Leased, MAX_BATCH_BYTES, OutboxStats, Queue, Route};
 use crate::{Command, Config, Desired, Device, Error, OtaOffer, OtaState, Result, Token};
 
 /// Renew the token this long before it ends: the broker closes connections whose token ended.
 const RENEW_BEFORE: i64 = 300;
+/// ...plus a random part up to this, so a fleet that connected together doesn't renew together.
+const RENEW_SPREAD: u64 = 600;
+/// floord acknowledges once it has stored, so while its database restarts this can take a while.
+/// Past this the connection is taken for broken and made again.
+const ACK_TIMEOUT: Duration = Duration::from_secs(300);
+/// After connecting with a backlog (this many readings or more), wait a random time up to the
+/// spread before sending it.
+const BACKLOG: usize = 20;
+const FLUSH_SPREAD: Duration = Duration::from_secs(3);
+/// Batches start this big, grow while the link takes them quickly and shrink when it doesn't.
+const FIRST_BATCH_BYTES: usize = 16 * 1024;
+const LEAST_BATCH_BYTES: usize = 1024;
+const QUICK_ACK: Duration = Duration::from_secs(2);
+const SLOW_ACK: Duration = Duration::from_secs(10);
 /// Floor's broker takes packets up to 256 KiB.
 const MAX_PACKET: usize = 256 * 1024;
+/// To connect (TCP, TLS and the broker's answer), and to hand the network what's to be sent. A
+/// satellite or 2G link needs more than the few seconds a data center does.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// A connection that lasted this long was a good one: the next backoff starts over. (floord bans
+/// a device for 5 minutes after 15 connects in one.)
+const LASTED: Duration = Duration::from_secs(60);
+/// On close, wait this long at most for what's in the outbox to reach Floor.
+const DRAIN: Duration = Duration::from_secs(5);
 
 /// What happens on a device's connection.
 #[derive(Debug)]
@@ -47,8 +73,13 @@ pub enum Event {
         subtopic: String,
         payload: Vec<u8>,
     },
+    /// A Floor Connect session started, ended or was refused (with the `connect` feature and a
+    /// [`ConnectPolicy`](crate::ConnectPolicy)).
+    #[cfg(feature = "connect")]
+    Connect(crate::connect::ConnectEvent),
 }
 
+#[derive(Clone)]
 pub(crate) enum Sink {
     Single(mpsc::Sender<Event>),
     Tagged(String, mpsc::Sender<(String, Event)>),
@@ -56,7 +87,7 @@ pub(crate) enum Sink {
 
 impl Sink {
     /// False when nobody listens any more.
-    async fn send(&self, event: Event) -> bool {
+    pub(crate) async fn send(&self, event: Event) -> bool {
         match self {
             Self::Single(tx) => tx.send(event).await.is_ok(),
             Self::Tagged(tag, tx) => tx.send((tag.clone(), event)).await.is_ok(),
@@ -66,9 +97,59 @@ impl Sink {
 
 struct Shared {
     prefix: String,
-    client: Mutex<Option<AsyncClient>>,
+    link: Mutex<Link>,
     token: Mutex<Option<String>>,
     http: reqwest::Client,
+    outbox: Option<Mutex<Queue>>,
+    /// Publishes go to the client in the order their tags are kept.
+    send_lock: tokio::sync::Mutex<()>,
+    /// Something new in the outbox, an acknowledgment, or the connection changed.
+    wake: Notify,
+    /// The connection stopped answering: make a new one.
+    broken: Notify,
+    online: watch::Sender<bool>,
+}
+
+/// What a publish carries, to know what an acknowledgment is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Carries {
+    /// Not from the outbox.
+    Nothing,
+    /// The batch of readings with this number.
+    Readings(u64),
+    /// The outbox message with this number.
+    Message(u64),
+}
+
+/// The connection, and what's on its way over it. rumqttc reports every publish as it goes out
+/// (`Outgoing::Publish(pkid)`), in the order they were handed to it, so one tag per publish
+/// tells what each packet id carries.
+#[derive(Default)]
+struct Link {
+    client: Option<AsyncClient>,
+    /// Counts connections, so nothing said about one is taken for the next.
+    number: u64,
+    tags: VecDeque<Carries>,
+    flying: HashMap<u16, Carries>,
+}
+
+/// Takes the last tag back when its publish never reached the client (an error, or the caller
+/// gave up waiting).
+struct Tag<'a> {
+    link: &'a Mutex<Link>,
+    number: u64,
+    sent: bool,
+}
+
+impl Drop for Tag<'_> {
+    fn drop(&mut self) {
+        if !self.sent {
+            let mut link = self.link.lock().expect("link lock");
+            if link.number == self.number {
+                link.tags.pop_back();
+            }
+        }
+    }
 }
 
 /// Publishes under one device's topics. Cheap to clone and to keep in other tasks.
@@ -87,20 +168,44 @@ impl std::fmt::Debug for Publisher {
 }
 
 impl Publisher {
-    fn new(prefix: String, http: reqwest::Client) -> Self {
+    fn new(prefix: String, http: reqwest::Client, outbox: Option<Queue>) -> Self {
         Self {
             shared: Arc::new(Shared {
                 prefix,
-                client: Mutex::new(None),
+                link: Mutex::new(Link::default()),
                 token: Mutex::new(None),
                 http,
+                outbox: outbox.map(Mutex::new),
+                send_lock: tokio::sync::Mutex::new(()),
+                wake: Notify::new(),
+                broken: Notify::new(),
+                online: watch::channel(false).0,
             }),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn detached() -> Self {
-        Self::new("test/DEV/".into(), reqwest::Client::new())
+        Self::new("test/DEV/".into(), reqwest::Client::new(), None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn detached_with_outbox(outbox: crate::Outbox) -> Self {
+        Self::new(
+            "test/DEV/".into(),
+            reqwest::Client::new(),
+            Some(Queue::new(outbox)),
+        )
+    }
+
+    /// What the outbox holds and has done, when the device keeps one.
+    pub fn outbox(&self) -> Option<OutboxStats> {
+        self.with_outbox(|q| q.stats())
+    }
+
+    fn with_outbox<T>(&self, f: impl FnOnce(&mut Queue) -> T) -> Option<T> {
+        let q = self.shared.outbox.as_ref()?;
+        Some(f(&mut q.lock().expect("outbox lock")))
     }
 
     pub(crate) fn http(&self) -> &reqwest::Client {
@@ -108,21 +213,65 @@ impl Publisher {
     }
 
     fn set_client(&self, client: Option<AsyncClient>) {
-        *self.shared.client.lock().expect("publisher lock") = client;
+        let online = client.is_some();
+        {
+            let mut link = self.shared.link.lock().expect("link lock");
+            if !online && link.client.is_none() {
+                return;
+            }
+            *link = Link {
+                client,
+                number: link.number + 1,
+                ..Link::default()
+            };
+        }
+        // Whatever was in flight on the old one goes out again on the next.
+        self.with_outbox(Queue::release);
+        self.shared.online.send_replace(online);
+        self.shared.wake.notify_waiters();
+    }
+
+    /// rumqttc sent a publish (`pkid` 0 for QoS 0).
+    fn sent(&self, pkid: u16) {
+        let mut link = self.shared.link.lock().expect("link lock");
+        match link.tags.pop_front() {
+            None | Some(Carries::Nothing) => {}
+            Some(c) => {
+                link.flying.insert(pkid, c);
+            }
+        }
+    }
+
+    /// The broker acknowledged a QoS 1 publish.
+    fn acked(&self, pkid: u16) {
+        let what = self
+            .shared
+            .link
+            .lock()
+            .expect("link lock")
+            .flying
+            .remove(&pkid);
+        match what {
+            Some(Carries::Readings(id)) => self.with_outbox(|q| q.ack_batch(id)),
+            Some(Carries::Message(id)) => self.with_outbox(|q| q.ack_message(id)),
+            None | Some(Carries::Nothing) => return,
+        };
+        self.shared.wake.notify_waiters();
     }
 
     pub fn is_connected(&self) -> bool {
-        self.shared.client.lock().expect("publisher lock").is_some()
+        self.shared.link.lock().expect("link lock").client.is_some()
     }
 
     /// The current device token, for the product's `#[post(device)]` routes
     /// (`Authorization: Bearer <token>`).
     pub fn access_token(&self) -> Option<String> {
-        self.shared.token.lock().expect("publisher lock").clone()
+        self.shared.token.lock().expect("token lock").clone()
     }
 
-    /// Publish on a subtopic of the device's own (`telemetry`, `app/display`, …). Fails with
-    /// [`Error::NotConnected`] while the connection is down: nothing is queued for later.
+    /// Publish on a subtopic of the device's own (`app/display`, …). Fails with
+    /// [`Error::NotConnected`] while the connection is down, and nothing is kept: use
+    /// [`Publisher::telemetry`] and [`Publisher::event`] for what must arrive.
     pub async fn publish(
         &self,
         subtopic: &str,
@@ -130,47 +279,143 @@ impl Publisher {
         qos: QoS,
         retain: bool,
     ) -> Result<()> {
-        let client = self
-            .shared
-            .client
-            .lock()
-            .expect("publisher lock")
-            .clone()
-            .ok_or(Error::NotConnected)?;
+        self.send(subtopic, payload.into(), qos, retain, Carries::Nothing)
+            .await
+    }
+
+    async fn send(
+        &self,
+        subtopic: &str,
+        payload: Vec<u8>,
+        qos: QoS,
+        retain: bool,
+        carries: Carries,
+    ) -> Result<()> {
+        let _order = self.shared.send_lock.lock().await;
+        let (client, mut tag) = {
+            let mut link = self.shared.link.lock().expect("link lock");
+            let client = link.client.clone().ok_or(Error::NotConnected)?;
+            link.tags.push_back(carries);
+            let tag = Tag {
+                link: &self.shared.link,
+                number: link.number,
+                sent: false,
+            };
+            (client, tag)
+        };
         client
             .publish(
                 format!("{}{subtopic}", self.shared.prefix),
                 qos,
                 retain,
-                payload.into(),
+                payload,
             )
             .await
-            .map_err(|e| Error::Mqtt(e.to_string()))
+            .map_err(|e| Error::Mqtt(e.to_string()))?;
+        tag.sent = true;
+        Ok(())
     }
 
-    async fn publish_json(
-        &self,
-        subtopic: &str,
-        body: &Value,
-        qos: QoS,
-        retain: bool,
-    ) -> Result<()> {
-        self.publish(subtopic, serde_json::to_vec(body)?, qos, retain)
-            .await
+    /// A message that must arrive: kept in the outbox until acknowledged, or without one sent
+    /// at QoS 1 now.
+    async fn deliver(&self, route: Route, body: &Value, stamp: bool) -> Result<()> {
+        let body = serde_json::to_vec(body)?;
+        if self.shared.outbox.is_none() {
+            return self
+                .publish(&route.subtopic, body, QoS::AtLeastOnce, route.retain)
+                .await;
+        }
+        self.with_outbox(|q| q.push_message(route, body, stamp))
+            .unwrap_or(Ok(()))?;
+        self.shared.wake.notify_waiters();
+        Ok(())
     }
 
-    /// Readings, as a JSON object (fields of the device's type; may carry `ts`). QoS 0.
+    /// Readings, as a JSON object (fields of the device's type). It's stamped with `ts` (unix
+    /// milliseconds) unless it has one, and goes into the [`Outbox`](crate::Outbox): out at
+    /// once when online, and kept until floord has stored it. So this doesn't fail offline,
+    /// only when the reading isn't an object or is over 64 KiB. Without an outbox
+    /// ([`Config::no_outbox`]) it goes out at QoS 0, and fails offline.
     pub async fn telemetry(&self, readings: &impl Serialize) -> Result<()> {
-        self.publish(
-            "telemetry",
-            serde_json::to_vec(readings)?,
-            QoS::AtMostOnce,
-            false,
-        )
-        .await
+        let mut value = serde_json::to_value(readings)?;
+        let own_ts = own_time(&value)?;
+        if self.shared.outbox.is_none() {
+            stamp_now(&mut value);
+            return self
+                .publish(
+                    "telemetry",
+                    serde_json::to_vec(&value)?,
+                    QoS::AtMostOnce,
+                    false,
+                )
+                .await;
+        }
+        let body = serde_json::to_vec(&value)?;
+        self.with_outbox(|q| q.push_reading(body, own_ts))
+            .unwrap_or(Ok(()))?;
+        self.shared.wake.notify_waiters();
+        Ok(())
     }
 
-    /// Health for the console: `rssi_dbm`, `uptime_s`, `free_heap_kb`, `temp_c`… QoS 0.
+    /// Several readings at once (a JSON object each): readings the device sampled itself (a
+    /// sensor's buffer, a LoRa node's backlog). Give each its own `ts`; those without one are
+    /// stamped now, a millisecond apart. They go through the outbox like
+    /// [`Publisher::telemetry`]. Without an outbox at most 500, as one `telemetry/batch`
+    /// message at QoS 1.
+    pub async fn telemetry_batch<T: Serialize>(&self, readings: &[T]) -> Result<()> {
+        let mut values = Vec::with_capacity(readings.len());
+        for r in readings {
+            let v = serde_json::to_value(r)?;
+            values.push((own_time(&v)?, v));
+        }
+        if self.shared.outbox.is_none() {
+            if values.len() > crate::outbox::MAX_BATCH {
+                return Err(Error::Reading(format!(
+                    "at most {} in a batch",
+                    crate::outbox::MAX_BATCH
+                )));
+            }
+            let all: Vec<Value> = values
+                .into_iter()
+                .map(|(_, mut v)| {
+                    stamp_now(&mut v);
+                    v
+                })
+                .collect();
+            return self
+                .publish(
+                    "telemetry/batch",
+                    serde_json::to_vec(&all)?,
+                    QoS::AtLeastOnce,
+                    false,
+                )
+                .await;
+        }
+        for (own_ts, v) in values {
+            let body = serde_json::to_vec(&v)?;
+            self.with_outbox(|q| q.push_reading(body, own_ts))
+                .unwrap_or(Ok(()))?;
+        }
+        self.shared.wake.notify_waiters();
+        Ok(())
+    }
+
+    /// An event for the product (`events`: a door forced, a fault). Kept in the outbox until
+    /// Floor has it, ahead of any readings; a JSON object without a `ts` gets the time it
+    /// happened (unix milliseconds), since it may arrive hours later. It can arrive twice when
+    /// a connection breaks at the wrong moment: give it an `id` if that matters.
+    pub async fn event(&self, event: &impl Serialize) -> Result<()> {
+        let value = serde_json::to_value(event)?;
+        let stamp = value.as_object().is_some_and(|m| !m.contains_key("ts"));
+        let mut value = value;
+        if stamp && self.shared.outbox.is_none() {
+            stamp_now(&mut value);
+        }
+        self.deliver(kept("events"), &value, stamp).await
+    }
+
+    /// Health for the console: `rssi_dbm`, `uptime_s`, `free_heap_kb`, `temp_c`… QoS 0, for
+    /// right now only: it fails with [`Error::NotConnected`] offline.
     pub async fn health(&self, health: &impl Serialize) -> Result<()> {
         self.publish(
             "health",
@@ -184,33 +429,65 @@ impl Publisher {
     /// Answer a command as done (on `cmd/ack`).
     pub async fn ack(&self, command_id: &str, result: impl Serialize) -> Result<()> {
         let body = json!({ "id": command_id, "ok": true, "result": serde_json::to_value(result)? });
-        self.publish_json("cmd/ack", &body, QoS::AtLeastOnce, false)
-            .await
+        self.deliver(kept("cmd/ack"), &body, false).await
     }
 
     /// Answer a command as failed.
     pub async fn fail(&self, command_id: &str, error: impl Into<String>) -> Result<()> {
         let body = json!({ "id": command_id, "ok": false, "error": error.into() });
-        self.publish_json("cmd/ack", &body, QoS::AtLeastOnce, false)
-            .await
+        self.deliver(kept("cmd/ack"), &body, false).await
     }
 
-    /// Report the settings the device runs (retained on `state`).
+    /// Report the settings the device runs (retained on `state`). Offline, the last report is
+    /// the one that goes out.
     pub async fn report_state(&self, version: i64, config: &Map<String, Value>) -> Result<()> {
         let body = json!({ "version": version, "config": config });
-        self.publish_json("state", &body, QoS::AtLeastOnce, true)
-            .await
+        let route = Route {
+            subtopic: "state".into(),
+            retain: true,
+            latest_only: true,
+        };
+        self.deliver(route, &body, false).await
     }
 
     /// Report an update's progress (on `ota/status`).
     pub async fn ota_status(&self, release: &str, state: OtaState) -> Result<()> {
-        self.publish_json(
-            "ota/status",
-            &ota_status_body(release, &state),
-            QoS::AtLeastOnce,
-            false,
-        )
-        .await
+        let route = Route {
+            latest_only: matches!(state, OtaState::Downloading(_)),
+            ..kept("ota/status")
+        };
+        self.deliver(route, &ota_status_body(release, &state), false)
+            .await
+    }
+}
+
+fn kept(subtopic: &str) -> Route {
+    Route {
+        subtopic: subtopic.into(),
+        retain: false,
+        latest_only: false,
+    }
+}
+
+/// A reading's own `ts` in milliseconds, as Floor reads it: seconds, milliseconds or RFC 3339.
+/// `None` when it has none. One Floor can't read counts as now.
+fn own_time(reading: &Value) -> Result<Option<i64>> {
+    let Value::Object(map) = reading else {
+        return Err(Error::Reading("must be a JSON object".into()));
+    };
+    Ok(map.get("ts").map(|ts| match ts {
+        Value::String(s) => parse_rfc3339_ms(s).unwrap_or_else(unix_now_ms),
+        ts => match ts.as_f64() {
+            Some(t) if t > 1e11 => t as i64,
+            Some(t) => (t * 1000.0) as i64,
+            None => unix_now_ms(),
+        },
+    }))
+}
+
+fn stamp_now(v: &mut Value) {
+    if let Value::Object(map) = v {
+        map.entry("ts").or_insert_with(|| json!(unix_now_ms()));
     }
 }
 
@@ -261,9 +538,13 @@ impl Connection {
             .await
     }
 
-    /// Disconnect cleanly and stop.
+    /// Give what's in the outbox up to 5 seconds to reach Floor (when connected), then
+    /// disconnect cleanly and stop. What's left is in the spool file, if there is one.
     pub async fn close(self) {
-        self.handle.close().await;
+        let Self { rx, handle } = self;
+        // Nobody reads events any more: don't let a full queue of them hold it up.
+        drop(rx);
+        handle.close().await;
     }
 }
 
@@ -275,26 +556,229 @@ pub(crate) struct Handle {
 }
 
 impl Handle {
+    /// Tell it to stop, without waiting.
+    pub(crate) fn stop(&self) {
+        self.stop.send_replace(true);
+    }
+
     pub(crate) async fn close(self) {
-        let _ = self.stop.send(true);
+        self.stop();
         let _ = self.task.await;
     }
 }
 
-pub(crate) fn spawn_single(device: Device, token: Option<Token>) -> Connection {
+pub(crate) async fn spawn_single(device: Device, token: Option<Token>) -> Result<Connection> {
     let (tx, rx) = mpsc::channel(256);
-    let handle = spawn(device, token, Sink::Single(tx));
-    Connection { rx, handle }
+    let handle = spawn(device, token, Sink::Single(tx)).await?;
+    Ok(Connection { rx, handle })
 }
 
-pub(crate) fn spawn(device: Device, token: Option<Token>, sink: Sink) -> Handle {
-    let publisher = Publisher::new(device.config().prefix(), device.http().clone());
+pub(crate) async fn spawn(device: Device, token: Option<Token>, sink: Sink) -> Result<Handle> {
+    let outbox = match device.config().outbox.clone() {
+        Some(o) => Some(open_outbox(o).await?),
+        None => None,
+    };
+    let publisher = Publisher::new(device.config().prefix(), device.http().clone(), outbox);
     let (stop, stop_rx) = watch::channel(false);
-    let task = tokio::spawn(run(device, token, sink, publisher.clone(), stop_rx));
-    Handle {
+    let p = publisher.clone();
+    let task = tokio::spawn(async move {
+        let (over, over_rx) = watch::channel(false);
+        let mut helpers = Vec::new();
+        if p.shared.outbox.is_some() {
+            helpers.push(tokio::spawn(send_readings(p.clone(), over_rx.clone())));
+            helpers.push(tokio::spawn(send_messages(p.clone(), over_rx.clone())));
+            helpers.push(tokio::spawn(keep_saved(p.clone(), over_rx)));
+        }
+        run(device, token, sink, p.clone(), stop_rx).await;
+        over.send_replace(true);
+        for h in helpers {
+            let _ = h.await;
+        }
+        save(&p, true).await;
+        p.with_outbox(Queue::close);
+    });
+    Ok(Handle {
         publisher,
         stop,
         task,
+    })
+}
+
+/// The outbox with what its spool file holds. A connection of this device that's just closing
+/// still has the file for a moment.
+async fn open_outbox(cfg: crate::Outbox) -> Result<Queue> {
+    if cfg.spool.is_none() {
+        return Ok(Queue::new(cfg));
+    }
+    let give_up = Instant::now() + DRAIN * 2;
+    loop {
+        let c = cfg.clone();
+        let opened = tokio::task::spawn_blocking(move || Queue::open(c))
+            .await
+            .map_err(std::io::Error::other)??;
+        match opened {
+            Some(q) => return Ok(q),
+            None if Instant::now() < give_up => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            None => {
+                return Err(Error::Config(format!(
+                    "the spool file {} is in use by another device or process; give each its own",
+                    cfg.spool.unwrap_or_default().display()
+                )));
+            }
+        }
+    }
+}
+
+/// Bring the spool file up to date, without holding up readings while the disk works.
+async fn save(p: &Publisher, all: bool) {
+    let Some(write) = p.with_outbox(|q| q.take_unsaved(all)).flatten() else {
+        return;
+    };
+    let done = tokio::task::spawn_blocking(move || write.write())
+        .await
+        .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+    if let Err(e) = done {
+        tracing::warn!(error = %e, "writing the outbox's spool file failed; trying again in a minute");
+        p.with_outbox(Queue::save_failed);
+    }
+}
+
+/// Every so often: save, and notice a connection that takes messages without acknowledging them.
+async fn keep_saved(p: Publisher, mut over: watch::Receiver<bool>) {
+    let every = p
+        .with_outbox(|q| q.save_every() / 2)
+        .unwrap_or(Duration::from_secs(5));
+    while !wait(&mut over, every).await {
+        save(&p, false).await;
+        if p.with_outbox(|q| q.message_waited())
+            .flatten()
+            .is_some_and(|w| w > ACK_TIMEOUT)
+        {
+            p.shared.broken.notify_one();
+        }
+    }
+}
+
+impl Publisher {
+    async fn send_leased(&self, l: Leased, carries: Carries) -> Result<()> {
+        self.send(&l.subtopic, l.payload, QoS::AtLeastOnce, l.retain, carries)
+            .await
+    }
+}
+
+/// Send the outbox's messages as they come, a few in flight.
+async fn send_messages(p: Publisher, mut over: watch::Receiver<bool>) {
+    loop {
+        let wake = p.shared.wake.notified();
+        tokio::pin!(wake);
+        wake.as_mut().enable();
+        if p.is_connected()
+            && let Some(m) = p.with_outbox(Queue::lease_message).flatten()
+        {
+            let id = m.id;
+            if p.send_leased(m, Carries::Message(id)).await.is_ok() {
+                continue;
+            }
+            // The connection went just now; the next one wakes us.
+            p.with_outbox(|q| q.release_message(id));
+        }
+        tokio::select! {
+            _ = over.changed() => return,
+            () = wake => {}
+        }
+    }
+}
+
+/// Send the outbox's readings: one batch in flight at a time, each gone once Floor stored it.
+async fn send_readings(p: Publisher, mut over: watch::Receiver<bool>) {
+    let mut online = p.shared.online.subscribe();
+    let mut size = FIRST_BATCH_BYTES;
+    loop {
+        while !*online.borrow_and_update() {
+            tokio::select! {
+                _ = over.changed() => return,
+                r = online.changed() => if r.is_err() { return },
+            }
+        }
+        // A fleet coming back together doesn't send its backlogs together.
+        if p.with_outbox(|q| q.readings()).unwrap_or(0) >= BACKLOG
+            && wait(&mut over, jitter_upto(FLUSH_SPREAD)).await
+        {
+            return;
+        }
+        while *online.borrow() {
+            let wake = p.shared.wake.notified();
+            tokio::pin!(wake);
+            wake.as_mut().enable();
+            let Some(batch) = p.with_outbox(|q| q.lease_readings(size)).flatten() else {
+                tokio::select! {
+                    _ = over.changed() => return,
+                    () = wake => {}
+                }
+                continue;
+            };
+            let (id, readings, cut) = (batch.id, batch.n, batch.cut);
+            let sent_at = Instant::now();
+            if p.send_leased(batch, Carries::Readings(id)).await.is_err() {
+                // The connection went just now; losing it wakes us.
+                p.with_outbox(|q| q.release_batch(id));
+                tokio::select! {
+                    _ = over.changed() => return,
+                    () = wake => break,
+                }
+            }
+            let Some(stored) = stored(&p, id, &mut over).await else {
+                return;
+            };
+            let took = sent_at.elapsed();
+            size = next_size(size, stored, cut, took);
+            tracing::debug!(
+                readings,
+                stored,
+                ?took,
+                next_batch_bytes = size,
+                "outbox batch"
+            );
+        }
+    }
+}
+
+/// Wait until the batch is stored (true) or lost with its connection (false). `None` when it's
+/// time to stop.
+async fn stored(p: &Publisher, id: u64, over: &mut watch::Receiver<bool>) -> Option<bool> {
+    let give_up = tokio::time::sleep(ACK_TIMEOUT);
+    tokio::pin!(give_up);
+    loop {
+        let wake = p.shared.wake.notified();
+        tokio::pin!(wake);
+        wake.as_mut().enable();
+        match p.with_outbox(|q| q.batch(id))? {
+            Batch::Stored => return Some(true),
+            Batch::Lost => return Some(false),
+            Batch::InFlight => {}
+        }
+        tokio::select! {
+            _ = over.changed() => return None,
+            () = wake => {}
+            () = &mut give_up => {
+                p.shared.broken.notify_one();
+                give_up.as_mut().reset(Instant::now() + ACK_TIMEOUT);
+            }
+        }
+    }
+}
+
+/// How many bytes the next batch may have. A link that loses or crawls gets smaller ones, so
+/// that some get through; one that keeps up gets bigger ones.
+fn next_size(size: usize, stored: bool, cut: bool, took: Duration) -> usize {
+    if !stored || took > SLOW_ACK {
+        (size / 2).max(LEAST_BATCH_BYTES)
+    } else if cut && took < QUICK_ACK {
+        (size * 2).min(MAX_BATCH_BYTES)
+    } else {
+        size
     }
 }
 
@@ -306,13 +790,32 @@ async fn wait(stop: &mut watch::Receiver<bool>, how_long: Duration) -> bool {
     }
 }
 
-fn next_backoff(d: Duration) -> Duration {
-    (d * 2).min(MAX_BACKOFF)
+/// A random number below `n` (0 when `n` is 0).
+pub(crate) fn random_below(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    let mut b = [0u8; 8];
+    if getrandom::fill(&mut b).is_err() {
+        return n / 2;
+    }
+    u64::from_le_bytes(b) % n
 }
 
-async fn close(publisher: &Publisher, client: AsyncClient, el: &mut EventLoop) {
+/// Somewhere in [0, d].
+fn jitter_upto(d: Duration) -> Duration {
+    Duration::from_millis(random_below(d.as_millis() as u64 + 1))
+}
+
+/// Somewhere in [d/2, d]: a backoff that keeps its size but doesn't line up with the fleet's.
+pub(crate) fn jittered(d: Duration) -> Duration {
+    d / 2 + jitter_upto(d / 2)
+}
+
+async fn disconnect(publisher: &Publisher, client: AsyncClient, el: &mut EventLoop) {
+    let connected = publisher.is_connected();
     publisher.set_client(None);
-    if client.try_disconnect().is_ok() {
+    if connected && client.try_disconnect().is_ok() {
         // Let the DISCONNECT go out, so the broker doesn't publish the will.
         let _ = tokio::time::timeout(Duration::from_millis(500), async {
             loop {
@@ -326,6 +829,51 @@ async fn close(publisher: &Publisher, client: AsyncClient, el: &mut EventLoop) {
     }
 }
 
+/// Wait for the word to stop (or for whoever could give it to be gone).
+async fn told(stop: &mut watch::Receiver<bool>) {
+    let _ = stop.wait_for(|s| *s).await;
+}
+
+/// Hand an event over. False when nobody listens any more, or it's time to stop (a full queue
+/// that nobody reads doesn't hold that up).
+async fn tell(sink: &Sink, event: Event, stop: &mut watch::Receiver<bool>) -> bool {
+    tokio::select! {
+        ok = sink.send(event) => ok,
+        () = told(stop) => false,
+    }
+}
+
+/// How long to wait before connecting again.
+struct Backoff {
+    next: Duration,
+    spread: Duration,
+}
+
+impl Backoff {
+    const FIRST: Duration = Duration::from_secs(1);
+
+    /// After failing to connect, or to get a token.
+    fn failed(&mut self) -> Duration {
+        let d = jittered(self.next);
+        self.next = (self.next * 2).min(MAX_BACKOFF);
+        d
+    }
+
+    /// After a connection that was up for `lasted`. Everyone else's likely dropped too (floord
+    /// restarted), so come back at a random moment within the spread. One that didn't last
+    /// backs off as well: something is wrong with it, and floord bans a device that keeps
+    /// connecting.
+    fn dropped(&mut self, lasted: Duration) -> Duration {
+        let mut d = jitter_upto(self.spread);
+        if lasted >= LASTED {
+            self.next = Self::FIRST;
+        } else {
+            d += self.failed();
+        }
+        d
+    }
+}
+
 async fn run(
     device: Device,
     mut token: Option<Token>,
@@ -335,9 +883,17 @@ async fn run(
 ) {
     let cfg = device.config().clone();
     let prefix = cfg.prefix();
-    let mut backoff = Duration::from_secs(1);
+    let mut backoff = Backoff {
+        next: Backoff::FIRST,
+        spread: cfg.reconnect_spread,
+    };
     let mut said_waiting = false;
     let mut seen = Seen::default();
+    #[cfg(feature = "connect")]
+    let agent = cfg
+        .connect
+        .clone()
+        .map(|policy| crate::connect::Agent::new(policy, &cfg));
 
     'outer: loop {
         if *stop.borrow() {
@@ -347,14 +903,18 @@ async fn run(
             .as_ref()
             .is_some_and(|t| t.expires_at() - unix_now() > RENEW_BEFORE);
         if !fresh {
-            match device.token().await {
+            let asked = tokio::select! {
+                t = device.token() => t,
+                () = told(&mut stop) => break,
+            };
+            match asked {
                 Ok(t) => {
                     token = Some(t);
                     said_waiting = false;
                 }
                 Err(Error::Pending) => {
                     if !said_waiting {
-                        if !sink.send(Event::Waiting).await {
+                        if !tell(&sink, Event::Waiting, &mut stop).await {
                             break;
                         }
                         said_waiting = true;
@@ -365,103 +925,165 @@ async fn run(
                     continue;
                 }
                 Err(Error::Revoked) => {
-                    sink.send(Event::Revoked).await;
+                    tell(&sink, Event::Revoked, &mut stop).await;
                     break;
                 }
                 Err(e) => {
                     let reason = format!("getting a token: {e}");
-                    if !sink.send(Event::Disconnected { reason }).await
-                        || wait(&mut stop, backoff).await
+                    if !tell(&sink, Event::Disconnected { reason }, &mut stop).await
+                        || wait(&mut stop, backoff.failed()).await
                     {
                         break;
                     }
-                    backoff = next_backoff(backoff);
                     continue;
                 }
             }
         }
         let Some(t) = token.as_ref() else { continue };
-        *publisher.shared.token.lock().expect("publisher lock") = Some(t.access_token.clone());
+        *publisher.shared.token.lock().expect("token lock") = Some(t.access_token.clone());
         let opts = match mqtt_options(&cfg, t) {
             Ok(o) => o,
             Err(e) => {
-                sink.send(Event::Disconnected {
-                    reason: e.to_string(),
-                })
-                .await;
+                let reason = e.to_string();
+                tell(&sink, Event::Disconnected { reason }, &mut stop).await;
                 break;
             }
         };
         let (client, mut el) = AsyncClient::new(opts, 64);
-        let renew_in = (t.expires_at() - RENEW_BEFORE - unix_now()).max(1) as u64;
+        let mut network = NetworkOptions::new();
+        network.set_connection_timeout(NETWORK_TIMEOUT.as_secs());
+        el.set_network_options(network);
+        // Renew 5 to 15 minutes before the token ends, so devices that connected together
+        // (after a floord restart, say) don't all reconnect together every hour.
+        let spread = random_below(RENEW_SPREAD) as i64;
+        let renew_in = (t.expires_at() - RENEW_BEFORE - spread - unix_now()).max(1) as u64;
+        let mut up_since: Option<Instant> = None;
         let renew = tokio::time::sleep(Duration::from_secs(renew_in));
         tokio::pin!(renew);
+        // Set once it's time to stop: until then what's in the outbox may still go out.
+        let mut closing: Option<Instant> = None;
 
         loop {
-            tokio::select! {
-                _ = stop.changed() => {
-                    close(&publisher, client, &mut el).await;
-                    break 'outer;
+            if closing.is_some_and(|until| {
+                Instant::now() >= until || publisher.outbox().is_none_or(|s| s.queued == 0)
+            }) {
+                disconnect(&publisher, client, &mut el).await;
+                break 'outer;
+            }
+            let ev = tokio::select! {
+                () = told(&mut stop), if closing.is_none() => {
+                    closing = Some(Instant::now() + if up_since.is_some() { DRAIN } else { Duration::ZERO });
+                    continue;
                 }
-                () = &mut renew => {
+                () = tokio::time::sleep_until(closing.unwrap_or_else(Instant::now)), if closing.is_some() => continue,
+                () = &mut renew, if closing.is_none() => {
                     // A new token and a new connection; Connected comes again.
                     tracing::debug!(device = %cfg.hardware_id, "renewing the device token");
-                    close(&publisher, client, &mut el).await;
+                    disconnect(&publisher, client, &mut el).await;
                     continue 'outer;
                 }
-                ev = el.poll() => match ev {
-                    Ok(MqttEvent::Incoming(Packet::ConnAck(_))) => {
-                        let subs = ["cmd", "config", "ota"]
-                            .iter()
-                            .map(|s| (*s).to_owned())
-                            .chain(cfg.subscribe.iter().cloned());
-                        for sub in subs {
-                            if let Err(e) = client.subscribe(format!("{prefix}{sub}"), QoS::AtLeastOnce).await {
-                                tracing::warn!(error = %e, "subscribe failed");
+                () = publisher.shared.broken.notified(), if up_since.is_some() => {
+                    Err("Floor stopped acknowledging".to_owned())
+                }
+                ev = el.poll() => ev.map_err(|e| {
+                    if matches!(
+                        e,
+                        ConnectionError::ConnectionRefused(
+                            ConnectReturnCode::BadUserNamePassword | ConnectReturnCode::NotAuthorized
+                        )
+                    ) {
+                        // A revoked device, or a token that stopped working: asking for a new
+                        // one tells which.
+                        token = None;
+                    }
+                    e.to_string()
+                }),
+            };
+            let event = match ev {
+                Ok(MqttEvent::Incoming(Packet::ConnAck(_))) => {
+                    up_since = Some(Instant::now());
+                    #[cfg(feature = "connect")]
+                    let ring = agent.is_some().then(|| "connect/ring".to_owned());
+                    #[cfg(not(feature = "connect"))]
+                    let ring: Option<String> = None;
+                    let subs = ["cmd", "config", "ota"]
+                        .iter()
+                        .map(|s| (*s).to_owned())
+                        .chain(ring)
+                        .chain(cfg.subscribe.iter().cloned());
+                    for sub in subs {
+                        // The queue is empty and takes 64: no waiting here, where the event
+                        // loop that empties it would be waiting too.
+                        if let Err(e) =
+                            client.try_subscribe(format!("{prefix}{sub}"), QoS::AtLeastOnce)
+                        {
+                            tracing::warn!(error = %e, "subscribe failed");
+                        }
+                    }
+                    publisher.set_client(Some(client.clone()));
+                    Some(Event::Connected)
+                }
+                Ok(MqttEvent::Incoming(Packet::SubAck(ack))) => {
+                    if ack
+                        .return_codes
+                        .iter()
+                        .any(|c| matches!(c, SubscribeReasonCode::Failure))
+                    {
+                        tracing::warn!(device = %cfg.hardware_id, "the broker refused a subscription");
+                    }
+                    None
+                }
+                Ok(MqttEvent::Outgoing(Outgoing::Publish(pkid))) => {
+                    publisher.sent(pkid);
+                    None
+                }
+                Ok(MqttEvent::Incoming(Packet::PubAck(ack))) => {
+                    publisher.acked(ack.pkid);
+                    None
+                }
+                Ok(MqttEvent::Incoming(Packet::Publish(p))) => {
+                    #[cfg(feature = "connect")]
+                    let rung = agent
+                        .as_ref()
+                        .filter(|_| p.topic.strip_prefix(&prefix) == Some("connect/ring"));
+                    #[cfg(feature = "connect")]
+                    if let Some(agent) = rung {
+                        if closing.is_none() {
+                            tokio::select! {
+                                () = agent.ring(&p.payload, &sink) => {}
+                                () = told(&mut stop) => {}
                             }
                         }
-                        publisher.set_client(Some(client.clone()));
-                        backoff = Duration::from_secs(1);
-                        if !sink.send(Event::Connected).await {
-                            close(&publisher, client, &mut el).await;
-                            break 'outer;
-                        }
+                        continue;
                     }
-                    Ok(MqttEvent::Incoming(Packet::SubAck(ack))) => {
-                        if ack.return_codes.iter().any(|c| matches!(c, SubscribeReasonCode::Failure)) {
-                            tracing::warn!(device = %cfg.hardware_id, "the broker refused a subscription");
-                        }
-                    }
-                    Ok(MqttEvent::Incoming(Packet::Publish(p))) => {
-                        if let Some(event) = route(&prefix, &publisher, &p, &mut seen)
-                            && !sink.send(event).await
-                        {
-                            close(&publisher, client, &mut el).await;
-                            break 'outer;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        publisher.set_client(None);
-                        if matches!(
-                            e,
-                            ConnectionError::ConnectionRefused(
-                                ConnectReturnCode::BadUserNamePassword | ConnectReturnCode::NotAuthorized
-                            )
-                        ) {
-                            // A revoked device, or a token that stopped working: asking for a
-                            // new one tells which.
-                            token = None;
-                        }
-                        if !sink.send(Event::Disconnected { reason: e.to_string() }).await
-                            || wait(&mut stop, backoff).await
-                        {
-                            break 'outer;
-                        }
-                        backoff = next_backoff(backoff);
-                        continue 'outer;
-                    }
+                    route(&prefix, &publisher, &p, &mut seen)
                 }
+                Ok(_) => None,
+                Err(reason) => {
+                    publisher.set_client(None);
+                    if closing.is_some() {
+                        break 'outer;
+                    }
+                    let pause = match up_since {
+                        Some(t) => backoff.dropped(t.elapsed()),
+                        None => backoff.failed(),
+                    };
+                    if !tell(&sink, Event::Disconnected { reason }, &mut stop).await
+                        || wait(&mut stop, pause).await
+                    {
+                        break 'outer;
+                    }
+                    continue 'outer;
+                }
+            };
+            if let Some(event) = event
+                && closing.is_none()
+                && !tell(&sink, event, &mut stop).await
+                && !*stop.borrow()
+            {
+                // Nobody listens any more.
+                disconnect(&publisher, client, &mut el).await;
+                break 'outer;
             }
         }
     }
@@ -510,9 +1132,24 @@ fn route(prefix: &str, publisher: &Publisher, p: &Publish, seen: &mut Seen) -> O
     }
 }
 
-fn tls_config() -> Result<TlsConfiguration> {
+/// TLS with the public web's roots and the config's own, and a crypto provider of our own choosing: a program that
+/// links two would otherwise panic at the first connection.
+pub(crate) fn tls_client(own_roots: &[String]) -> Result<Arc<rustls::ClientConfig>> {
+    use rustls::pki_types::{CertificateDer, pem::PemObject};
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    for pem in own_roots {
+        let bad = |e: String| Error::Config(format!("root certificate: {e}"));
+        let mut any = false;
+        for cert in CertificateDer::pem_slice_iter(pem.as_bytes()) {
+            let cert = cert.map_err(|e| bad(e.to_string()))?;
+            roots.add(cert).map_err(|e| bad(e.to_string()))?;
+            any = true;
+        }
+        if !any {
+            return Err(bad("no certificate in the PEM".into()));
+        }
+    }
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))
@@ -520,13 +1157,15 @@ fn tls_config() -> Result<TlsConfiguration> {
     .map_err(|e| Error::Mqtt(format!("TLS: {e}")))?
     .with_root_certificates(roots)
     .with_no_client_auth();
-    Ok(TlsConfiguration::from(config))
+    Ok(Arc::new(config))
 }
 
 fn mqtt_options(cfg: &Config, t: &Token) -> Result<MqttOptions> {
     let endpoint = cfg.mqtt_endpoint()?;
     let (host, port) = match &endpoint {
         Endpoint::Tcp { host, port } | Endpoint::Tls { host, port } => (host.clone(), *port),
+        // rumqttc takes the whole URL as the host for WebSocket.
+        Endpoint::Ws { url, port } | Endpoint::Wss { url, port } => (url.clone(), *port),
     };
     // The username is also the client id: connecting again takes the old session over.
     let mut o = MqttOptions::new(t.mqtt_username.clone(), host, port);
@@ -537,7 +1176,17 @@ fn mqtt_options(cfg: &Config, t: &Token) -> Result<MqttOptions> {
     match endpoint {
         Endpoint::Tcp { .. } => {}
         Endpoint::Tls { .. } => {
-            o.set_transport(Transport::tls_with_config(tls_config()?));
+            o.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
+                tls_client(&cfg.root_certificates)?,
+            )));
+        }
+        Endpoint::Ws { .. } => {
+            o.set_transport(Transport::Ws);
+        }
+        Endpoint::Wss { .. } => {
+            o.set_transport(Transport::wss_with_config(TlsConfiguration::Rustls(
+                tls_client(&cfg.root_certificates)?,
+            )));
         }
     }
     Ok(o)
@@ -618,6 +1267,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn offline_telemetry_waits_in_the_outbox() {
+        let p = Publisher::detached_with_outbox(crate::Outbox::new().capacity(2));
+        let a_minute_ago = unix_now() - 60;
+        p.telemetry(&json!({ "temp_c": 20 })).await.unwrap();
+        p.telemetry(&json!({ "temp_c": 21, "ts": a_minute_ago }))
+            .await
+            .unwrap();
+        p.telemetry(&json!({ "temp_c": 22 })).await.unwrap();
+        let stats = p.outbox().unwrap();
+        assert_eq!((stats.queued, stats.dropped_full), (2, 1));
+        let batch = p
+            .with_outbox(|q| q.lease_readings(MAX_BATCH_BYTES))
+            .flatten()
+            .unwrap();
+        assert_eq!(batch.n, 2);
+        let v: Value = serde_json::from_slice(&batch.payload).unwrap();
+        // Its own ts kept (seconds); the other stamped in milliseconds when taken.
+        assert_eq!(v[0]["ts"], a_minute_ago);
+        assert!(v[1]["ts"].as_i64().unwrap() > 1_700_000_000_000);
+        assert!(p.telemetry(&json!([1, 2])).await.is_err());
+        p.with_outbox(|q| q.ack_batch(batch.id)).unwrap();
+        // What the product must hear about is kept too, with the time it happened.
+        p.event(&json!({ "door": "forced" })).await.unwrap();
+        let e = p.with_outbox(Queue::lease_message).flatten().unwrap();
+        assert_eq!(e.subtopic, "events");
+        let v: Value = serde_json::from_slice(&e.payload).unwrap();
+        assert!(v["ts"].as_i64().unwrap() > 1_700_000_000_000);
+    }
+
+    #[test]
+    fn batches_follow_the_link() {
+        let (quick, slow) = (Duration::from_millis(300), Duration::from_secs(15));
+        // Nothing more was waiting: no reason to grow.
+        assert_eq!(next_size(16_384, true, false, quick), 16_384);
+        assert_eq!(next_size(16_384, true, true, quick), 32_768);
+        assert_eq!(
+            next_size(MAX_BATCH_BYTES, true, true, quick),
+            MAX_BATCH_BYTES
+        );
+        assert_eq!(next_size(16_384, true, true, slow), 8_192);
+        assert_eq!(next_size(16_384, false, true, quick), 8_192);
+        assert_eq!(next_size(1_024, false, true, quick), 1_024);
+    }
+
+    #[test]
+    fn a_connection_that_keeps_dropping_backs_off() {
+        let mut b = Backoff {
+            next: Backoff::FIRST,
+            spread: Duration::ZERO,
+        };
+        let secs = Duration::from_secs;
+        // Up for hours: back within the spread.
+        assert_eq!(b.dropped(secs(7200)), Duration::ZERO);
+        // Dropped right after connecting, again and again: fewer than 15 connects a minute.
+        let mut minute = Duration::ZERO;
+        let mut connects = 0;
+        while minute < secs(60) {
+            minute += b.dropped(Duration::from_millis(100));
+            connects += 1;
+        }
+        assert!(connects <= 10, "{connects}");
+        assert!(b.failed() >= secs(16));
+        // A good connection starts it over.
+        b.dropped(secs(60));
+        assert!(b.failed() <= secs(1));
+    }
+
+    #[tokio::test]
+    async fn a_publish_given_up_on_leaves_no_tag() {
+        let p = Publisher::detached();
+        let (client, el) = AsyncClient::new(MqttOptions::new("x", "127.0.0.1", 1), 1);
+        p.set_client(Some(client));
+        p.publish("a", "1", QoS::AtMostOnce, false).await.unwrap();
+        // The queue to the network is full; the caller stops waiting.
+        let stuck = p.publish("b", "2", QoS::AtMostOnce, false);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), stuck)
+                .await
+                .is_err()
+        );
+        assert_eq!(p.shared.link.lock().unwrap().tags.len(), 1);
+        drop(el);
+        assert!(p.publish("c", "3", QoS::AtMostOnce, false).await.is_err());
+        assert_eq!(p.shared.link.lock().unwrap().tags.len(), 1);
+    }
+
+    #[tokio::test]
     async fn publishing_needs_a_connection() {
         let p = Publisher::detached();
         assert!(matches!(
@@ -651,5 +1387,17 @@ mod tests {
         let tls = mqtt_options(&cfg.mqtt("mqtts://floor.test"), &t).unwrap();
         assert_eq!(tls.broker_address(), ("floor.test".to_owned(), 8883));
         assert!(matches!(tls.transport(), Transport::Tls(_)));
+    }
+
+    #[test]
+    fn own_root_certificates() {
+        assert!(tls_client(&[]).is_ok());
+        for bad in ["", "not a certificate"] {
+            let refused = tls_client(&[bad.to_owned()]).unwrap_err();
+            assert!(
+                refused.to_string().contains("root certificate"),
+                "{refused}"
+            );
+        }
     }
 }
