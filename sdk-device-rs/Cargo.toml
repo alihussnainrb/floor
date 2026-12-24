@@ -38,7 +38,7 @@ rustix = { version = "1", features = ["process"], optional = true }
 [features]
 default = []
 ## Floor Connect: answer rings with a shell in a pseudo-terminal (Linux, macOS).
-connect = ["dep:futures-util", "dep:portable-pty", "dep:rustix", "dep:tokio-tungstenite"]
+connect = ["dep:futures-util", "dep:portable-pty", "dep:rustix", "dep:tokio-tungstenite", "tokio/net", "tokio/process"]
 
 [dev-dependencies]
 # floord's own broker, for tests/links.rs. (A path without a version: cargo leaves it out when

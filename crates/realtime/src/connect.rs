@@ -1,22 +1,33 @@
 //! Floor Connect: a shell on a Linux device, from the console, the CLI or a script, without
-//! opening a port on the device.
+//! opening a port on the device. And, for the CLI and AI tools, one command at a time, the
+//! device's logs, a health check and its files (`connect/run.rs`), and a shell Floor holds
+//! between requests (`connect/shells.rs`).
 //!
 //! 1. A person asks for a session: `POST /v1/projects/{slug}/devices/{hw}/connect`. Floor keeps
 //!    two single-use tickets for a minute (one for the device, one for the person) and rings
 //!    the device on MQTT: `<project>/<device>/connect/ring` with
 //!    `{"session", "ticket", "url", "kind": "shell", "cols", "rows", "expires_at"}`.
-//! 2. The device's agent, if its owner turned shells on (`floor connect agent --allow-shell`;
-//!    Floor can't turn that on from here), opens a WebSocket out to `url` with its ticket and
-//!    starts a shell.
+//! 2. The device's agent, if its owner turned Connect on (`ConnectPolicy` in the Rust device
+//!    SDK; Floor can't turn that on from here), opens a WebSocket out to `url` with its ticket
+//!    and starts a shell.
 //! 3. The person's side opens `/v1/connect/sessions/{id}/client?ticket=…`. Floor pipes the two
 //!    together: binary frames are terminal bytes; text frames are JSON:
 //!    `{"type":"resize","cols","rows"}` (person → device), `{"type":"exit","code"}` (device →
 //!    person), and from Floor `{"type":"status","state":"waiting"|"connected"}` and
 //!    `{"type":"error","message"}`.
 //!
+//! For anything but that shell, Floor is the person's side itself: the device's WebSocket goes
+//! to whichever request rang it ([`Slot::taker`]).
+//!
+//! AI tools may read a device's logs and its health check. The rest waits for an owner of the
+//! project's team to turn it on (`devices.connect_settings`).
+//!
 //! Every session is a row in `devices.connect_sessions` (who, when, how long, bytes, how it
 //! ended), shown on the device's page and announced on the project's `devices` channel.
 //! Sessions live in this floord's memory: both sides must reach the same floord.
+
+mod run;
+mod shells;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -26,11 +37,12 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Extension, Json, Router};
 use floor_core::addresses::CONNECT_AGENT;
 use floor_core::{Error, ProjectAddress, Result};
 use floor_identity::Principal;
+use floor_identity::ai_tools::{self, ThroughMcp};
 use floor_identity::auth::{Access, Area, project_access};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -73,6 +85,8 @@ struct Slot {
     expires: tokio::time::Instant,
     /// The side that came first, waiting for the other.
     waiting: Option<(Side, WebSocket)>,
+    /// The request of Floor's own that waits for the device, when there's no person's side.
+    taker: Option<tokio::sync::oneshot::Sender<WebSocket>>,
     /// Each side may come once.
     came: Vec<Side>,
     paired: bool,
@@ -96,6 +110,8 @@ pub fn is_ring(topic: &str) -> bool {
 /// Sessions not over yet, by id.
 pub struct Sessions {
     open: Mutex<HashMap<Uuid, Slot>>,
+    /// Shells Floor holds for whoever comes back to them.
+    held: shells::Held,
     recheck: Duration,
 }
 
@@ -110,6 +126,7 @@ impl Sessions {
     pub fn rechecked_every(recheck: Duration) -> Self {
         Self {
             open: Mutex::default(),
+            held: shells::Held::default(),
             recheck,
         }
     }
@@ -126,8 +143,13 @@ impl Sessions {
 
 pub fn project_router(state: RealtimeState) -> Router {
     Router::new()
-        .route("/projects/{slug}/devices/{hw}/connect", post(start))
+        .route(
+            "/projects/{slug}/devices/{hw}/connect",
+            get(run::info).post(start),
+        )
         .route("/projects/{slug}/connect/sessions", get(list))
+        .merge(run::router())
+        .merge(shells::router())
         .with_state(state)
 }
 
@@ -179,48 +201,120 @@ struct Started {
     expires_at: OffsetDateTime,
 }
 
-/// Who may open a shell: a person (super admin or the project's team), not a service token,
-/// and not an AI tool's token (shells for AI tools need their own yes, not built yet).
-async fn person(s: &RealtimeState, p: &Principal, headers: &HeaderMap) -> Result<String> {
-    if !matches!(p, Principal::Operator { .. } | Principal::Member { .. }) {
-        return Err(Error::forbidden(
-            "only a person can open a shell on a device",
-        ));
-    }
-    if let Some(t) = floor_identity::auth::bearer_of(headers) {
-        let ai: Option<bool> = sqlx::query_scalar(
-            "SELECT client_id IS NOT NULL FROM identity.access_tokens WHERE token_hash = $1",
-        )
-        .bind(floor_identity::tokens::hash(t))
-        .fetch_optional(&s.identity.db)
-        .await?;
-        if ai == Some(true) {
-            return Err(Error::forbidden(
-                "AI tools can't open a shell on a device yet; use the console or the floor CLI",
-            ));
-        }
-    }
-    Ok(p.actor())
+/// Who's asking, and through which AI tool if it's one.
+struct Caller {
+    actor: String,
+    ai_tool: Option<String>,
+    token: Option<String>,
 }
 
-async fn start(
-    State(s): State<RealtimeState>,
-    Extension(p): Extension<Principal>,
-    headers: HeaderMap,
-    Path((slug, hw)): Path<(String, String)>,
-    Json(body): Json<Start>,
-) -> Result<(StatusCode, Json<Started>)> {
-    let actor = person(&s, &p, &headers).await?;
-    if body.kind != "shell" {
-        return Err(Error::invalid("a session's kind is shell"));
+/// Who asks for a session: a person (super admin or the project's team) or their AI tool, never
+/// a service token or the admin token.
+async fn caller(
+    s: &RealtimeState,
+    p: &Principal,
+    headers: &HeaderMap,
+    mcp: Option<&ThroughMcp>,
+) -> Result<Caller> {
+    if !matches!(p, Principal::Operator { .. } | Principal::Member { .. }) {
+        return Err(Error::forbidden(
+            "only a person, or their AI tool, can use Floor Connect",
+        ));
     }
-    let (cols, rows) = (body.cols.clamp(20, 500), body.rows.clamp(5, 200));
+    let token = floor_identity::auth::bearer_of(headers);
+    Ok(Caller {
+        actor: p.actor(),
+        ai_tool: ai_tools::asking(&s.identity.db, token, mcp).await?,
+        token: token.map(str::to_owned),
+    })
+}
+
+/// Whether AI tools may control the project's devices: an owner turned it on.
+async fn ai_tools_allowed(db: &sqlx::PgPool, slug: &str) -> Result<bool> {
+    let on: Option<bool> = sqlx::query_scalar(
+        "SELECT c.ai_tools FROM devices.connect_settings c JOIN core.projects p ON p.id = c.project_id
+          WHERE p.slug = $1",
+    )
+    .bind(slug)
+    .fetch_optional(db)
+    .await?;
+    Ok(on.unwrap_or(false))
+}
+
+/// What a session is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Shell,
+    Command,
+    Logs,
+    Check,
+    Read,
+    Write,
+}
+
+impl Kind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Shell => "shell",
+            Self::Command => "command",
+            Self::Logs => "logs",
+            Self::Check => "check",
+            Self::Read => "read",
+            Self::Write => "write",
+        }
+    }
+
+    /// Only looks, with commands of Floor's own: AI tools and look-only tokens may.
+    fn looks(self) -> bool {
+        matches!(self, Self::Logs | Self::Check)
+    }
+
+    /// What the device is asked for: a terminal, or a command without one.
+    fn asked(self) -> &'static str {
+        match self {
+            Self::Shell => "shell",
+            _ => "command",
+        }
+    }
+}
+
+/// What to ask a device for.
+struct Ask<'a> {
+    kind: Kind,
+    /// The command, or the file's path, for the record.
+    what: Option<&'a str>,
+    size: (u16, u16),
+    /// Gets the device's side, when Floor is the other one itself.
+    taker: Option<tokio::sync::oneshot::Sender<WebSocket>>,
+}
+
+/// A session that's been rung for.
+struct Rung {
+    id: Uuid,
+    person_ticket: String,
+    expires_at: OffsetDateTime,
+}
+
+/// Start a session and ring its device.
+async fn ring(s: &RealtimeState, slug: &str, hw: &str, who: &Caller, ask: Ask<'_>) -> Result<Rung> {
+    let Ask {
+        kind,
+        what,
+        size: (cols, rows),
+        taker,
+    } = ask;
+    if who.ai_tool.is_some() && !kind.looks() && !ai_tools_allowed(&s.identity.db, slug).await? {
+        return Err(Error::forbidden(format!(
+            "AI tools can read {slug}'s device logs and health check, not control its devices. \
+             An owner of the team can allow it in the project's settings in Floor's console"
+        )));
+    }
     let device: Option<(Uuid, Uuid, String, bool, Option<String>)> = sqlx::query_as(
         "SELECT d.id, p.id, d.status, d.online, d.address FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
           WHERE p.slug = $1 AND d.hardware_id = $2",
     )
-    .bind(&slug)
-    .bind(&hw)
+    .bind(slug)
+    .bind(hw)
     .fetch_optional(&s.identity.db)
     .await?;
     let Some((device_id, project_id, status, online, address)) = device else {
@@ -234,12 +328,18 @@ async fn start(
             "{hw} is offline; it can answer once it's connected"
         )));
     }
-    if s.connect.count(&slug, Some(&hw)) >= PER_DEVICE {
+    if !answers(s, slug, hw) {
+        return Err(Error::conflict(format!(
+            "{hw} is online, but its own program doesn't answer Floor Connect. It's turned on in \
+             that program: https://usefloor.dev/docs/services/floor-connect"
+        )));
+    }
+    if s.connect.count(slug, Some(hw)) >= PER_DEVICE {
         return Err(Error::conflict(format!(
             "{hw} has {PER_DEVICE} sessions open already; close one first"
         )));
     }
-    if s.connect.count(&slug, None) >= PER_PROJECT {
+    if s.connect.count(slug, None) >= PER_PROJECT {
         return Err(Error::conflict(format!(
             "{slug} has {PER_PROJECT} sessions open already"
         )));
@@ -250,55 +350,35 @@ async fn start(
     let (person_ticket, person_hash) = ticket()?;
     let expires_at = OffsetDateTime::now_utc() + TICKET_TTL;
     sqlx::query(
-        "INSERT INTO devices.connect_sessions (id, project_id, device_id, hardware_id, kind, actor)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO devices.connect_sessions
+                (id, project_id, device_id, hardware_id, kind, actor, what, ai_tool)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(id)
     .bind(project_id)
     .bind(device_id)
-    .bind(&hw)
-    .bind(&body.kind)
-    .bind(&actor)
+    .bind(hw)
+    .bind(kind.as_str())
+    .bind(&who.actor)
+    .bind(what)
+    .bind(&who.ai_tool)
     .execute(&s.identity.db)
     .await?;
     s.connect.open.lock().expect("connect lock").insert(
         id,
         Slot {
-            project: slug.clone(),
-            hw: hw.clone(),
-            token: floor_identity::auth::bearer_of(&headers).map(str::to_owned),
+            project: slug.to_owned(),
+            hw: hw.to_owned(),
+            token: who.token.clone(),
             device_ticket: device_hash,
             person_ticket: person_hash,
             expires: tokio::time::Instant::now() + TICKET_TTL,
             waiting: None,
+            taker,
             came: Vec::new(),
             paired: false,
         },
     );
-    // Nobody came: forget it.
-    {
-        let s = s.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(TICKET_TTL + PAIR_WAIT).await;
-            let unpaired = {
-                let mut open = s.connect.open.lock().expect("connect lock");
-                match open.get(&id) {
-                    Some(slot) if !slot.paired => open.remove(&id),
-                    _ => None,
-                }
-            };
-            if let Some(mut slot) = unpaired {
-                let reason = match slot.waiting.as_ref().map(|w| w.0) {
-                    Some(Side::Person) | None => "the device didn't answer",
-                    Some(Side::Device) => "nobody opened the terminal",
-                };
-                if let Some((_, ws)) = slot.waiting.take() {
-                    close(ws, reason).await;
-                }
-                end(&s, id, reason, 0, 0).await;
-            }
-        });
-    }
 
     // At the address the device signed in at: it opens a session nowhere else.
     let url = format!(
@@ -312,32 +392,100 @@ async fn start(
         "session": id,
         "ticket": device_ticket,
         "url": url,
-        "kind": body.kind,
+        "kind": kind.asked(),
         "cols": cols,
         "rows": rows,
         "expires_at": expires_at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default(),
     });
-    if let Err(e) = s
-        .bridge
-        .publish(&ring_topic(&slug, &hw), &ring, false)
-        .await
-    {
+    if let Err(e) = s.bridge.publish(&ring_topic(slug, hw), &ring, false).await {
         s.connect.open.lock().expect("connect lock").remove(&id);
-        end(&s, id, "Floor wasn't connected to its MQTT broker", 0, 0).await;
+        end(
+            s,
+            id,
+            "Floor wasn't connected to its MQTT broker",
+            None,
+            0,
+            0,
+        )
+        .await;
         return Err(e);
     }
     s.hub.publish(
-        &slug,
+        slug,
         "devices".into(),
-        json!({ "type": "connect.started", "device": hw, "session": id, "by": actor }),
+        json!({ "type": "connect.started", "device": hw, "session": id, "kind": kind.as_str(), "by": who.actor }),
     );
+    Ok(Rung {
+        id,
+        person_ticket,
+        expires_at,
+    })
+}
+
+/// Whether the device's own program listens for rings.
+fn answers(s: &RealtimeState, slug: &str, hw: &str) -> bool {
+    s.bridge
+        .broker()
+        .is_some_and(|b| b.hears(&format!("{slug}:{hw}"), &ring_topic(slug, hw)))
+}
+
+async fn start(
+    State(s): State<RealtimeState>,
+    Extension(p): Extension<Principal>,
+    mcp: Option<Extension<ThroughMcp>>,
+    headers: HeaderMap,
+    Path((slug, hw)): Path<(String, String)>,
+    Json(body): Json<Start>,
+) -> Result<(StatusCode, Json<Started>)> {
+    let who = caller(&s, &p, &headers, mcp.as_deref()).await?;
+    if who.ai_tool.is_some() {
+        // Its tickets are for a program that opens a WebSocket.
+        return Err(Error::forbidden(format!(
+            "an AI tool opens its shell with POST /v1/projects/{slug}/devices/{hw}/connect/shell"
+        )));
+    }
+    if body.kind != "shell" {
+        return Err(Error::invalid("a session's kind is shell"));
+    }
+    let ask = Ask {
+        kind: Kind::Shell,
+        what: None,
+        size: (body.cols.clamp(20, 500), body.rows.clamp(5, 200)),
+        taker: None,
+    };
+    let rung = ring(&s, &slug, &hw, &who, ask).await?;
+    let id = rung.id;
+    // Nobody came: forget it.
+    tokio::spawn(async move {
+        tokio::time::sleep(TICKET_TTL + PAIR_WAIT).await;
+        let unpaired = {
+            let mut open = s.connect.open.lock().expect("connect lock");
+            match open.get(&id) {
+                Some(slot) if !slot.paired => open.remove(&id),
+                _ => None,
+            }
+        };
+        if let Some(mut slot) = unpaired {
+            let reason = match slot.waiting.as_ref().map(|w| w.0) {
+                Some(Side::Person) | None => "the device didn't answer",
+                Some(Side::Device) => "nobody opened the terminal",
+            };
+            if let Some((_, ws)) = slot.waiting.take() {
+                close(ws, reason).await;
+            }
+            end(&s, id, reason, None, 0, 0).await;
+        }
+    });
     Ok((
         StatusCode::CREATED,
         Json(Started {
             session: id,
-            path: format!("/v1/connect/sessions/{id}/client?ticket={person_ticket}"),
-            ticket: person_ticket,
-            expires_at,
+            path: format!(
+                "/v1/connect/sessions/{id}/client?ticket={}",
+                rung.person_ticket
+            ),
+            ticket: rung.person_ticket,
+            expires_at: rung.expires_at,
         }),
     ))
 }
@@ -418,6 +566,7 @@ fn come(s: RealtimeState, id: Uuid, side: Side, ticket: &str, ws: WebSocketUpgra
 async fn arrive(s: RealtimeState, id: Uuid, side: Side, mut socket: WebSocket) {
     enum Next {
         Pair(Box<WebSocket>, Terms),
+        Hand(tokio::sync::oneshot::Sender<WebSocket>),
         Wait,
         Gone,
     }
@@ -425,8 +574,12 @@ async fn arrive(s: RealtimeState, id: Uuid, side: Side, mut socket: WebSocket) {
         let mut open = s.connect.open.lock().expect("connect lock");
         match open.get_mut(&id) {
             None => Next::Gone,
-            Some(slot) => match slot.waiting.take() {
-                Some((_, other)) => {
+            Some(slot) => match (slot.taker.take(), slot.waiting.take()) {
+                (Some(taker), _) => {
+                    slot.paired = true;
+                    Next::Hand(taker)
+                }
+                (None, Some((_, other))) => {
                     slot.paired = true;
                     Next::Pair(
                         Box::new(other),
@@ -434,16 +587,24 @@ async fn arrive(s: RealtimeState, id: Uuid, side: Side, mut socket: WebSocket) {
                             project: slot.project.clone(),
                             hw: slot.hw.clone(),
                             token: slot.token.clone(),
+                            access: Access::Write,
+                            ai: false,
                         },
                     )
                 }
-                None => Next::Wait,
+                (None, None) => Next::Wait,
             },
         }
     };
     let (other, terms) = match next {
         Next::Pair(other, terms) => (*other, terms),
         Next::Gone => return close(socket, "this session ended").await,
+        Next::Hand(taker) => {
+            connected(&s, id).await;
+            // The request that rang is gone, and so is this: the device hears it close.
+            let _ = taker.send(socket);
+            return;
+        }
         Next::Wait => {
             if side == Side::Person {
                 let _ = socket
@@ -482,14 +643,18 @@ async fn arrive(s: RealtimeState, id: Uuid, side: Side, mut socket: WebSocket) {
                 .into(),
         ))
         .await;
+    connected(&s, id).await;
+    let (reason, to_device, from_device) = pipe(&s, &terms, device, person).await;
+    s.connect.open.lock().expect("connect lock").remove(&id);
+    end(&s, id, reason, None, to_device, from_device).await;
+}
+
+async fn connected(s: &RealtimeState, id: Uuid) {
     sqlx::query("UPDATE devices.connect_sessions SET connected_at = now() WHERE id = $1")
         .bind(id)
         .execute(&s.identity.db)
         .await
         .ok();
-    let (reason, to_device, from_device) = pipe(&s, &terms, device, person).await;
-    s.connect.open.lock().expect("connect lock").remove(&id);
-    end(&s, id, reason, to_device, from_device).await;
 }
 
 /// What has to stay true for a session to go on.
@@ -497,6 +662,25 @@ struct Terms {
     project: String,
     hw: String,
     token: Option<String>,
+    access: Access,
+    /// An AI tool controls the device, which the project has to go on allowing.
+    ai: bool,
+}
+
+impl Terms {
+    fn of(slug: &str, hw: &str, who: &Caller, kind: Kind) -> Self {
+        Self {
+            project: slug.to_owned(),
+            hw: hw.to_owned(),
+            token: who.token.clone(),
+            access: if kind.looks() {
+                Access::Read
+            } else {
+                Access::Write
+            },
+            ai: who.ai_tool.is_some() && !kind.looks(),
+        }
+    }
 }
 
 /// Why the session has to end now, if it does. A database that doesn't answer isn't a reason:
@@ -513,12 +697,20 @@ async fn over(s: &RealtimeState, t: &Terms) -> Option<&'static str> {
     if status.is_ok_and(|st| st.as_deref() != Some("active")) {
         return Some("the device was revoked");
     }
+    if t.ai
+        && matches!(
+            ai_tools_allowed(&s.identity.db, &t.project).await,
+            Ok(false)
+        )
+    {
+        return Some("AI tools may not control this project's devices any more");
+    }
     match project_access(
         &s.identity,
         t.token.as_deref(),
         &t.project,
         false,
-        Access::Write,
+        t.access,
         Area::Devices,
     )
     .await
@@ -609,10 +801,17 @@ async fn close(mut ws: WebSocket, reason: &str) {
         .await;
 }
 
-async fn end(s: &RealtimeState, id: Uuid, reason: &str, to_device: i64, from_device: i64) {
+async fn end(
+    s: &RealtimeState,
+    id: Uuid,
+    reason: &str,
+    exit_code: Option<i32>,
+    to_device: i64,
+    from_device: i64,
+) {
     let row: Option<(String, String)> = sqlx::query_as(
         "UPDATE devices.connect_sessions c
-            SET ended_at = now(), end_reason = $2, bytes_in = $3, bytes_out = $4
+            SET ended_at = now(), end_reason = $2, bytes_in = $3, bytes_out = $4, exit_code = $5
            FROM core.projects p
           WHERE c.id = $1 AND p.id = c.project_id AND c.ended_at IS NULL
       RETURNING p.slug, c.hardware_id",
@@ -621,6 +820,7 @@ async fn end(s: &RealtimeState, id: Uuid, reason: &str, to_device: i64, from_dev
     .bind(reason)
     .bind(to_device)
     .bind(from_device)
+    .bind(exit_code)
     .fetch_optional(&s.identity.db)
     .await
     .unwrap_or_else(|e| {
@@ -659,8 +859,13 @@ struct ListQuery {
 struct SessionRow {
     id: Uuid,
     hardware_id: String,
+    /// `shell`, `command`, `logs`, `check` (the health check), `read` or `write` (a file).
     kind: String,
+    /// The command, or the file's path.
+    what: Option<String>,
     actor: String,
+    /// The AI tool that did it for them, by name.
+    ai_tool: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     started_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -668,6 +873,8 @@ struct SessionRow {
     #[serde(with = "time::serde::rfc3339::option")]
     ended_at: Option<OffsetDateTime>,
     end_reason: Option<String>,
+    /// A command's.
+    exit_code: Option<i32>,
     bytes_in: i64,
     bytes_out: i64,
 }
@@ -680,8 +887,8 @@ async fn list(
 ) -> Result<Json<Vec<SessionRow>>> {
     Ok(Json(
         sqlx::query_as(
-            "SELECT c.id, c.hardware_id, c.kind, c.actor, c.started_at, c.connected_at, c.ended_at,
-                    c.end_reason, c.bytes_in, c.bytes_out
+            "SELECT c.id, c.hardware_id, c.kind, c.what, c.actor, c.ai_tool, c.started_at,
+                    c.connected_at, c.ended_at, c.end_reason, c.exit_code, c.bytes_in, c.bytes_out
                FROM devices.connect_sessions c JOIN core.projects p ON p.id = c.project_id
               WHERE p.slug = $1 AND ($2::text IS NULL OR c.hardware_id = $2)
               ORDER BY c.started_at DESC LIMIT $3",

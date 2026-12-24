@@ -817,6 +817,17 @@ impl Broker {
             .collect()
     }
 
+    /// Whether a client signed in as `username` is connected and subscribed to `topic`: whether
+    /// a message there would reach it now.
+    pub fn hears(&self, username: &str, topic: &str) -> bool {
+        let st = self.inner.state.lock().expect("broker lock");
+        st.subs.matching(topic).iter().any(|(client, _)| {
+            st.online
+                .get(client)
+                .is_some_and(|o| o.username == username)
+        })
+    }
+
     pub fn stats(&self) -> &Stats {
         &self.inner.stats
     }
