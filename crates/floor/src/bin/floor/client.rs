@@ -1,6 +1,8 @@
 //! The CLI's connection to floord: `floor::client` underneath, with errors worded for a
 //! terminal (and a hint to sign in again when the token stopped working).
 
+use std::time::Duration;
+
 use anyhow::{anyhow, bail};
 use floor::api::{CreateProject, Health, Project, PutSecret, SecretInfo, UpdateProject};
 use reqwest::{Method, Response};
@@ -85,6 +87,21 @@ impl Client {
         body: &B,
     ) -> anyhow::Result<T> {
         self.inner.call(method, path, body).await.map_err(cli_error)
+    }
+
+    /// [`call`](Self::call), for an answer that can take up to `time`.
+    pub async fn call_within<B: Serialize, T: DeserializeOwned>(
+        &self,
+        time: Duration,
+        method: Method,
+        path: &str,
+        body: &B,
+    ) -> anyhow::Result<T> {
+        let asked = async {
+            let req = self.inner.request(method, path).await?;
+            self.inner.json(req.json(body).timeout(time)).await
+        };
+        asked.await.map_err(cli_error)
     }
 
     /// POST without a body, JSON response.

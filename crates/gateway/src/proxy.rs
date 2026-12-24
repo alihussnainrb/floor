@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use floor::api::{GatewayRequest, RouteKind};
+use floor_core::patience::{DEVICE_TIMEOUT, waits_for_a_device};
 use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::{Request, Response, StatusCode, Uri, Version};
 use http_body_util::combinators::UnsyncBoxBody;
@@ -359,13 +360,15 @@ async fn forward(
     *out.headers_mut() = headers;
 
     // Deploy uploads to floord (a .floor release, a site) send their whole body before
-    // the answer: give them as long as floord does.
-    let limit =
-        if route.kind == RouteKind::Floor && is_deploy_upload(out.method(), out.uri().path()) {
-            state.config.upstream_timeout.max(DEPLOY_UPLOAD_TIMEOUT)
-        } else {
-            state.config.upstream_timeout
-        };
+    // the answer, and some requests wait for a device: give them as long as floord does.
+    let (floord, path) = (route.kind == RouteKind::Floor, out.uri().path());
+    let limit = if floord && is_deploy_upload(out.method(), path) {
+        state.config.upstream_timeout.max(DEPLOY_UPLOAD_TIMEOUT)
+    } else if floord && waits_for_a_device(path) {
+        state.config.upstream_timeout.max(DEVICE_TIMEOUT)
+    } else {
+        state.config.upstream_timeout
+    };
     let mut resp = match tokio::time::timeout(limit, state.client.request(out)).await {
         Err(_) => {
             return text(

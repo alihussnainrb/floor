@@ -445,6 +445,8 @@ async fn time_limit(
         // up to 2 GB is received; removing previews
         // waits for any of them going live. Cut short, either would leave things half done.
         limit.max(DEPLOY_TIMEOUT)
+    } else if floor_core::patience::waits_for_a_device(path) {
+        limit.max(floor_core::patience::DEVICE_TIMEOUT)
     } else {
         limit
     };

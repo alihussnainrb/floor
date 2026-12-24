@@ -223,7 +223,8 @@ pub struct DeviceExecParam {
     /// What to run, as you'd type it in a shell: pipes, `&&` and variables work. Don't put
     /// secrets in it: the command is recorded.
     pub command: String,
-    /// Stop it after this many seconds: 1 to 300 (default 30).
+    /// Stop it after this many seconds: 1 to 300 (default 30). Many AI tools give up on a call
+    /// after 60: for longer work, open a shell.
     pub timeout_secs: Option<u64>,
 }
 

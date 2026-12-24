@@ -2,7 +2,7 @@
 name = "usefloor-device"
 description = "Floor's device SDK for Linux devices and gateways: claim, device tokens, MQTT, telemetry with an offline outbox, commands, settings, updates and Floor Connect"
 readme = "README.md"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -13,6 +13,12 @@ categories = ["embedded", "network-programming"]
 
 [lib]
 name = "floor_device"
+
+# A ready program for a Linux device: claims it, keeps it connected and answers Floor Connect.
+[[bin]]
+name = "floor-agent"
+path = "src/bin/floor-agent.rs"
+required-features = ["agent"]
 
 [dependencies]
 base64.workspace = true
@@ -28,8 +34,11 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "io-util", "fs"] }
 tracing.workspace = true
 webpki-roots = "1.0.11"
+clap = { workspace = true, optional = true }
 futures-util = { workspace = true, features = ["sink", "std"], optional = true }
 portable-pty = { version = "0.9", optional = true }
+toml = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
 tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
@@ -39,6 +48,8 @@ rustix = { version = "1", features = ["process"], optional = true }
 default = []
 ## Floor Connect: answer rings with a shell in a pseudo-terminal (Linux, macOS).
 connect = ["dep:futures-util", "dep:portable-pty", "dep:rustix", "dep:tokio-tungstenite", "tokio/net", "tokio/process"]
+## The program floor-agent (Linux).
+agent = ["connect", "dep:clap", "dep:toml", "dep:tracing-subscriber", "rustix/fs", "tokio/macros", "tokio/signal"]
 
 [dev-dependencies]
 # floord's own broker, for tests/links.rs. (A path without a version: cargo leaves it out when

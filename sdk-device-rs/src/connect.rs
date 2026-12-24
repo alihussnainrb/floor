@@ -560,18 +560,59 @@ fn output(which: u8, b: &[u8]) -> Message {
 
 /// End a command and what it started: ask, then make it.
 async fn end_command(child: &mut tokio::process::Child) {
-    let group = child
+    use rustix::process::{Signal, kill_process_group};
+
+    let own = child
         .id()
         .and_then(|p| i32::try_from(p).ok())
         .and_then(rustix::process::Pid::from_raw);
-    let Some(group) = group else { return };
-    let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
+    let Some(own) = own else { return };
+    // `runuser` and `su` give the shell they start a group of its own, which their own end
+    // doesn't reach.
+    let groups = groups_under(own);
+    for group in &groups {
+        let _ = kill_process_group(*group, Signal::TERM);
+    }
     let gone = tokio::time::timeout(END_IN, child.wait()).await;
     // What it started may still be there when it's gone itself.
-    let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    for group in &groups {
+        let _ = kill_process_group(*group, Signal::KILL);
+    }
     if gone.is_err() {
         let _ = child.wait().await;
     }
+}
+
+/// The process groups of `root` and of everything it started, as far as `/proc` tells.
+fn groups_under(root: rustix::process::Pid) -> Vec<rustix::process::Pid> {
+    // Of each process: itself, its parent and its group.
+    let all: Vec<(i32, i32, i32)> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let pid = e.ok()?.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            // `pid (its name, with anything in it) state parent group …`
+            let mut rest = stat.rsplit_once(')')?.1.split_whitespace().skip(1);
+            Some((pid, rest.next()?.parse().ok()?, rest.next()?.parse().ok()?))
+        })
+        .collect();
+    let mut under = vec![root.as_raw_nonzero().get()];
+    let mut groups = under.clone();
+    // Never this program's own, which something it started can be in.
+    let ours = rustix::process::getpgrp().as_raw_nonzero().get();
+    while let Some(parent) = under.pop() {
+        for (pid, _, group) in all.iter().filter(|p| p.1 == parent) {
+            under.push(*pid);
+            if *group != ours && !groups.contains(group) {
+                groups.push(*group);
+            }
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(rustix::process::Pid::from_raw)
+        .collect()
 }
 
 async fn command<T, R>(
@@ -905,19 +946,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_command_that_runs_too_long_is_ended_with_what_it_started() {
-        let (out, _, last, reason) = ran(&plain_sh(), "sleep 60 & echo $!; wait", b"", 1).await;
+        // One process in the command's own group and one in another, as under `runuser`.
+        let script = "sleep 60 & echo $!; setsid sh -c 'echo $$; exec sleep 60' & wait";
+        let (out, _, last, reason) = ran(&plain_sh(), script, b"", 1).await;
         assert_eq!(
             last,
             json!({ "type": "exit", "code": null, "timed_out": true })
         );
         assert_eq!(reason, "the command ran longer than 1 seconds");
-        let left: i32 = out.trim().parse().unwrap();
-        let left = rustix::process::Pid::from_raw(left).unwrap();
-        // Gone, or a zombie until init gets to it.
-        let gone = rustix::process::test_kill_process(left).is_err()
-            || std::fs::read_to_string(format!("/proc/{}/stat", left.as_raw_nonzero()))
-                .is_ok_and(|s| s.contains(") Z "));
-        assert!(gone);
+        assert_eq!(out.lines().count(), 2, "{out}");
+        for pid in out.lines() {
+            // Gone, or a zombie until init gets to it.
+            let gone = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .map_or(true, |s| s.contains(") Z "));
+            assert!(gone, "{pid} still runs");
+        }
     }
 
     #[tokio::test]
