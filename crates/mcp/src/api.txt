@@ -272,5 +272,5 @@ DELETE /v1/projects/{slug}/webhooks/{id}
 POST /v1/projects/{slug}/webhooks/{id}/secret
 POST /v1/projects/{slug}/webhooks/{id}/test
 GET /v1/team  your team and its people
-GET /v1/team/billing  the plan and bill (owners)
+GET /v1/team/billing  the plan, bill, card and receipts (owners)
 GET /v1/team/usage  what the team used this month
