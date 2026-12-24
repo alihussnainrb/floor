@@ -1,5 +1,5 @@
 //! Floor Connect without a terminal: one command on a device, and what Floor makes of that:
-//! the device's logs, a health check, reading and writing a file.
+//! the device's logs, a health check, a picture of its screen, reading and writing a file.
 //!
 //! The ring says `"kind": "command"`. The device opens its WebSocket as for a shell and Floor
 //! sends `{"type":"run","command","timeout_secs"}`, then what the command reads on its input as
@@ -15,7 +15,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use floor::api::{ConnectFile, ConnectInfo, ConnectOutput};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use floor::api::{ConnectFile, ConnectInfo, ConnectOutput, ConnectPicture};
 use floor_core::{Error, Result};
 use floor_identity::Principal;
 use floor_identity::ai_tools::ThroughMcp;
@@ -25,7 +27,9 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use super::{Ask, Caller, Kind, Terms, ai_tools_allowed, answers, caller, end, over, ring};
+use super::{
+    Ask, Caller, Kind, RING, SCREEN_RING, Terms, ai_tools_allowed, answers, caller, end, over, ring,
+};
 use crate::RealtimeState;
 
 /// How long an online device has to open its side after the ring.
@@ -44,12 +48,18 @@ const MAX_PRINTED: u64 = 16 * 1024 * 1024;
 /// The biggest file read or written.
 const MAX_FILE: usize = 1024 * 1024;
 const MAX_LINES: u32 = 2000;
+/// The biggest picture of a screen: several monitors full of photos fit.
+const MAX_PICTURE: usize = 12 * 1024 * 1024;
 
 pub(super) fn router() -> Router<RealtimeState> {
     Router::new()
         .route("/projects/{slug}/devices/{hw}/connect/run", post(run))
         .route("/projects/{slug}/devices/{hw}/connect/logs", get(logs))
         .route("/projects/{slug}/devices/{hw}/connect/check", get(check))
+        .route(
+            "/projects/{slug}/devices/{hw}/connect/screenshot",
+            post(screenshot),
+        )
         .route(
             "/projects/{slug}/devices/{hw}/connect/read-file",
             post(read_file),
@@ -83,7 +93,8 @@ pub(super) async fn info(
     };
     Ok(Json(ConnectInfo {
         online,
-        answers: online && answers(&s, &slug, &hw),
+        answers: online && answers(&s, &slug, &hw, RING),
+        screen: online && answers(&s, &slug, &hw, SCREEN_RING),
         ai_tools: ai_tools_allowed(&s.identity.db, &slug).await?,
         open: s.connect.count(&slug, Some(&hw)),
     }))
@@ -93,8 +104,8 @@ pub(super) async fn info(
 
 #[derive(Serialize)]
 struct Settings {
-    /// AI tools may run commands, read and write files and open shells on the project's
-    /// devices.
+    /// AI tools may run commands, read and write files, open shells and see the screen on the
+    /// project's devices.
     ai_tools: bool,
     #[serde(with = "time::serde::rfc3339::option")]
     changed_at: Option<time::OffsetDateTime>,
@@ -193,23 +204,39 @@ async fn set_settings(
 // --- running one -----------------------------------------------------------------------------
 
 /// The first and the last of what a command printed; what doesn't fit between them is counted.
-#[derive(Default)]
 struct Kept {
+    /// How much is kept: half of it from the start.
+    most: usize,
     head: Vec<u8>,
     tail: VecDeque<u8>,
     left_out: u64,
 }
 
+impl Default for Kept {
+    fn default() -> Self {
+        Self::at_most(KEEP)
+    }
+}
+
 impl Kept {
+    fn at_most(most: usize) -> Self {
+        Self {
+            most,
+            head: Vec::new(),
+            tail: VecDeque::new(),
+            left_out: 0,
+        }
+    }
+
     fn push(&mut self, mut b: &[u8]) {
-        let room = (KEEP / 2).saturating_sub(self.head.len());
+        let room = (self.most / 2).saturating_sub(self.head.len());
         if room > 0 {
             let (first, rest) = b.split_at(b.len().min(room));
             self.head.extend_from_slice(first);
             b = rest;
         }
         self.tail.extend(b);
-        let over = self.tail.len().saturating_sub(KEEP / 2);
+        let over = self.tail.len().saturating_sub(self.most / 2);
         self.tail.drain(..over);
         self.left_out += over as u64;
     }
@@ -354,7 +381,11 @@ async fn drive(
         session: id,
         exit_code: None,
         stopped: None,
-        stdout: Kept::default(),
+        stdout: Kept::at_most(if job.kind == Kind::Screenshot {
+            MAX_PICTURE
+        } else {
+            KEEP
+        }),
         stderr: Kept::default(),
         took: Duration::ZERO,
     };
@@ -625,6 +656,82 @@ async fn check(
     Ok(Json(execute(&s, &slug, &hw, &who, job).await?.into()))
 }
 
+// --- the screen ------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct Screenshot {
+    /// Make it smaller: at most so many pixels on its longer side.
+    max_side: Option<u32>,
+}
+
+/// floor-agent makes the picture, whichever program answers Floor Connect.
+fn screenshot_command(max_side: u32) -> String {
+    format!(
+        "a=$(command -v floor-agent || echo /usr/local/bin/floor-agent); \
+         [ -x \"$a\" ] || {{ echo 'a picture of the screen takes floor-agent on the device, and it has none' >&2; exit 1; }}; \
+         exec \"$a\" screenshot --max-side {max_side}"
+    )
+}
+
+/// How wide and high a JPEG is, as its frame says.
+fn jpeg_size(b: &[u8]) -> Option<(u16, u16)> {
+    let mut rest = b.strip_prefix(&[0xff, 0xd8])?;
+    loop {
+        let (&[0xff, kind, l0, l1], _) = rest.split_first_chunk::<4>()? else {
+            return None;
+        };
+        // The frame's own marker, of any kind; three in between are something else.
+        if matches!(kind, 0xc0..=0xcf) && !matches!(kind, 0xc4 | 0xc8 | 0xcc) {
+            let two = |at: usize| Some(u16::from_be_bytes([*rest.get(at)?, *rest.get(at + 1)?]));
+            return Some((two(7)?, two(5)?));
+        }
+        rest = rest.get(2 + usize::from(u16::from_be_bytes([l0, l1]))..)?;
+    }
+}
+
+async fn screenshot(
+    State(s): State<RealtimeState>,
+    Extension(p): Extension<Principal>,
+    mcp: Option<Extension<ThroughMcp>>,
+    headers: HeaderMap,
+    Path((slug, hw)): Path<(String, String)>,
+    Json(body): Json<Screenshot>,
+) -> Result<Json<ConnectPicture>> {
+    let who = caller(&s, &p, &headers, mcp.as_deref()).await?;
+    let max_side = body.max_side.unwrap_or(0);
+    if max_side != 0 && !(100..=16_384).contains(&max_side) {
+        return Err(Error::invalid("max_side is 100 to 16384 pixels"));
+    }
+    let job = Job {
+        kind: Kind::Screenshot,
+        what: None,
+        command: screenshot_command(max_side),
+        input: Vec::new(),
+        timeout: Duration::from_secs(30),
+    };
+    let ran = execute(&s, &slug, &hw, &who, job).await?;
+    if ran.exit_code != Some(0) {
+        return Err(file_error(ran));
+    }
+    let session = ran.session;
+    let whole = ran.stdout.left_out == 0;
+    let mut jpeg = ran.stdout.bytes();
+    // What a login prints first isn't part of it.
+    let start = jpeg.windows(3).position(|b| b == [0xff, 0xd8, 0xff]);
+    jpeg.drain(..start.unwrap_or(0));
+    let Some((width, height)) = jpeg_size(&jpeg).filter(|_| whole) else {
+        return Err(Error::conflict("the device sent no whole picture"));
+    };
+    Ok(Json(ConnectPicture {
+        session,
+        media_type: "image/jpeg".into(),
+        width,
+        height,
+        size: jpeg.len() as u64,
+        data: BASE64.encode(jpeg),
+    }))
+}
+
 // --- files -----------------------------------------------------------------------------------
 
 fn file_path(path: &str) -> Result<&str> {
@@ -642,7 +749,7 @@ fn file_error(ran: Ran) -> Error {
         return Error::conflict(why);
     }
     let said = ran.stderr.text();
-    let said = said.trim();
+    let said = said.trim().trim_start_matches("floor-agent: ");
     Error::conflict(if said.is_empty() {
         "the device couldn't do that".to_owned()
     } else {
@@ -781,6 +888,29 @@ mod tests {
         let mut k = Kept::default();
         k.push(b"all of it");
         assert_eq!(k.text(), "all of it");
+    }
+
+    #[test]
+    fn a_jpeg_says_its_size() {
+        let frame = [0xff, 0xc0, 0, 11, 8, 0x04, 0x38, 0x07, 0x80, 1, 1, 0x11, 0];
+        let jpeg = [&[0xff, 0xd8, 0xff, 0xe0, 0, 4, 9, 9][..], &frame].concat();
+        assert_eq!(jpeg_size(&jpeg), Some((1920, 1080)));
+        assert_eq!(jpeg_size(&jpeg[..12]), None);
+        assert_eq!(jpeg_size(b"\xff\xd8nothing"), None);
+        assert_eq!(jpeg_size(b""), None);
+    }
+
+    #[test]
+    fn a_picture_needs_floor_agent() {
+        let (code, _, err) = sh(
+            &format!(
+                "PATH=/nowhere; {}",
+                screenshot_command(0).replace("/usr/local", "/nowhere")
+            ),
+            "",
+        );
+        assert_eq!(code, 1);
+        assert!(err.contains("takes floor-agent"), "{err}");
     }
 
     /// What `sh` makes of a command, as a device's shell would.
