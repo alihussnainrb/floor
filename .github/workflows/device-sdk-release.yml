@@ -1,0 +1,121 @@
+name: device-sdk-release
+
+# The device SDKs as a GitHub release: on a device-sdk-v* tag (or by hand), check the tag against
+# the SDKs' version, make the files with deploy/package-device-sdks.sh, build the ESP-IDF example
+# from its zip, and attach everything with SHA256SUMS to the tag's release.
+#
+# Release: set the version in sdk-device-rs/Cargo.toml (and Cargo.lock), sdk-c/idf_component.yml,
+# sdk-c/CMakeLists.txt and sdk-arduino/library.properties, write the release's notes in
+# docs/releases/device-sdk-<version>.md, merge, wait for the deploy (devices may
+# use what the new floord takes), then
+#   git tag device-sdk-v0.3.0 && git push origin device-sdk-v0.3.0
+# By hand (Actions › device-sdk-release › Run workflow): give the tag. If it doesn't exist yet,
+# it's made on the commit the run was started from.
+
+on:
+  push:
+    tags: ["device-sdk-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. device-sdk-v0.3.0 (must match the SDKs' version)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-sdk-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check the tag against the SDKs' version
+        id: check
+        run: |
+          # An existing tag is released from its own commit.
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then git checkout -q "$TAG"; fi
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' sdk-device-rs/Cargo.toml | head -1)
+          if [ "$TAG" != "device-sdk-v$version" ]; then
+            echo "::error::The SDKs are $version, so the tag must be device-sdk-v$version, not '$TAG'"
+            exit 1
+          fi
+          test -f "docs/releases/device-sdk-$version.md" || { echo "::error::No notes in docs/releases/device-sdk-$version.md"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: deploy/package-device-sdks.sh dist
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum * > /tmp/SHA256SUMS
+          mv /tmp/SHA256SUMS .
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-sdks
+          path: dist/*
+          if-no-files-found: error
+
+  # The project people download builds as it is.
+  esp-idf:
+    needs: package
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4.1
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: device-sdks
+          path: dist
+      - name: Build the example from its zip
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          unzip -q dist/floor-esp-idf-example-*.zip
+          cd floor-esp-idf-example
+          idf.py set-target esp32s3
+          idf.py build
+
+  release:
+    needs: [package, esp-idf]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
+      SHA: ${{ needs.package.outputs.sha }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.package.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: device-sdks
+          path: dist
+      - name: Publish the release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A re-run, or a release made by hand: replace the files, keep the notes.
+            gh release upload "$TAG" dist/* --clobber
+          else
+            pre=()
+            case "$VERSION" in *-*) pre=(--prerelease) ;; esac
+            gh release create "$TAG" dist/* "${pre[@]}" --target "$SHA" --latest=false \
+              --title "Device SDKs $VERSION" \
+              --notes-file "docs/releases/device-sdk-$VERSION.md"
+          fi

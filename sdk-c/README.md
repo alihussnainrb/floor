@@ -7,13 +7,15 @@ telemetry without waiting for each acknowledgment), a P-256 signer and a clock.
 
 | Port | What it gives |
 |------|---------------|
-| [ports/esp-idf](ports/esp-idf) | ESP-IDF 5: esp_http_client, esp-mqtt, the key in NVS, SNTP ([example](../examples/devices/esp-idf)) |
+| [ports/esp-idf](ports/esp-idf) | ESP-IDF 5: esp_http_client, esp-mqtt, the key in NVS, SNTP ([example](https://github.com/alihussnainrb/floor/tree/main/examples/devices/esp-idf)) |
 | [ports/mbedtls](ports/mbedtls) | the device key and release signature checks on mbedTLS 3 (ESP-IDF, Zephyr, most RTOSes) |
 | [ports/openssl](ports/openssl), [ports/posix](ports/posix) | Linux: the key in a file, HTTP over OpenSSL ([example](examples/linux)) |
 
-On ESP-IDF, add this folder to `EXTRA_COMPONENT_DIRS` and `sdk-c` to your main component's
-`PRIV_REQUIRES`, as the example does. It isn't in the ESP Component Registry yet. For the Arduino
-core, see [sdk-arduino](../sdk-arduino).
+Get `floor-device-c-<version>.zip` from [the releases](https://github.com/alihussnainrb/floor/releases). On ESP-IDF, unzip it into
+your project's `components/` and add `floor_device` to your main component's `PRIV_REQUIRES`; or
+start from `floor-esp-idf-example-<version>.zip`, a whole project. With any other CMake build,
+`add_subdirectory(floor_device)` and link `floor_device`. For the Arduino core, see
+[sdk-arduino](https://github.com/alihussnainrb/floor/tree/main/sdk-arduino).
 
 ## The loop
 

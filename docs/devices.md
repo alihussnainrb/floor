@@ -315,6 +315,26 @@ small: point the claim and token calls at Floor, use
 | ESP-IDF port | ESP32, -S3, -C3, -C6 on ESP-IDF 5 | [sdk-c/ports/esp-idf](../sdk-c/ports/esp-idf), [example](../examples/devices/esp-idf) |
 | Arduino library | ESP32 with the Arduino core 3.x | [sdk-arduino](../sdk-arduino) |
 
+### Install
+
+The files are on [GitHub Releases](https://github.com/alihussnainrb/floor/releases), under *Device SDKs*. They aren't
+in crates.io, the ESP Component Registry or the Arduino Library Manager yet.
+
+- **Rust:** in `Cargo.toml`, with `features = ["connect"]` for Floor Connect:
+
+  ```toml
+  [dependencies]
+  usefloor-device = { git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.2.0" }
+  ```
+
+- **ESP-IDF:** unzip `floor-esp-idf-example-<version>.zip`, a whole project, and run `idf.py
+  menuconfig` for the Wi-Fi, project and claim code. For your own project, unzip
+  `floor-device-c-<version>.zip` into its `components/` and add `floor_device` to your main
+  component's `PRIV_REQUIRES`.
+- **Arduino:** `FloorDevice-<version>.zip` with *Sketch › Include Library › Add .ZIP Library*.
+- **Other C firmware:** unzip `floor-device-c-<version>.zip`, then
+  `add_subdirectory(floor_device)` and link `floor_device` in CMake.
+
 All of them claim, keep the hourly token fresh, reconnect, hand over config, commands and
 release offers once each, and:
 
