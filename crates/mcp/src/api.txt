@@ -28,19 +28,19 @@ GET /v1/projects/{slug}/auth/orgs/{org}/members
 POST /v1/projects/{slug}/auth/orgs/{org}/members
 PATCH /v1/projects/{slug}/auth/orgs/{org}/members/{user}
 DELETE /v1/projects/{slug}/auth/orgs/{org}/members/{user}
-POST /v1/projects/{slug}/auth/permissions
+POST /v1/projects/{slug}/auth/permissions  a permission for organization roles: {key: "gates:open", name?, description?}
 DELETE /v1/projects/{slug}/auth/permissions/{key}
 PUT /v1/projects/{slug}/auth/redirect-urls
-GET /v1/projects/{slug}/auth/role-changes  what changed in what organization roles may do
-POST /v1/projects/{slug}/auth/role-changes  {roles: {role: [permission]}}
-GET /v1/projects/{slug}/auth/role-changes/from-code  what would change if the app's code said it
-POST /v1/projects/{slug}/auth/role-changes/{id}/undo
-GET /v1/projects/{slug}/auth/roles
-POST /v1/projects/{slug}/auth/roles
-PATCH /v1/projects/{slug}/auth/roles/{key}
+GET /v1/projects/{slug}/auth/role-changes  what changed in what organization roles may do, newest first; `release` when a deploy did it
+POST /v1/projects/{slug}/auth/role-changes  set several organization roles' permissions as one change: {roles: {role: [every permission it should have]}}; 409 for permissions the app's code decides
+GET /v1/projects/{slug}/auth/role-changes/from-code  what each organization role would gain and lose if the app's code decided
+POST /v1/projects/{slug}/auth/role-changes/{id}/undo  take back a change made in the console, keeping later ones
+GET /v1/projects/{slug}/auth/roles  organization roles and their permissions; `code`: what permissions.rs or .ts says; `checks`: the routes that check each
+POST /v1/projects/{slug}/auth/roles  an organization role: {key, name?, description?, permissions?}
+PATCH /v1/projects/{slug}/auth/roles/{key}  {name?, description?, permissions?}; permissions replaces them all
 DELETE /v1/projects/{slug}/auth/roles/{key}  ?move_to=<role> when people hold it
-GET /v1/projects/{slug}/auth/settings
-PUT /v1/projects/{slug}/auth/settings
+GET /v1/projects/{slug}/auth/settings  sign-in methods, sign-ups, sessions, organizations
+PUT /v1/projects/{slug}/auth/settings  replaces them all: GET first, change what you need, send the whole. orgs.permissions_from: code or console, who sets organization roles' permissions (code applies at once)
 GET /v1/projects/{slug}/auth/stats
 GET /v1/projects/{slug}/auth/users  the project's own users; ?q, status, role, org_role
 POST /v1/projects/{slug}/auth/users  {email? or username? or phone?, name?, org?, role?}
@@ -105,7 +105,7 @@ GET /v1/projects/{slug}/deploy-variables
 PUT /v1/projects/{slug}/deploy-variables/{environment}/{name}  a variable for builds: {value, secret?}
 DELETE /v1/projects/{slug}/deploy-variables/{environment}/{name}
 GET /v1/projects/{slug}/deployments  ?limit=
-GET /v1/projects/{slug}/deployments/{id}
+GET /v1/projects/{slug}/deployments/{id}  with its log, and `permissions`: what its code gives and takes from each role
 POST /v1/projects/{slug}/deployments/{id}/activate  serve this deployment again: a rollback
 POST /v1/projects/{slug}/deployments/{id}/promote  put a preview in production
 GET /v1/projects/{slug}/device-types
@@ -225,8 +225,8 @@ POST /v1/projects/{slug}/releases/{id}/verify
 GET /v1/projects/{slug}/repos
 POST /v1/projects/{slug}/repos  deploy from GitHub: {repository, production_branch?}
 DELETE /v1/projects/{slug}/repos/{owner}/{name}
-GET /v1/projects/{slug}/roles
-PUT /v1/projects/{slug}/roles
+GET /v1/projects/{slug}/roles  the project's own roles, and how many hold each
+PUT /v1/projects/{slug}/roles  replaces the list: {roles: [{role, description?}], replace?: {removed role: the role its people get}}
 GET /v1/projects/{slug}/rules  alert rules on device data
 POST /v1/projects/{slug}/rules/check  whether a rule is right, without saving it
 POST /v1/projects/{slug}/rules/test  try a rule on past data

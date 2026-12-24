@@ -69,6 +69,7 @@ api (0193a4c2-…)
   · Started floor-app@0193a4c2….service on port 23417
   · Answers /api/health with 200
   · Serving access-control.example.com/api
+  · Permissions: guard loses gates:open, 8 people
   · Ready
 api 0193a4c2-…: https://access-control.example.com/api
 dashboard 0193a4c3-…: https://access-control.example.com
@@ -88,6 +89,8 @@ floor deploy sac-1.5.0+3f2c1ab.floor          # ship a file as it is
 ```
 
 Deploying from a laptop uses your own Floor sign-in (`floor login`), and reaches the projects you can: your team's. For a script, make a token limited to deploys for one project in the console, under **Tokens** (a token can't make tokens, so this one isn't a CLI command after a browser sign-in).
+
+The line `Permissions` is there when `permissions.rs` changed who may do what: it says which role gets or loses a permission, and how many people hold it. A role the file names and the project doesn't have, such as a misspelt `gaurd`, is named too. See [Realtime and permissions](/docs/build/realtime-and-permissions#permissionsrs).
 
 ## 3. Check that it's live
 

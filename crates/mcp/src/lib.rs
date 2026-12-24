@@ -58,7 +58,7 @@ when you leave it out. Read tools are safe to call; call_api with a method other
 changes things exactly like the console would, and is recorded in Floor's audit log under the \
 name of the person who connected you. Prefer the specific tools. For anything else, list_api finds the endpoint in Floor's /v1 API and \
 call_api calls it. database_tables and run_sql read a project's own database. search_docs says how \
-something works and how to write code for Floor. On a Linux device that answers Floor Connect, \
+something works and how to write code for Floor. list_roles says who may do what in a project. On a Linux device that answers Floor Connect, \
 device_logs and device_diagnostics read its system's logs and a health check. device_exec, \
 device_read_file, device_write_file and the device_shell tools control it, once an owner of the \
 team has turned on \"AI tools can control devices\" for the project; when they answer that it's \
@@ -773,7 +773,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "One deployment with its events and build log: why it failed, what it serves.",
+        description = "One deployment with its events and build log: why it failed, what it serves, and `permissions`: what its code gives each role and takes from it, with how many people, and roles it names that the project doesn't have. For staging, also what it would change in production.",
         annotations(
             title = "Get a deployment",
             read_only_hint = true,
@@ -791,6 +791,45 @@ impl FloorMcp {
             enc(&p.id)
         );
         self.get("get_deployment", &parts, &path).await
+    }
+
+    #[tool(
+        description = "Who may do what in a project: `project_roles` (one per person, across the app; what each may do is in the code, permissions.rs or permissions.ts) and, when organizations are on, `organization_roles` with their permissions, who sets them (`permissions_from`: the app's code or the console), what the code says (`code`) and the routes that check each permission (`checks`). To change them, see list_api \"roles\"; permissions the code decides change in the code, with a deploy.",
+        annotations(title = "List roles", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_roles(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<ProjectParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let project = format!("/v1/projects/{}", enc(&p.project));
+        let mut read = Vec::new();
+        for path in ["roles", "auth/settings", "auth/roles"] {
+            let path = format!("{project}/{path}");
+            let reply = self
+                .send("list_roles", &parts, Method::GET, &path, None)
+                .await?;
+            if !reply.status.is_success() {
+                return Ok(result(reply.answer(MAX_ANSWER)));
+            }
+            read.push(reply);
+        }
+        let value = |r: &Reply| serde_json::from_slice::<Value>(&r.body).unwrap_or_default();
+        let orgs = &value(&read[1])["orgs"];
+        let on = orgs["on"] == true;
+        let mut all = serde_json::json!({
+            "project_roles": value(&read[0]),
+            "organizations": on,
+        });
+        if on {
+            all["permissions_from"] = match &orgs["permissions_from"] {
+                Value::Null => "console".into(),
+                from => from.clone(),
+            };
+            all["organization_roles"] = value(&read[2]);
+        }
+        let last = read.remove(2);
+        Ok(result(last.with_text(answer::json(&all, MAX_ANSWER))))
     }
 
     #[tool(

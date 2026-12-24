@@ -648,7 +648,7 @@ fn tools(customer: bool, ui: &[UiTool]) -> Vec<ToolDefinition> {
         ),
         (
             "get_deployment",
-            "One deployment with its events and build log: why it failed, what it serves.",
+            "One deployment with its events and build log: why it failed, what it serves, and `permissions`: what its code gives each role and takes from it.",
             schema::<DeploymentParam>(),
         ),
         (

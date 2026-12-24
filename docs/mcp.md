@@ -15,7 +15,9 @@ agents can work with Floor: read deployments, logs, alerts, devices, releases an
 - **Curated read tools:**
   - `whoami`;
   - `list_projects`, `get_project`;
-  - `list_deployments`, `get_deployment`;
+  - `list_deployments`, `get_deployment` (with what its code changes in who may do what);
+  - `list_roles`: the project's roles and, with organizations on, theirs with their permissions,
+    who sets them and the routes that check them;
   - `list_devices` (search, state, organization, firmware; counts by state and firmware cover
     every match), `get_device` (with its configuration);
   - `search_logs`, one line of text per entry;
