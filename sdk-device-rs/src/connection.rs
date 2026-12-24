@@ -5,7 +5,8 @@ use std::time::Duration;
 pub use rumqttc::QoS;
 use rumqttc::{
     AsyncClient, ConnectReturnCode, ConnectionError, Event as MqttEvent, EventLoop, MqttOptions,
-    NetworkOptions, Outgoing, Packet, Publish, SubscribeReasonCode, TlsConfiguration, Transport,
+    NetworkOptions, Outgoing, Packet, Publish, StateError, SubscribeReasonCode, TlsConfiguration,
+    Transport,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -13,6 +14,7 @@ use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use crate::clock::floor_now;
 use crate::clock::{parse_rfc3339_ms, unix_now_ms};
 use crate::config::Endpoint;
 use crate::device::unix_now;
@@ -24,6 +26,13 @@ use crate::{Command, Config, Desired, Device, Error, OtaOffer, OtaState, Result,
 const RENEW_BEFORE: i64 = 300;
 /// ...plus a random part up to this, so a fleet that connected together doesn't renew together.
 const RENEW_SPREAD: u64 = 600;
+/// A renewal that failed is tried again after this, plus up to as much again. The connection stays
+/// up meanwhile.
+const RENEW_AGAIN: Duration = Duration::from_secs(30);
+/// This often in a row a network may refuse one way to Floor before the other is tried.
+const TRIES: u32 = 2;
+/// How many times longer than usual the device waits, at most, on a link that proves too slow.
+const MOST_PATIENCE: u32 = 4;
 /// floord acknowledges once it has stored, so while its database restarts this can take a while.
 /// Past this the connection is taken for broken and made again.
 const ACK_TIMEOUT: Duration = Duration::from_secs(300);
@@ -42,8 +51,8 @@ const MAX_PACKET: usize = 256 * 1024;
 /// satellite or 2G link needs more than the few seconds a data center does.
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
-/// A connection that lasted this long was a good one: the next backoff starts over. (floord bans
-/// a device for 5 minutes after 15 connects in one.)
+/// A connection that lasted this long was a good one: the next backoff starts over. (floord slows
+/// a device that keeps connecting down.)
 const LASTED: Duration = Duration::from_secs(60);
 /// On close, wait this long at most for what's in the outbox to reach Floor.
 const DRAIN: Duration = Duration::from_secs(5);
@@ -861,8 +870,7 @@ impl Backoff {
 
     /// After a connection that was up for `lasted`. Everyone else's likely dropped too (floord
     /// restarted), so come back at a random moment within the spread. One that didn't last
-    /// backs off as well: something is wrong with it, and floord bans a device that keeps
-    /// connecting.
+    /// backs off as well: something is wrong with it.
     fn dropped(&mut self, lasted: Duration) -> Duration {
         let mut d = jitter_upto(self.spread);
         if lasted >= LASTED {
@@ -874,9 +882,116 @@ impl Backoff {
     }
 }
 
+/// A token, and when to get the next one.
+struct Held {
+    token: Token,
+    renew_at: Instant,
+}
+
+impl Held {
+    /// Renewed 5 to 15 minutes before it ends, so devices that connected together (after a
+    /// floord restart, say) don't all reconnect together every hour. Chosen once for each token:
+    /// chosen again at every connect, a device renewed one it had just used, again and again.
+    fn new(token: Token) -> Self {
+        let left = token.expires_at() - unix_now();
+        let spread = random_below(RENEW_SPREAD) as i64;
+        let renew_in = (left - RENEW_BEFORE - spread).max(left / 2).max(1);
+        Self {
+            token,
+            renew_at: Instant::now() + Duration::from_secs(renew_in as u64),
+        }
+    }
+
+    fn due(&self) -> bool {
+        Instant::now() >= self.renew_at
+    }
+
+    /// Floor still takes it.
+    fn good(&self) -> bool {
+        self.token.expires_at() - unix_now() > 5
+    }
+
+    fn later(&mut self) {
+        self.renew_at = Instant::now() + RENEW_AGAIN + jitter_upto(RENEW_AGAIN);
+    }
+}
+
+/// The ways to Floor's broker: the usual one, and for a network that only lets HTTPS out, MQTT
+/// over a WebSocket on port 443. The one that worked last stays.
+struct Ways {
+    all: Vec<Endpoint>,
+    now: usize,
+    failed: u32,
+}
+
+impl Ways {
+    fn new(cfg: &Config) -> Result<Self> {
+        let mut all = vec![cfg.mqtt_endpoint()?];
+        all.extend(cfg.other_endpoint());
+        Ok(Self {
+            all,
+            now: 0,
+            failed: 0,
+        })
+    }
+
+    fn worked(&mut self) {
+        self.failed = 0;
+    }
+
+    fn failed(&mut self) {
+        self.failed += 1;
+        if self.failed >= TRIES && self.all.len() > 1 {
+            self.failed = 0;
+            self.now = (self.now + 1) % self.all.len();
+            tracing::info!(to = ?self.all[self.now], "can't connect; trying another way to Floor");
+        }
+    }
+}
+
+/// A big message on a slow link keeps the answer to a ping waiting behind it, and the connection
+/// is taken for dead, every time. After two of those in a row the device waits longer.
+#[derive(Default)]
+struct Patience {
+    level: u32,
+    in_a_row: u32,
+}
+
+impl Patience {
+    fn times(&self) -> u32 {
+        (1 << self.level).min(MOST_PATIENCE)
+    }
+
+    /// A connection that was up for `lasted` ended, `silent` if Floor took too long to answer.
+    fn ended(&mut self, silent: bool, lasted: Duration) {
+        if !silent || lasted > ACK_TIMEOUT {
+            // Something else, or a link that was fine until it went.
+            self.in_a_row = 0;
+            if lasted > ACK_TIMEOUT {
+                self.level = 0;
+            }
+            return;
+        }
+        self.in_a_row += 1;
+        if self.in_a_row >= 2 && self.times() < MOST_PATIENCE {
+            self.level += 1;
+        }
+    }
+}
+
+type Renewing = std::pin::Pin<Box<dyn Future<Output = Result<Token>> + Send>>;
+
+/// The renewal under way, if there is one.
+async fn renewed(renewing: &mut Option<Renewing>) -> Result<Token> {
+    match renewing {
+        Some(r) => r.await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn run(
     device: Device,
-    mut token: Option<Token>,
+    token: Option<Token>,
     sink: Sink,
     publisher: Publisher,
     mut stop: watch::Receiver<bool>,
@@ -886,6 +1001,16 @@ async fn run(
     let mut backoff = Backoff {
         next: Backoff::FIRST,
         spread: cfg.reconnect_spread,
+    };
+    let mut held = token.map(Held::new);
+    let mut patience = Patience::default();
+    let mut ways = match Ways::new(&cfg) {
+        Ok(w) => w,
+        Err(e) => {
+            let reason = e.to_string();
+            tell(&sink, Event::Disconnected { reason }, &mut stop).await;
+            return;
+        }
     };
     let mut said_waiting = false;
     let mut seen = Seen::default();
@@ -899,17 +1024,14 @@ async fn run(
         if *stop.borrow() {
             break;
         }
-        let fresh = token
-            .as_ref()
-            .is_some_and(|t| t.expires_at() - unix_now() > RENEW_BEFORE);
-        if !fresh {
+        if held.as_ref().is_none_or(|h| h.due() || !h.good()) {
             let asked = tokio::select! {
                 t = device.token() => t,
                 () = told(&mut stop) => break,
             };
             match asked {
                 Ok(t) => {
-                    token = Some(t);
+                    held = Some(Held::new(t));
                     said_waiting = false;
                 }
                 Err(Error::Pending) => {
@@ -928,6 +1050,13 @@ async fn run(
                     tell(&sink, Event::Revoked, &mut stop).await;
                     break;
                 }
+                // The one it has will do for now.
+                Err(e) if held.as_ref().is_some_and(Held::good) => {
+                    tracing::warn!(error = %e, "couldn't renew the device token; trying again soon");
+                    if let Some(h) = &mut held {
+                        h.later();
+                    }
+                }
                 Err(e) => {
                     let reason = format!("getting a token: {e}");
                     if !tell(&sink, Event::Disconnected { reason }, &mut stop).await
@@ -939,9 +1068,10 @@ async fn run(
                 }
             }
         }
-        let Some(t) = token.as_ref() else { continue };
+        let Some(h) = held.as_ref() else { continue };
+        let (t, renew_at) = (&h.token, h.renew_at);
         *publisher.shared.token.lock().expect("token lock") = Some(t.access_token.clone());
-        let opts = match mqtt_options(&cfg, t) {
+        let opts = match mqtt_options(&cfg, t, &ways.all[ways.now], patience.times()) {
             Ok(o) => o,
             Err(e) => {
                 let reason = e.to_string();
@@ -951,15 +1081,14 @@ async fn run(
         };
         let (client, mut el) = AsyncClient::new(opts, 64);
         let mut network = NetworkOptions::new();
-        network.set_connection_timeout(NETWORK_TIMEOUT.as_secs());
+        network.set_connection_timeout(NETWORK_TIMEOUT.as_secs() * u64::from(patience.times()));
         el.set_network_options(network);
-        // Renew 5 to 15 minutes before the token ends, so devices that connected together
-        // (after a floord restart, say) don't all reconnect together every hour.
-        let spread = random_below(RENEW_SPREAD) as i64;
-        let renew_in = (t.expires_at() - RENEW_BEFORE - spread - unix_now()).max(1) as u64;
         let mut up_since: Option<Instant> = None;
-        let renew = tokio::time::sleep(Duration::from_secs(renew_in));
+        let renew = tokio::time::sleep_until(renew_at);
         tokio::pin!(renew);
+        let mut renewing: Option<Renewing> = None;
+        // Floor took too long to answer, as on a link that's too slow for what's sent.
+        let mut silent = false;
         // Set once it's time to stop: until then what's in the outbox may still go out.
         let mut closing: Option<Instant> = None;
 
@@ -976,9 +1105,29 @@ async fn run(
                     continue;
                 }
                 () = tokio::time::sleep_until(closing.unwrap_or_else(Instant::now)), if closing.is_some() => continue,
-                () = &mut renew, if closing.is_none() => {
-                    // A new token and a new connection; Connected comes again.
+                () = &mut renew, if closing.is_none() && renewing.is_none() => {
+                    // The new token first: until it's here, this connection goes on.
                     tracing::debug!(device = %cfg.hardware_id, "renewing the device token");
+                    let device = device.clone();
+                    renewing = Some(Box::pin(async move { device.token().await }));
+                    continue;
+                }
+                new = renewed(&mut renewing), if closing.is_none() => {
+                    renewing = None;
+                    match new {
+                        Ok(t) => held = Some(Held::new(t)),
+                        // Asked again without a connection, which these mean.
+                        Err(Error::Pending | Error::Revoked) => held = None,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "couldn't renew the device token; trying again soon");
+                            if let Some(h) = &mut held {
+                                h.later();
+                                renew.as_mut().reset(h.renew_at);
+                            }
+                            continue;
+                        }
+                    }
+                    // A new connection with it; Connected comes again.
                     disconnect(&publisher, client, &mut el).await;
                     continue 'outer;
                 }
@@ -986,6 +1135,14 @@ async fn run(
                     Err("Floor stopped acknowledging".to_owned())
                 }
                 ev = el.poll() => ev.map_err(|e| {
+                    silent = matches!(
+                        e,
+                        ConnectionError::MqttState(StateError::AwaitPingResp)
+                            | ConnectionError::FlushTimeout
+                    );
+                    if up_since.is_none() && !matches!(e, ConnectionError::ConnectionRefused(_)) {
+                        ways.failed();
+                    }
                     if matches!(
                         e,
                         ConnectionError::ConnectionRefused(
@@ -994,7 +1151,7 @@ async fn run(
                     ) {
                         // A revoked device, or a token that stopped working: asking for a new
                         // one tells which.
-                        token = None;
+                        held = None;
                     }
                     e.to_string()
                 }),
@@ -1002,6 +1159,7 @@ async fn run(
             let event = match ev {
                 Ok(MqttEvent::Incoming(Packet::ConnAck(_))) => {
                     up_since = Some(Instant::now());
+                    ways.worked();
                     #[cfg(feature = "connect")]
                     let rings = agent.iter().flat_map(crate::connect::Agent::topics);
                     #[cfg(not(feature = "connect"))]
@@ -1065,7 +1223,10 @@ async fn run(
                         break 'outer;
                     }
                     let pause = match up_since {
-                        Some(t) => backoff.dropped(t.elapsed()),
+                        Some(t) => {
+                            patience.ended(silent, t.elapsed());
+                            backoff.dropped(t.elapsed())
+                        }
                         None => backoff.failed(),
                     };
                     if !tell(&sink, Event::Disconnected { reason }, &mut stop).await
@@ -1103,7 +1264,7 @@ fn route(prefix: &str, publisher: &Publisher, p: &Publish, seen: &mut Seen) -> O
         "cmd" => {
             let cmd = Command::parse(&p.payload, publisher.clone())?;
             // Past expires_at, Floor has marked it timed out already.
-            if cmd.expires_at != 0 && unix_now() > cmd.expires_at {
+            if cmd.expires_at != 0 && floor_now() > cmd.expires_at {
                 return None;
             }
             Some(Event::Command(cmd))
@@ -1160,9 +1321,8 @@ pub(crate) fn tls_client(own_roots: &[String]) -> Result<Arc<rustls::ClientConfi
     Ok(Arc::new(config))
 }
 
-fn mqtt_options(cfg: &Config, t: &Token) -> Result<MqttOptions> {
-    let endpoint = cfg.mqtt_endpoint()?;
-    let (host, port) = match &endpoint {
+fn mqtt_options(cfg: &Config, t: &Token, to: &Endpoint, patience: u32) -> Result<MqttOptions> {
+    let (host, port) = match to {
         Endpoint::Tcp { host, port } | Endpoint::Tls { host, port } => (host.clone(), *port),
         // rumqttc takes the whole URL as the host for WebSocket.
         Endpoint::Ws { url, port } | Endpoint::Wss { url, port } => (url.clone(), *port),
@@ -1170,10 +1330,10 @@ fn mqtt_options(cfg: &Config, t: &Token) -> Result<MqttOptions> {
     // The username is also the client id: connecting again takes the old session over.
     let mut o = MqttOptions::new(t.mqtt_username.clone(), host, port);
     o.set_credentials(t.mqtt_username.clone(), t.access_token.clone());
-    o.set_keep_alive(cfg.keep_alive);
+    o.set_keep_alive(cfg.keep_alive * patience);
     o.set_clean_session(true);
     o.set_max_packet_size(MAX_PACKET, MAX_PACKET);
-    match endpoint {
+    match to {
         Endpoint::Tcp { .. } => {}
         Endpoint::Tls { .. } => {
             o.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
@@ -1203,6 +1363,40 @@ mod tests {
         pub fn publish(topic: &str, payload: &[u8]) -> Publish {
             Publish::new(topic, QoS::AtLeastOnce, payload.to_vec())
         }
+    }
+
+    #[test]
+    fn a_network_that_blocks_mqtt_gets_the_other_way() {
+        let cfg = Config::new("https://sl.floor.example", "sl", "GW-1");
+        let mut ways = Ways::new(&cfg).unwrap();
+        let ws = |w: &Ways| matches!(&w.all[w.now], Endpoint::Wss { url, port: 443 } if url == "wss://sl.floor.example:443/mqtt");
+        ways.failed();
+        assert!(!ws(&ways));
+        ways.failed();
+        assert!(ws(&ways), "{:?}", ways.all);
+        // It works, so it stays, over a failure too.
+        ways.worked();
+        ways.failed();
+        assert!(ws(&ways));
+        ways.failed();
+        assert!(!ws(&ways), "and back, when neither does");
+        // Where somebody said how to connect, that's how.
+        let own = Ways::new(&cfg.mqtt("mqtts://mqtt.example:8883")).unwrap();
+        assert_eq!(own.all.len(), 1);
+    }
+
+    #[test]
+    fn patience_is_for_links_that_never_manage() {
+        let (short, long) = (Duration::from_secs(60), Duration::from_secs(3600));
+        let mut p = Patience::default();
+        p.ended(true, short);
+        assert_eq!(p.times(), 1, "once can be anything");
+        p.ended(true, short);
+        p.ended(true, short);
+        p.ended(true, short);
+        assert_eq!(p.times(), MOST_PATIENCE);
+        p.ended(true, long);
+        assert_eq!(p.times(), 1);
     }
 
     #[tokio::test]
@@ -1376,7 +1570,8 @@ mod tests {
             media_path: "sl/GW-1".into(),
             issued_at: 0,
         };
-        let o = mqtt_options(&cfg, &t).unwrap();
+        let to = cfg.mqtt_endpoint().unwrap();
+        let o = mqtt_options(&cfg, &t, &to, 1).unwrap();
         assert_eq!(o.client_id(), "sl:GW-1");
         assert_eq!(o.broker_address(), ("127.0.0.1".to_owned(), 1883));
         let login = o.credentials().unwrap();
@@ -1384,7 +1579,9 @@ mod tests {
             (login.username.as_str(), login.password.as_str()),
             ("sl:GW-1", "tok")
         );
-        let tls = mqtt_options(&cfg.mqtt("mqtts://floor.test"), &t).unwrap();
+        let cfg = cfg.mqtt("mqtts://floor.test");
+        let to = cfg.mqtt_endpoint().unwrap();
+        let tls = mqtt_options(&cfg, &t, &to, 1).unwrap();
         assert_eq!(tls.broker_address(), ("floor.test".to_owned(), 8883));
         assert!(matches!(tls.transport(), Transport::Tls(_)));
     }

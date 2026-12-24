@@ -58,6 +58,10 @@ use crate::RealtimeState;
 
 /// How long the tickets wait for both sides.
 const TICKET_TTL: Duration = Duration::from_secs(60);
+/// How long to wait for a device that isn't there now but was a moment ago.
+const COMES_BACK: Duration = Duration::from_secs(20);
+/// A device that connected just now has this long to say it listens for rings.
+const SETTLES: Duration = Duration::from_secs(5);
 /// How long one side waits for the other once it's in.
 const PAIR_WAIT: Duration = Duration::from_secs(30);
 /// A session with nothing typed or printed for this long ends.
@@ -344,6 +348,7 @@ async fn ring(s: &RealtimeState, slug: &str, hw: &str, who: &Caller, ask: Ask<'_
     if status != "active" {
         return Err(Error::conflict("approve the device first"));
     }
+    let online = there(s, slug, hw, online, kind).await;
     if !online {
         return Err(Error::conflict(format!(
             "{hw} is offline; it can answer once it's connected"
@@ -424,11 +429,9 @@ async fn ring(s: &RealtimeState, slug: &str, hw: &str, who: &Caller, ask: Ask<'_
         "rows": rows,
         "expires_at": expires_at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default(),
     });
-    if let Err(e) = s
-        .bridge
-        .publish(&format!("{slug}/{hw}/{}", kind.ring()), &ring, false)
-        .await
-    {
+    let topic = format!("{slug}/{hw}/{}", kind.ring());
+    let heard = listeners(s, slug, hw, &topic);
+    if let Err(e) = s.bridge.publish(&topic, &ring, false).await {
         s.connect.open.lock().expect("connect lock").remove(&id);
         end(
             s,
@@ -441,6 +444,8 @@ async fn ring(s: &RealtimeState, slug: &str, hw: &str, who: &Caller, ask: Ask<'_
         .await;
         return Err(e);
     }
+    let username = format!("{slug}:{hw}");
+    tokio::spawn(ring_again(s.clone(), id, username, topic, ring, heard));
     s.hub.publish(
         slug,
         "devices".into(),
@@ -451,6 +456,73 @@ async fn ring(s: &RealtimeState, slug: &str, hw: &str, who: &Caller, ask: Ask<'_
         person_ticket,
         expires_at,
     })
+}
+
+/// The device's connections that would get a message on `topic`.
+fn listeners(s: &RealtimeState, slug: &str, hw: &str, topic: &str) -> Vec<u64> {
+    s.bridge
+        .broker()
+        .map(|b| b.listeners(&format!("{slug}:{hw}"), topic))
+        .unwrap_or_default()
+}
+
+/// Whether the device is connected, going by the broker. One that shows `online` and isn't there
+/// is between two connections: it gets a moment to come back, and to listen for rings.
+async fn there(s: &RealtimeState, slug: &str, hw: &str, online: bool, kind: Kind) -> bool {
+    let username = format!("{slug}:{hw}");
+    let listens =
+        || answers(s, slug, hw, RING) && (!kind.sees() || answers(s, slug, hw, SCREEN_RING));
+    let until = tokio::time::Instant::now() + COMES_BACK;
+    loop {
+        let up = s.bridge.broker().and_then(|b| b.connected_for(&username));
+        let late = tokio::time::Instant::now() >= until;
+        match up {
+            Some(_) if listens() || late => return true,
+            Some(up) if up >= SETTLES => return true,
+            None if !online || late => return false,
+            _ => tokio::time::sleep(Duration::from_millis(200)).await,
+        }
+    }
+}
+
+/// A ring sent into a connection that was already dead is lost, and the device finds out later
+/// than Floor's person has patience. When it's back on a new connection before it has answered,
+/// it's rung again. (Its ticket works once, so ringing twice opens one session.)
+async fn ring_again(
+    s: RealtimeState,
+    id: Uuid,
+    username: String,
+    topic: String,
+    ring: serde_json::Value,
+    mut heard: Vec<u64>,
+) {
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let waits = s
+            .connect
+            .open
+            .lock()
+            .expect("connect lock")
+            .get(&id)
+            .is_some_and(|slot| {
+                !slot.came.contains(&Side::Device) && tokio::time::Instant::now() < slot.expires
+            });
+        if !waits {
+            return;
+        }
+        let Some(broker) = s.bridge.broker() else {
+            return;
+        };
+        let new: Vec<u64> = broker
+            .listeners(&username, &topic)
+            .into_iter()
+            .filter(|c| !heard.contains(c))
+            .collect();
+        if !new.is_empty() && s.bridge.publish(&topic, &ring, false).await.is_ok() {
+            tracing::debug!(session = %id, %username, "rang the device again");
+            heard.extend(new);
+        }
+    }
 }
 
 /// Whether the device's own program listens for this ring.

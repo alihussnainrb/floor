@@ -62,9 +62,10 @@ async fn main() -> floor_device::Result<()> {
 ```
 
 - **`connect_when_approved`** asks for a token every two minutes while the device waits for an operator (`Config::approval_retry` changes that). `connect` returns `Error::Pending` instead.
-- **The connection** subscribes to `cmd`, `config` and `ota`. It gets a new token 5 to 15 minutes before the old one ends and reconnects with it. After a drop it reconnects within 5 seconds, then with a backoff of 1 to 60 seconds, all at random moments so a fleet doesn't come back at once. `Event::Connected` and `Event::Disconnected` tell you when.
+- **The connection** subscribes to `cmd`, `config` and `ota`. It gets a new token 5 to 15 minutes before the old one ends, while the connection goes on, then reconnects once with it. If Floor can't be reached for it, the connection stays and it tries again. After a drop it reconnects within 5 seconds, then with a backoff of 1 to 60 seconds, all at random moments so a fleet doesn't come back at once. `Event::Connected` and `Event::Disconnected` tell you when.
 - **`Event::Revoked`** means an operator revoked the device. The connection stops; the device needs a new key and a new claim (a factory reset).
-- **The MQTT address** comes from the URL: `mqtts://<host>:8883` for `https`, `mqtt://<host>:1883` for `http`. Set it with `Config::mqtt` when the broker is elsewhere, or to `wss://<host>/mqtt` (MQTT over WebSocket) where the network only lets HTTPS out. TLS checks the broker's certificate against the public web roots.
+- **The MQTT address** comes from the URL: `mqtts://<host>:8883` for `https`, `mqtt://<host>:1883` for `http`. Set it with `Config::mqtt` when the broker is elsewhere. TLS checks the broker's certificate against the public web roots.
+- **Bad networks** need nothing from you. Where port 8883 is closed, it goes over WebSocket on port 443 (`wss://<host>/mqtt`) after two failed tries, unless you set the address yourself. On a link too slow for what you send, it waits up to 4 times longer for answers. It never gives up. This needs version 0.4.
 - **The key file** is the same format `floor devices simulate` keeps. To keep the key in a TPM or secure element instead, use `DeviceKey::from_bytes` and `to_bytes`.
 
 ## 3. Publish
@@ -196,12 +197,12 @@ A device added without a claim code waits for approval, sending `Event::Waiting`
 | `Revoked` | Revoked: no tokens until it claims again with a new key |
 | `Refused(reason)` | The project rejected this key or certificate (claim 403) |
 | `Conflict(reason)` | The hardware ID is registered with another key (claim 409) |
-| `Unauthorized` | The assertion was refused: check the clock and the URL |
+| `Unauthorized` | The assertion was refused: check the URL, and before version 0.4 the clock |
 | `NotConnected` | `health` or `publish` while the connection is down |
 | `Reading(reason)` | A reading that isn't a JSON object, or is over 64 KiB |
 | `Api { status, code, message }` | Any other answer from Floor |
 
-The URL must be your project's address (copy it from the project's settings in the console; `sl.floor.example` stands for it here), or the public URL of a Floor you run yourself. The device signs its token request for `<url>/v1/devices/token`, so an IP address or another name is refused. The device's clock must be within a minute of Floor's.
+The URL must be your project's address (copy it from the project's settings in the console; `sl.floor.example` stands for it here), or the public URL of a Floor you run yourself. The device signs its token request for `<url>/v1/devices/token`, so an IP address or another name is refused. A device whose clock is wrong gets in all the same from version 0.4: it goes by Floor's clock after the first refusal. Older ones must be within a minute of Floor's.
 
 If that Floor's certificate comes from a CA of your own, give the CA to the device: `Config::root_certificate(pem)`.
 

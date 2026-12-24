@@ -34,7 +34,8 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 use crate::Config;
 use crate::connection::{Event, Sink};
 
-/// To dial back to Floor.
+/// To dial back to Floor, each time, and how many times.
+const DIALS: u32 = 4;
 const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Typed or pasted input the shell hasn't read yet. Past this nothing more is read from the
 /// person until it has.
@@ -243,7 +244,7 @@ impl Agent {
             .expires_at
             .as_deref()
             .and_then(crate::clock::parse_rfc3339_ms)
-            && exp < crate::clock::unix_now_ms()
+            && exp / 1000 < crate::clock::floor_now()
         {
             sink.send(refuse("the ring's ticket expired")).await;
             return;
@@ -427,15 +428,32 @@ impl Shell {
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// Open this device's side of the session.
+/// Open this device's side of the session, trying again while the network fails: the ticket is
+/// good for a minute, and Floor waits that long.
 async fn dial(ring: &Ring, own_roots: &[String]) -> Result<Socket, String> {
+    let mut pause = Duration::from_millis(500);
+    for _ in 1..DIALS {
+        match dial_once(ring, own_roots).await {
+            Err((why, true)) => tracing::warn!(session = %ring.session, "{why}; trying again"),
+            done => return done.map_err(|(why, _)| why),
+        }
+        tokio::time::sleep(pause).await;
+        pause *= 2;
+    }
+    dial_once(ring, own_roots).await.map_err(|(why, _)| why)
+}
+
+/// Why not, and whether another try may help: not once Floor itself has said no.
+async fn dial_once(ring: &Ring, own_roots: &[String]) -> Result<Socket, (String, bool)> {
+    use tokio_tungstenite::tungstenite::Error;
+
     let url = format!(
         "{}?session={}&ticket={}",
         ws_url(&ring.url),
         ring.session,
         ring.ticket
     );
-    let tls = crate::connection::tls_client(own_roots).map_err(|e| e.to_string())?;
+    let tls = crate::connection::tls_client(own_roots).map_err(|e| (e.to_string(), false))?;
     let dial = tokio_tungstenite::connect_async_tls_with_config(
         url,
         None,
@@ -444,8 +462,11 @@ async fn dial(ring: &Ring, own_roots: &[String]) -> Result<Socket, String> {
     );
     let (ws, _) = tokio::time::timeout(DIAL_TIMEOUT, dial)
         .await
-        .map_err(|_| "couldn't reach Floor in time".to_owned())?
-        .map_err(|e| format!("couldn't reach Floor: {e}"))?;
+        .map_err(|_| ("couldn't reach Floor in time".to_owned(), true))?
+        .map_err(|e| {
+            let said_no = matches!(&e, Error::Http(res) if res.status().is_client_error());
+            (format!("couldn't reach Floor: {e}"), !said_no)
+        })?;
     Ok(ws)
 }
 

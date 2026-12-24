@@ -178,6 +178,18 @@ impl Config {
         format!("{}/{}/", self.project, self.hardware_id)
     }
 
+    /// Another way to the broker, for networks that keep the usual one's port closed: unless the
+    /// program said which to use.
+    pub(crate) fn other_endpoint(&self) -> Option<Endpoint> {
+        let rest = self.url.strip_prefix("https://")?;
+        if self.mqtt.is_some() {
+            return None;
+        }
+        let authority = rest.split('/').next().unwrap_or_default();
+        let over = self.clone().mqtt(format!("wss://{authority}/mqtt"));
+        over.mqtt_endpoint().ok()
+    }
+
     pub(crate) fn mqtt_endpoint(&self) -> Result<Endpoint> {
         let url = match &self.mqtt {
             Some(u) => u.clone(),

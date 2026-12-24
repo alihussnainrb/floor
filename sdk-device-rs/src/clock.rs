@@ -5,6 +5,7 @@
 //! by that guess, so each keeps how far the wall clock was from the time since boot. Once the
 //! wall clock is set, that difference jumps, and the reading's time is moved by the jump.
 
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The wall clock moving by more than this against the time since boot was set, not drifting.
@@ -90,6 +91,43 @@ pub(crate) fn boot_id() -> String {
     std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .map(|s| s.trim().to_owned())
         .unwrap_or_default()
+}
+
+/// Floor's clock minus the time since boot, in milliseconds, as its last answer said.
+static FLOORS: Mutex<Option<i64>> = Mutex::new(None);
+/// Closer than this the device's own clock will do. (Floor allows a minute.)
+const FAR_OFF_S: i64 = 45;
+
+/// Floor's answer had this `Date`.
+pub(crate) fn floor_said(date: &str) {
+    if let (Some(ms), Some(up)) = (parse_http_date_ms(date), since_boot_ms()) {
+        *FLOORS.lock().expect("clock lock") = Some(ms - up);
+    }
+}
+
+/// Unix seconds as Floor counts them: a device whose clock is wrong still signs what Floor
+/// accepts, and knows which commands are too old. It's the device's own clock unless that's far
+/// off.
+pub(crate) fn floor_now() -> i64 {
+    let own = unix_now_ms() / 1000;
+    let floors = *FLOORS.lock().expect("clock lock");
+    match floors.zip(since_boot_ms()) {
+        Some((offset, up)) if ((offset + up) / 1000 - own).abs() > FAR_OFF_S => {
+            (offset + up) / 1000
+        }
+        _ => own,
+    }
+}
+
+/// `Thu, 24 Dec 2026 15:53:00 GMT`, the form HTTP servers write.
+fn parse_http_date_ms(s: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut parts = s.split_once(", ")?.1.split(' ');
+    let (day, month, year, time) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let month = MONTHS.iter().position(|m| *m == month)? + 1;
+    parse_rfc3339_ms(&format!("{year}-{month:02}-{day}T{time}Z"))
 }
 
 pub(crate) fn unix_now_ms() -> i64 {
@@ -193,6 +231,16 @@ mod tests {
         // A little drift isn't a step.
         c.note(now + 2_000);
         assert_eq!(c.offset_ms, now);
+    }
+
+    #[test]
+    fn http_dates() {
+        assert_eq!(
+            parse_http_date_ms("Fri, 18 Dec 2026 07:36:00 GMT"),
+            parse_rfc3339_ms("2026-12-18T07:36:00Z")
+        );
+        assert_eq!(parse_http_date_ms("yesterday"), None);
+        assert_eq!(parse_http_date_ms("Fri, 18 Foo 2026 07:36:00 GMT"), None);
     }
 
     #[test]

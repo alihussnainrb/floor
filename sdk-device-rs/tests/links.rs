@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use floor_device::{Config, Connection, Device, DeviceKey, Event, Outbox};
 use floor_mqtt::{At, AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Rule, Taking};
@@ -22,10 +22,14 @@ impl Authenticator for Everyone {
         &self,
         _: &str,
         username: Option<&str>,
-        _: Option<&[u8]>,
+        password: Option<&[u8]>,
         _: &At,
     ) -> AuthFuture {
         let username = username.unwrap_or_default().to_owned();
+        // A token here is the time it ends.
+        let ends = password
+            .and_then(|p| std::str::from_utf8(p).ok()?.parse().ok())
+            .map(|s| UNIX_EPOCH + Duration::from_secs(s));
         Box::pin(async move {
             Ok(Grant {
                 username,
@@ -36,7 +40,7 @@ impl Authenticator for Everyone {
                     topic: "#".into(),
                     ..Rule::default()
                 }],
-                expires_at: None,
+                expires_at: ends,
             })
         })
     }
@@ -96,6 +100,8 @@ enum Link {
 }
 
 struct Site {
+    /// How long the tokens it gives last, in seconds.
+    token_life: Arc<AtomicU64>,
     floor: Arc<Stored>,
     broker: Broker,
     link: watch::Sender<Link>,
@@ -174,13 +180,16 @@ impl Site {
         });
 
         let (l, http) = listen().await;
+        let token_life = Arc::new(AtomicU64::new(3600));
+        let life = token_life.clone();
         tokio::spawn(async move {
             loop {
                 let (s, _) = l.accept().await.unwrap();
-                tokio::spawn(give_token(s));
+                tokio::spawn(give_token(s, life.load(Ordering::SeqCst)));
             }
         });
         Self {
+            token_life,
             floor,
             broker,
             link,
@@ -272,11 +281,15 @@ async fn pass(
 }
 
 /// `POST /v1/devices/token`, for anyone.
-async fn give_token(mut s: TcpStream) {
+async fn give_token(mut s: TcpStream, life: u64) {
     let mut buf = vec![0; 8192];
     let _ = s.read(&mut buf).await;
+    if life == 0 {
+        return;
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let body = json!({
-        "access_token": "t", "token_type": "Bearer", "expires_in": 3600,
+        "access_token": (now.as_secs() + life).to_string(), "token_type": "Bearer", "expires_in": life,
         "mqtt_username": "sl:GW-1", "mqtt_topics": "sl/GW-1/#", "media_path": "sl/GW-1",
     })
     .to_string();
@@ -481,4 +494,140 @@ async fn being_thrown_out_backs_off() {
     let connects = site.floor.connects.load(Ordering::SeqCst);
     assert!((2..=7).contains(&connects), "{connects}");
     listening.abort();
+}
+
+/// Time to renew: one new connection with a new token. (0.3 connected again with the old token,
+/// about once a second, until Floor refused the device for five minutes. Every hour.)
+#[tokio::test(flavor = "multi_thread")]
+async fn renewing_the_token_is_one_reconnect() {
+    let site = Site::new().await;
+    // Just past the time an hour's token is renewed at.
+    site.token_life.store(320, Ordering::SeqCst);
+    let conn = site.connect(site.config()).await;
+    let steady = conn.publisher();
+    let first = listen_on(conn);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(steady.is_connected());
+    assert_eq!(site.floor.connects.load(Ordering::SeqCst), 1);
+    first.abort();
+
+    // And one that's due within seconds.
+    let site = Site::new().await;
+    site.token_life.store(12, Ordering::SeqCst);
+    let conn = site.connect(site.config()).await;
+    site.token_life.store(3600, Ordering::SeqCst);
+    let p = conn.publisher();
+    let listening = listen_on(conn);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(p.is_connected());
+    assert_eq!(site.floor.connects.load(Ordering::SeqCst), 2);
+    listening.abort();
+}
+
+/// The time to renew comes while Floor gives no tokens: the connection stays up on the old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renewal_that_fails_keeps_the_connection() {
+    let site = Site::new().await;
+    site.token_life.store(40, Ordering::SeqCst);
+    let conn = site.connect(site.config()).await;
+    site.token_life.store(0, Ordering::SeqCst); // no more
+    let p = conn.publisher();
+    let listening = listen_on(conn);
+    // Due after 20 seconds.
+    tokio::time::sleep(Duration::from_secs(26)).await;
+    assert!(p.is_connected());
+    assert_eq!(site.floor.connects.load(Ordering::SeqCst), 1);
+    // It ends with its token, and is back once there are tokens again.
+    tokio::time::sleep(Duration::from_secs(18)).await;
+    assert!(!p.is_connected());
+    site.token_life.store(3600, Ordering::SeqCst);
+    let end = Instant::now() + Duration::from_secs(30);
+    while !p.is_connected() {
+        assert!(Instant::now() < end, "it didn't come back");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    listening.abort();
+}
+
+/// An event that takes the link far longer than a keep-alive arrives, instead of breaking the
+/// connection every time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_big_event_gets_through_a_slow_link() {
+    let site = Site::new().await;
+    site.link.send_replace(Link::Slow(4_000));
+    let conn = site
+        .connect(site.config().keep_alive(Duration::from_secs(4)))
+        .await;
+    let p = conn.publisher();
+    let listening = listen_on(conn);
+    // 12 seconds of it.
+    p.event(&json!({ "photo": "x".repeat(48_000) }))
+        .await
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(80);
+    // Until the device knows it's there, or it would send it for ever.
+    while p.outbox().unwrap().queued > 0 {
+        assert!(
+            Instant::now() < end,
+            "not there after {} connects",
+            site.floor.connects.load(Ordering::SeqCst)
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    listening.abort();
+}
+
+/// Floor takes assertions signed within a minute of its own time. A device whose clock is off
+/// goes by Floor's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_clock_doesnt_keep_a_device_out() {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    let (l, port) = listen().await;
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = vec![0; 8192];
+            let n = s.read(&mut buf).await.unwrap();
+            let asked = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let body = asked.split("\r\n\r\n").nth(1).unwrap();
+            let body: Value = serde_json::from_str(body).unwrap();
+            let claims = body["assertion"]
+                .as_str()
+                .unwrap()
+                .split('.')
+                .nth(1)
+                .unwrap();
+            let claims: Value =
+                serde_json::from_slice(&URL_SAFE_NO_PAD.decode(claims).unwrap()).unwrap();
+            // Floor's clock says 24 December 2030, 15:53.
+            let floors = 1_924_357_980_i64;
+            let ok = (claims["iat"].as_i64().unwrap() - floors).abs() < 60;
+            let (status, body) = if ok {
+                (
+                    "200 OK",
+                    json!({
+                        "access_token": "t", "token_type": "Bearer", "expires_in": 3600,
+                        "mqtt_username": "sl:GW-1", "mqtt_topics": "", "media_path": "",
+                    }),
+                )
+            } else {
+                ("401 Unauthorized", json!({}))
+            };
+            let body = body.to_string();
+            let _ = s
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\ndate: Tue, 24 Dec 2030 15:53:00 GMT\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await;
+        }
+    });
+    let config = Config::new(format!("http://127.0.0.1:{port}"), "sl", "GW-1");
+    let device = Device::new(config, DeviceKey::generate().unwrap()).unwrap();
+    device.token().await.unwrap();
 }

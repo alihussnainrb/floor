@@ -427,6 +427,7 @@ where
             key.clone(),
             Online {
                 conn,
+                since: Instant::now(),
                 username: grant.username.clone(),
                 tx: tx.clone(),
                 queued_bytes: queued_bytes.clone(),

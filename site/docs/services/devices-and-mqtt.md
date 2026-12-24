@@ -106,7 +106,7 @@ A `403` means the device is still waiting for approval or was revoked: retry eve
 - MQTT over TLS at `mqtts://sac.floor.example:8883`;
 - or MQTT over WebSocket at `wss://sac.floor.example/mqtt` (subprotocol `mqtt`), for devices that can only reach HTTPS.
 
-The broker closes the connection when the token expires, so fetch a new token a few minutes before `expires_in` runs out and reconnect with it. When the broker answers "not authorized", get a new token before the next try.
+The broker closes the connection when the token expires, so fetch a new token a few minutes before `expires_in` runs out and reconnect with it. Pick that moment once for each token: a device that picks again after every connect can go round in circles. When the broker answers "not authorized", get a new token before the next try.
 
 After a drop, wait a second before connecting again and longer after each failure, up to a minute. A device that connects more than 15 times in a row is let in only every 4 seconds until it calms down. The SDKs do all of this.
 
@@ -127,7 +127,7 @@ A device may publish and subscribe only under `<project>/<hardware id>/`. Everyt
 
 **Readings that must arrive** go at QoS 1. Floor acknowledges a reading or a batch once it has stored it, so a device can keep its copy until then and send it again on the next connection. Floor stores a reading once however often it comes, by device, field and `ts`. It files a reading at its `ts` when that's within the last 7 days. The SDKs do all of this.
 
-Firmware needs nothing for online and offline: Floor sees connects and disconnects in the broker itself. A `status` topic is optional.
+Firmware needs nothing for online and offline: Floor sees connects and disconnects in the broker itself. A device is offline once it has had no connection for 15 seconds, so a renewed token or a short drop raises no `offline` event. A `status` topic is optional.
 
 The broker speaks MQTT 3.1.1 with QoS 0 and 1, retained messages, last wills and persistent sessions. A packet is at most 256 KiB, and a client may publish 50 messages a second (bursts of 4 times that).
 
