@@ -3,9 +3,12 @@ title: "The floor crate"
 description: "One crate for the framework, its build step, Floor's API client and the floor CLI: its features, prelude, macros and the files a backend needs."
 ---
 
-Floor in Rust is one crate, at version 0.6. On crates.io it's `usefloor` (the name `floor` was
-taken there); its library is `floor`, so code says `use floor::…`. Its features pick the part
-you need: a product backend takes the default, `app`.
+Floor in Rust is one crate. On crates.io it's `usefloor` (the name `floor` was taken there); its
+library is `floor`, so code says `use floor::…`. Its features pick the part you need: a product
+backend takes the default, `app`.
+
+This page describes version 0.7. Until that's released, crates.io has 0.6, which has no
+[functions](/docs/build/functions).
 
 ## Getting it
 

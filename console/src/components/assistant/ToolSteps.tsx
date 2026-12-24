@@ -31,6 +31,7 @@ const ICONS: Record<string, ReactNode> = {
   get_project: <FolderIcon />,
   list_deployments: <RocketIcon />,
   get_deployment: <RocketIcon />,
+  get_functions: <RocketIcon />,
   search_logs: <ScrollTextIcon />,
   audit_log: <ScrollTextIcon />,
   query_metrics: <ActivityIcon />,

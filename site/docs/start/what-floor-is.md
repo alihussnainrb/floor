@@ -5,7 +5,7 @@ description: "What Floor gives a product, what you write, and what Floor runs fo
 
 Floor is an open-source backend platform for apps, AI features, and connected products. Each **project** can have its own Postgres database, user accounts, file storage, key-value store, and job queues. Use realtime channels to update your app, send notifications by email, SMS, or push, and connect hardware over MQTT. Floor also manages access to AI models.
 
-You write your backend in Rust and choose how to build your frontend. Floor runs the backend and the services your project uses.
+You write your backend in Rust, or in TypeScript or Rust as [functions](/docs/build/functions) that run only when there's something to do. You choose how to build your frontend. Floor runs the code and the services your project uses.
 
 This page explains the parts. To start building, go to [Install](/docs/start/install), then [Build your first backend](/docs/start/first-backend).
 
@@ -74,7 +74,11 @@ HTTP reaches the backend through Floor's gateway, on a hostname and path the pro
 | The console | `app.usefloor.dev`: projects, deployments, devices, logs, tokens |
 | The dashboard client | A typed TypeScript client the backend writes for its dashboard, so the two can't drift |
 
-Backends are Rust only. Dashboards and apps talk to them through the generated TypeScript client.
+A backend that stays up is written in Rust, and its dashboards and apps talk to it through the generated TypeScript client. Functions are in TypeScript or Rust. TypeScript functions don't generate a client yet.
+
+## Or as functions
+
+Functions have the same kinds of files: routes in `api/`, event handlers in `on/` and `jobs/`, SQL in `db/migrations/`. Floor starts them in a sandbox when a request or an event comes, and stops them when they're quiet. [Functions](/docs/build/functions) says how to write them, what differs from a backend, and what isn't released yet.
 
 ## How a change ships
 

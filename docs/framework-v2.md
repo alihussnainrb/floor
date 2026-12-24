@@ -43,9 +43,11 @@ PR #19 is merged and live since 2026-12-24.
 ## Next steps, in order
 
 1. Publish `@usefloor/functions` to npm (the `functions-release` workflow: tag `functions-v0.1.0`,
-   the first time with an `NPM_TOKEN` secret) and `usefloor` 0.7 to crates.io, then the public docs
-   (`site/docs`, which say nothing of functions until people can use them). `floor new --ts` makes
-   projects that install from npm; until then it needs `--floor-path <a checkout of Floor>`.
+   the first time with an `NPM_TOKEN` secret) and `usefloor` 0.7 to crates.io (the `cli-release`
+   workflow). `floor new --ts` makes projects that install from npm; until then it needs
+   `--floor-path <a checkout of Floor>`. The public docs say so: once both are out, take away the
+   notes that `grep -rn "Not released yet\|Until version 0.7\|Until that's released" site/docs`
+   finds, and `--floor-path` from step 1 of `site/docs/build/functions.md`.
 2. YAR-185 and YAR-186: metering, and the console's Functions page.
 
 Smaller things seen on the way:

@@ -113,6 +113,25 @@ floor::tracing::info!(lane = e.lane_id, plate = %e.plate, "gate opened");
 - **During a deploy.** The deployment's own log (its console page, or `floor deployments show sac <id>`) has every step, the migration output, and the last lines of a backend that didn't start.
 - **While you develop.** `floor dev` streams the log with a line per request and trigger ([Dev loop](/docs/build/dev-loop)).
 
+## Functions
+
+[Functions](/docs/build/functions) run in a stricter sandbox than a backend: each instance has [gVisor](https://gvisor.dev) under it, so its system calls go to a kernel of its own and not to the server's.
+
+- **Files.** The release is read-only. `/tmp` is in memory, counts towards `memory_mb`, and is gone when the instance stops.
+- **Memory.** An instance that goes over `memory_mb` (default 256) is ended, and the next request or event starts another. A team's functions share the team's memory limit, by what runs and not by what's deployed.
+- **Network.** The internet over IPv4, and never the server itself, private networks or the cloud's metadata service. With `outbound`, only the hosts it lists. The project's database and Floor's services don't need it.
+- **Database.** At most 20 connections per instance.
+- **Stopping.** An instance stops after `idle` (default 60 seconds) with nothing to do, or sooner when another project needs the memory. It gets SIGTERM and 10 seconds to finish. The next request or event starts one again.
+
+Floor answers for the functions when they can't take a request, with `retry-after` where trying again helps:
+
+| Answer | When |
+|---|---|
+| 429 `too_many` | the project's calls are over its plan's rate |
+| 503 `busy` | 256 of the project's requests are being worked on already |
+| 503 `unavailable` | an instance doesn't start, or there's no memory for one |
+| 503 `paused` | the project's function calls are stopped by its spend limit |
+
 ## Request limits
 
 These belong to the framework, not the sandbox, and are set per route: a request body is at most 1 MiB and a handler has 60 seconds, unless the route says otherwise (`#[post(can = "files:write", body = "20mb", timeout = "2m")]`). See [Routes](/docs/build/routes).
