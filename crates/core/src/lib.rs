@@ -12,6 +12,8 @@ pub mod mqtt;
 pub mod net;
 pub mod projects;
 pub mod secrets;
+#[cfg(unix)]
+pub mod uds;
 pub mod validate;
 
 pub use addresses::ProjectAddress;

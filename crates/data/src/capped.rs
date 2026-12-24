@@ -1,6 +1,6 @@
 //! A connection to Postgres that hangs up once the server has sent more than an allowed size.
 //!
-//! The SQL editor needs it: Postgres sends one value of up to 1 GB as one message (a row, an
+//! The SQL editor needs it, and whatever else runs a customer's SQL: Postgres sends one value of up to 1 GB as one message (a row, an
 //! error, a notice), and sqlx reads a whole message into memory before anyone can look at it.
 //! Nothing in Postgres holds that back for every kind of statement. So the bytes come through a
 //! relay on a socket only Floor can open, which counts them.

@@ -134,6 +134,7 @@ async fn usage_of(db: &PgPool, org_id: Uuid, except: Option<(Uuid, &str, &str)>)
            JOIN core.projects p ON p.id = t.project_id
           WHERE p.org_id = $1
             AND t.kind IN ('app', 'worker')
+            AND NOT coalesce(d.settings, t.settings) @> '{\"functions\": true}'
             AND NOT (t.project_id IS NOT DISTINCT FROM $2
                      AND t.name IS NOT DISTINCT FROM $3
                      AND a.environment IS NOT DISTINCT FROM $4)",
@@ -151,6 +152,53 @@ async fn usage_of(db: &PgPool, org_id: Uuid, except: Option<(Uuid, &str, &str)>)
         memory_mb,
         cpu,
     })
+}
+
+/// Refuse functions whose one instance may take more than the team's apps may together. They
+/// don't count as apps otherwise: they run only while there's something to do, and what the
+/// team's instances have together is looked at when one starts ([`functions_memory`]).
+pub async fn check_functions(
+    db: &PgPool,
+    defaults: &TeamLimits,
+    project_id: Uuid,
+    memory_mb: i64,
+    cpu: Option<f64>,
+) -> Result<()> {
+    let Some((org_id, team)) = team_of(db, project_id).await? else {
+        return Ok(());
+    };
+    let (limits, _) = limits_of(db, org_id, defaults).await?;
+    let cpu = cpu.unwrap_or(DEFAULT_CPU);
+    let ask = "or ask Floor to raise the team's limits";
+    if memory_mb > limits.memory_mb {
+        return Err(Error::forbidden(format!(
+            "its instances ask for {memory_mb} MB of memory and team {team} may use {} MB: lower \
+             memory_mb, {ask}",
+            limits.memory_mb
+        )));
+    }
+    if cpu > limits.cpu + 1e-9 {
+        return Err(Error::forbidden(format!(
+            "its instances ask for {} cores and team {team} may use {}: lower cpu, {ask}",
+            trim(cpu),
+            trim(limits.cpu)
+        )));
+    }
+    Ok(())
+}
+
+/// The team a project belongs to, and the memory its functions' instances may have together;
+/// none for Floor's own.
+pub async fn functions_memory(
+    db: &PgPool,
+    defaults: &TeamLimits,
+    project_id: Uuid,
+) -> Result<Option<(String, i64)>> {
+    let Some((org_id, team)) = team_of(db, project_id).await? else {
+        return Ok(None);
+    };
+    let (limits, _) = limits_of(db, org_id, defaults).await?;
+    Ok(Some((team, limits.memory_mb)))
 }
 
 /// Refuse a deploy of app `target` (to `environment` of project `project_id`) that would take

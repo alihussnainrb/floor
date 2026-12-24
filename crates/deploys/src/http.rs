@@ -18,7 +18,7 @@ use floor_identity::Principal;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{DeploysState, bundles, deployments, oidc, quotas, repos, sites, variables};
+use crate::{DeploysState, bundles, deployments, functions, oidc, quotas, repos, sites, variables};
 
 pub fn deployer_router(state: DeploysState) -> Router {
     Router::new()
@@ -76,6 +76,7 @@ pub fn operator_router(state: DeploysState) -> Router {
             "/projects/{slug}/repos/{owner}/{name}",
             axum::routing::delete(unlink),
         )
+        .route("/projects/{slug}/functions", get(functions_status))
         .route("/projects/{slug}/deploy-variables", get(vars))
         .route(
             "/projects/{slug}/deploy-variables/{environment}/{name}",
@@ -343,6 +344,13 @@ async fn unlink(
 ) -> Result<StatusCode> {
     repos::unlink(&s, &slug, &format!("{owner}/{name}")).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn functions_status(
+    State(s): State<DeploysState>,
+    Path(slug): Path<String>,
+) -> Result<Json<functions::Status>> {
+    Ok(Json(functions::status(&s, &slug).await?))
 }
 
 async fn vars(

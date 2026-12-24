@@ -125,6 +125,7 @@ fn kind_name(k: RouteKind) -> &'static str {
         RouteKind::Media => "media",
         RouteKind::Mqtt => "mqtt",
         RouteKind::Redirect => "redirect",
+        RouteKind::Functions => "functions",
     }
 }
 
@@ -146,6 +147,7 @@ fn target(r: &GatewayRoute) -> String {
         RouteKind::Media => "MediaMTX".into(),
         RouteKind::Mqtt => "floord's MQTT broker".into(),
         RouteKind::Redirect => r.redirect_to.clone().unwrap_or_default(),
+        RouteKind::Functions => "the project's functions".into(),
     }
 }
 

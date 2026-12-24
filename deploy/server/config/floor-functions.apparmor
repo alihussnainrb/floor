@@ -1,0 +1,12 @@
+# /etc/apparmor.d/floor-functions, on Ubuntu, which lets only programs with a profile make user
+# namespaces: gVisor makes its sandbox with one, and so does passt, its network.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile floor-runsc /usr/local/lib/floor/gvisor-*/{runsc,gvisor-bin/*} flags=(unconfined) {
+    userns,
+}
+
+profile floor-passt /usr/local/lib/floor/passt{,.avx2} flags=(unconfined) {
+    userns,
+}

@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use floor_core::{Error, Result};
@@ -92,6 +92,8 @@ pub struct Hub {
     published: AtomicU64,
     /// project → hardware id → organization id, for devices that have one.
     device_orgs: RwLock<HashMap<String, HashMap<String, Arc<str>>>>,
+    /// Whether they've been read once: until then, a device without one may have one.
+    device_orgs_read: AtomicBool,
     /// project → its access settings, once loaded.
     access: RwLock<HashMap<String, Arc<Access>>>,
 }
@@ -171,6 +173,12 @@ impl Hub {
     /// Replaces every device's organization (the periodic reload).
     pub fn set_device_orgs(&self, all: HashMap<String, HashMap<String, Arc<str>>>) {
         *self.device_orgs.write().expect("hub device orgs") = all;
+        self.device_orgs_read.store(true, Ordering::Release);
+    }
+
+    /// Whether [`Hub::device_org`]'s "none" means the device has no organization.
+    pub fn knows_device_orgs(&self) -> bool {
+        self.device_orgs_read.load(Ordering::Acquire)
     }
 
     /// One device moved (or left its organization, with `None`): heard at once.

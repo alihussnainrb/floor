@@ -11,7 +11,7 @@
 pub mod backups;
 pub mod blob;
 pub mod caches;
-mod capped;
+pub mod capped;
 pub mod coord;
 pub mod databases;
 pub mod editor;
