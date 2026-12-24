@@ -122,7 +122,7 @@ tokio::spawn(async move {
 - **Call it in a task of its own,** not in the one that reads `conn.next()`: the answer comes in with the events.
 - **A message is at most 256 KiB,** topic included.
 
-It's in versions after 0.3.
+It's new in 0.4, which isn't released yet.
 
 ## 4. Commands, settings and updates
 
@@ -165,6 +165,20 @@ Shells and commands run as the user you choose and get a clean environment, so s
 `Event::Connect` tells you when a session starts, ends or is refused. A command that runs out of time is ended with everything it started.
 
 Versions before 0.3 answer shells only.
+
+### The screen
+
+A policy can also name a command that shows the device's screen. It has to be a VNC server that talks over its own input and output, without a password. Since 0.4 floor-agent is one, so put it on the device beside your program and don't install it as a service:
+
+```rust
+ConnectPolicy::shell("/usr/sbin/runuser")
+    .args(["-l", "pi"])
+    .screen("exec /usr/local/bin/floor-agent screen")
+```
+
+The command runs like any other of the policy's, as the user whose desktop is on the screen. If the device already has a VNC server that listens only to itself, `nc 127.0.0.1 5900` passes that on. Without `screen` the device never shows its screen. A screen counts as a session for `max_sessions`.
+
+Screenshots run `floor-agent screenshot` as a command, so they need the program at `/usr/local/bin/floor-agent` or in the user's `PATH`.
 
 ## Gateways
 

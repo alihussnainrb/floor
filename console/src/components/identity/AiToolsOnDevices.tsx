@@ -39,7 +39,7 @@ function WhatItMeans({ quiet }: { quiet?: boolean }) {
       {line(
         SparkleIcon,
         <>
-          AI tools with <strong className="font-medium text-heading">Look and change</strong> can run any command, read and change files, and open a shell on a device.
+          AI tools with <strong className="font-medium text-heading">Look and change</strong> can run any command, read and change files, open a shell and see the screen on a device.
         </>,
       )}
       {line(CpuIcon, 'Only on devices whose own program allows Floor Connect, as the user that program picked.')}

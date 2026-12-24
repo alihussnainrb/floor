@@ -171,7 +171,7 @@ with `POST /v1/projects/<project>/devices/<device>/commands {"name", "args", "ti
 the device must be online. `floor devices simulate --stay 60` answers commands (and fails on
 `fail`, ignores `ignore`) and applies config, as a reference.
 
-## Floor Connect (a shell on a Linux device)
+## Floor Connect (a shell and the screen of a Linux device)
 
 `floor connect sl/SL-GW-0141` opens a shell on a device in your terminal (Ctrl-] leaves), and
 the device page's **Connect** button opens the same shell in the console. The device dials out,
@@ -224,7 +224,32 @@ the kinds it knows: SDKs before 0.3 know `shell` alone.
 | `GET /logs` | the journal, or syslog: `?unit&lines&minutes&contains` |
 | `GET /check` | a health check |
 | `POST /read-file`, `/write-file` | a text file up to 1 MiB: `{path}`, `{path, content}` |
+| `POST /screenshot` | a picture of the screen: `{max_side?}`, the longest side in pixels; answers `{session, media_type, width, height, size, data}` with the JPEG in base64 |
 | `POST /shell` | a shell over plain requests, for AI tools; then `POST` and `DELETE /v1/projects/<project>/connect/shells/<id>` |
+
+### The screen
+
+`POST …/connect {"kind":"screen"}` works like a terminal, with three differences:
+
+1. The ring goes to `<project>/<device>/connect/screen`. Only a device that shows its screen
+   subscribes to that topic, so floord knows at once whether one will answer: `GET …/connect` says so
+   in `screen`, and an SDK before 0.4 is never asked.
+2. The binary frames are RFB 3.8 (VNC) both ways, without a password: the tickets decided who may
+   come in. floord passes them on without reading them. The console's viewer is noVNC
+   (`console/src/pages/devices/DeviceScreen.tsx`), and looking without control is a choice of the
+   viewer's. The server lets the same people do both.
+3. When the device can't show it, `{"type":"error","message"}` says why, and the person sees that.
+
+A screenshot is a command (`floor-agent screenshot`), so any device that answers commands and has
+floor-agent can take one.
+
+On the device, `floor-agent screen` is the VNC server, over its input and output
+(`sdk-device-rs/src/bin/floor-agent/screen/`): `x11.rs` takes pictures with MIT-SHM and sends input
+through XTEST; `wayland.rs` uses wlr-screencopy, the virtual pointer and the virtual keyboard, which
+GNOME and KDE don't have; `rfb.rs` sends only the parts that changed, as Tight JPEG, at most 30 times
+a second, and waits for the viewer's fences so a slow link doesn't fall behind. Each runs as the
+`[connect]` user and finds that user's desktop by itself. Nothing on the device says that somebody
+is looking.
 
 ### AI tools
 
@@ -242,7 +267,8 @@ doesn't cover it.
 
 Every session is a row in `devices.connect_sessions`: who, through which AI tool, the kind, the
 command (its first 2,000 characters) or the file's path, when, how long, the exit code or why it
-ended, and the bytes each way. What was typed or printed, and what a file held, is never kept.
+ended, and the bytes each way. What was typed or printed, what a file held and what a screen showed is never
+kept.
 `GET /v1/projects/<project>/connect/sessions?device=<device>` lists them, and so does the device
 page. The `devices` realtime channel hears `connect.started` and `connect.ended`.
 
@@ -251,7 +277,7 @@ page. The `devices` realtime channel hears `connect.started` and `connect.ended`
 Try it on your own computer: `floor devices simulate sl --hardware-id SL-GW-0141 --stay 3600
 --allow-shell` answers rings with your own shell.
 
-**floor-agent** (`sdk-device-rs/src/bin/floor-agent.rs`, the crate's feature `agent`) is a ready
+**floor-agent** (`sdk-device-rs/src/bin/floor-agent/`, the crate's feature `agent`) is a ready
 program for Linux devices without one of their own, built for x86-64 and ARM64 with each release of
 the device SDKs. Its guide is [Floor Connect](../site/docs/services/floor-connect.md).
 
@@ -264,7 +290,8 @@ locale and `TZ`), not the agent's secrets. The C SDK hands rings to `on_connect_
 that runs its own agent, after checking that they lead to the device's own Floor; it should look at
 the ring's `kind` and leave one it can't do alone.
 
-Not built yet: the serial console for microcontrollers, forwarding ports, copying big files, and
+Not built yet: the serial console for microcontrollers, forwarding ports, copying big files, sound
+and the clipboard of a screen, clicks on it by AI tools, and
 relaying between floords (today both sides must reach the same floord).
 
 ## Batches and offline readings

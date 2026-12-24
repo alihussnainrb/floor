@@ -127,6 +127,11 @@ impl World {
 
     /// The device signs in to the broker, and answers Floor Connect if its program does.
     async fn comes_online(&self, answers: bool) {
+        self.listens_to(if answers { &["connect/ring"] } else { &["cmd"] })
+            .await;
+    }
+
+    async fn listens_to(&self, topics: &[&str]) {
         use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 
         let key = keys::active(&self.db, &self.ident.secrets).await.unwrap();
@@ -143,12 +148,11 @@ impl World {
         let mut o = MqttOptions::new("gw-1", "127.0.0.1", self.mqtt_port);
         o.set_credentials("sl:GW-1", token);
         let (gw, mut el) = AsyncClient::new(o, 16);
-        let topic = if answers {
-            "sl/GW-1/connect/ring"
-        } else {
-            "sl/GW-1/cmd"
-        };
-        gw.subscribe(topic, QoS::AtLeastOnce).await.unwrap();
+        for t in topics {
+            let topic = format!("sl/GW-1/{t}");
+            gw.subscribe(topic, QoS::AtLeastOnce).await.unwrap();
+        }
+        let mut unheard = topics.len();
         let base = self.base.clone();
         let (ready, subscribed) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
@@ -157,10 +161,17 @@ impl World {
             while let Ok(e) = el.poll().await {
                 match e {
                     Event::Incoming(Packet::SubAck(_)) => {
-                        ready.take().map(|r| r.send(()));
+                        unheard -= 1;
+                        if unheard == 0 {
+                            ready.take().map(|r| r.send(()));
+                        }
                     }
-                    Event::Incoming(Packet::Publish(p)) if p.topic == "sl/GW-1/connect/ring" => {
-                        let ring = serde_json::from_slice(&p.payload).unwrap();
+                    Event::Incoming(Packet::Publish(p))
+                        if p.topic.starts_with("sl/GW-1/connect/") =>
+                    {
+                        let ring: Value = serde_json::from_slice(&p.payload).unwrap();
+                        let for_screen = p.topic.ends_with("/screen");
+                        assert_eq!(ring["kind"] == "screen", for_screen);
                         tokio::spawn(answer(base.clone(), ring));
                     }
                     _ => {}
@@ -353,6 +364,19 @@ async fn answer(base: String, ring: Value) {
         }
         return;
     }
+    if ring["kind"] == "screen" {
+        let _ = ws.send(Message::Binary("RFB 003.008\n".into())).await;
+        while let Some(Ok(m)) = ws.next().await {
+            let Message::Binary(b) = m else { continue };
+            if b.starts_with(b"fail") {
+                let why = r#"{"type":"error","message":"pi has no desktop open"}"#;
+                let _ = ws.send(Message::Text(why.into())).await;
+                return;
+            }
+            let _ = ws.send(Message::Binary(b)).await;
+        }
+        return;
+    }
     assert_eq!(ring["kind"], "command");
     let (mut run, mut input) = (Value::Null, Vec::new());
     while let Some(Ok(m)) = ws.next().await {
@@ -370,6 +394,11 @@ async fn answer(base: String, ring: Value) {
     }
     let mut child = tokio::process::Command::new("sh")
         .args(["-c", run["command"].as_str().unwrap()])
+        // Where its floor-agent is.
+        .env(
+            "PATH",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/device:/usr/bin:/bin"),
+        )
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -421,7 +450,7 @@ async fn a_command_runs_on_the_device(db: PgPool) {
     let (_, info) = w.get("/v1/projects/sl/devices/GW-1/connect", &who).await;
     assert_eq!(
         info,
-        json!({ "online": true, "answers": false, "ai_tools": false, "open": 0 })
+        json!({ "online": true, "answers": false, "screen": false, "ai_tools": false, "open": 0 })
     );
     let (status, said) = w.post(RUN, &who, json!({ "command": "true" })).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -519,6 +548,7 @@ async fn look_only_tokens_read_logs_and_the_check(db: PgPool) {
         ("read-file", json!({ "path": "/etc/hostname" })),
         ("write-file", json!({ "path": "/tmp/x", "content": "" })),
         ("shell", json!({})),
+        ("screenshot", json!({})),
     ] {
         let (status, _) = w.post(&format!("{at}/{path}"), &who, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
@@ -598,6 +628,133 @@ async fn files_are_read_and_written(db: PgPool) {
         assert!(said.to_string().contains(why), "{path}: {said}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A device that shows its screen gives a picture of it, and one that doesn't is said so at once.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_picture_of_the_screen(db: PgPool) {
+    use base64::Engine;
+
+    let w = World::new(db.clone()).await;
+    let who = Who::with_token(&db, w.owner, "write").await;
+    let ai = Who::ai_tool(&db, w.owner, "write").await;
+    let at = "/v1/projects/sl/devices/GW-1/connect";
+    let shot = format!("{at}/screenshot");
+    w.comes_online(true).await;
+    let (status, said) = w.post(&shot, &who, json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        said.to_string().contains("doesn't show its screen"),
+        "{said}"
+    );
+    let (_, info) = w.get(at, &who).await;
+    assert_eq!(
+        (&info["answers"], &info["screen"]),
+        (&json!(true), &json!(false))
+    );
+
+    w.listens_to(&["connect/ring", "connect/screen"]).await;
+    let (_, info) = w.get(at, &who).await;
+    assert_eq!(
+        (&info["answers"], &info["screen"]),
+        (&json!(true), &json!(true))
+    );
+    let (status, said) = w.post(&shot, &who, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(
+        (&said["media_type"], &said["width"], &said["height"]),
+        (&json!("image/jpeg"), &json!(1920), &json!(1080))
+    );
+    let picture = base64::engine::general_purpose::STANDARD
+        .decode(said["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        picture[..3],
+        [0xff, 0xd8, 0xff],
+        "without the login's words"
+    );
+    assert_eq!(said["size"], picture.len());
+
+    let (_, said) = w.post(&shot, &who, json!({ "max_side": 1000 })).await;
+    assert_eq!(said["width"], 1000);
+    let (status, said) = w.post(&shot, &who, json!({ "max_side": 101 })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        said.to_string()
+            .contains("the device said: pi has no desktop open"),
+        "{said}"
+    );
+    let (status, _) = w.post(&shot, &who, json!({ "max_side": 5 })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // A screen can show anything, so AI tools wait for an owner here too.
+    let (status, _) = w.post(&shot, &ai, json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    w.ai_tools(true).await;
+    let (status, said) = w.post(&shot, &ai, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let (_, list) = w.get("/v1/projects/sl/connect/sessions", &who).await;
+    assert_eq!(
+        (&list[0]["kind"], &list[0]["ai_tool"], &list[0]["exit_code"]),
+        (&json!("screenshot"), &json!("Claude Code"), &json!(0))
+    );
+}
+
+/// The live screen is bytes both ways, as the device and the viewer send them, for a person.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_screen_live(db: PgPool) {
+    let w = World::new(db.clone()).await;
+    let who = Who::with_token(&db, w.owner, "write").await;
+    let ai = Who::ai_tool(&db, w.owner, "write").await;
+    let at = "/v1/projects/sl/devices/GW-1/connect";
+    let screen = json!({ "kind": "screen" });
+    w.comes_online(true).await;
+    let (status, _) = w.post(at, &who, screen.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "it doesn't show it");
+
+    w.listens_to(&["connect/ring", "connect/screen"]).await;
+    w.ai_tools(true).await;
+    let (status, _) = w.post(at, &ai, screen.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a program can't look at it");
+    let (status, _) = w.post(at, &who, json!({ "kind": "camera" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    for (says, why) in [
+        ("bye", "the person closed it"),
+        ("fail", "pi has no desktop open"),
+    ] {
+        let (status, started) = w.post(at, &who, screen.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{started}");
+        let path = started["path"].as_str().unwrap();
+        let (mut viewer, _) = tokio_tungstenite::connect_async(format!("{}{path}", w.base))
+            .await
+            .unwrap();
+        viewer.send(Message::Binary(says.into())).await.unwrap();
+        let (mut seen, mut error) = (Vec::new(), Value::Null);
+        while let Some(Ok(m)) = viewer.next().await {
+            match m {
+                Message::Binary(b) => {
+                    seen.extend_from_slice(&b);
+                    if seen.ends_with(b"bye") {
+                        viewer.close(None).await.unwrap();
+                    }
+                }
+                Message::Text(t) => {
+                    let v: Value = serde_json::from_str(&t).unwrap();
+                    if v["type"] == "error" {
+                        error = v["message"].clone();
+                    }
+                }
+                _ => {}
+            }
+        }
+        if says == "bye" {
+            assert_eq!(seen, b"RFB 003.008\nbye");
+        } else {
+            assert_eq!(error, why, "the viewer hears it");
+        }
+        assert!(w.ended(why).await, "{why}");
+    }
 }
 
 /// AI tools look; they control a device once an owner of the team, in person, lets them, and no

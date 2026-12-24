@@ -627,8 +627,8 @@ export type DeviceStatus = 'pending' | 'active' | 'revoked'
 export interface ConnectSession {
   id: string
   hardware_id: string
-  /** `check` is the health check; `read` and `write` are files. */
-  kind: 'shell' | 'command' | 'logs' | 'check' | 'read' | 'write'
+  /** `check` is the health check; `read` and `write` are files; `screen` is live. */
+  kind: 'shell' | 'command' | 'logs' | 'check' | 'read' | 'write' | 'screen' | 'screenshot'
   /** The command, the file's path, or the service whose logs were read. */
   what: string | null
   actor: string
@@ -649,7 +649,9 @@ export interface ConnectSession {
 export interface ConnectInfo {
   online: boolean
   answers: boolean
-  /** The project lets AI tools run commands, change files and open shells. */
+  /** It shows its screen. */
+  screen: boolean
+  /** The project lets AI tools run commands, change files, open shells and see the screen. */
   ai_tools: boolean
   open: number
 }
@@ -2184,6 +2186,8 @@ export const api = {
   cliLoginInfo: (code: string) => request<CliLogin>('POST', '/v1/auth/cli/info', { code }),
   startConnect: (slug: string, hw: string, size: { cols: number; rows: number }) =>
     request<ConnectStarted>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/connect`, { kind: 'shell', ...size }),
+  startScreen: (slug: string, hw: string) =>
+    request<ConnectStarted>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/connect`, { kind: 'screen' }),
   connectSessions: (slug: string, hw: string, limit: number) =>
     request<ConnectSession[]>('GET', `/v1/projects/${enc(slug)}/connect/sessions?device=${enc(hw)}&limit=${limit}`),
   connectInfo: (slug: string, hw: string) => request<ConnectInfo>('GET', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/connect`),

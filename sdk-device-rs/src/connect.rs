@@ -10,6 +10,9 @@
 //! For `floor connect sl/SL-GW-0141 -- uptime` and AI tools the ring's kind is `command`: no
 //! terminal, output and errors kept apart, and an exit code (see [`run_command`]).
 //!
+//! A device that shows its screen ([`ConnectPolicy::screen`]) also listens on `connect/screen`,
+//! where the kind is `screen`: VNC's bytes both ways, from the program the policy names.
+//!
 //! Floor decides who may open a session (team role, project policy); the device decides
 //! whether it answers at all and what runs. floord can't widen that: without a
 //! [`ConnectPolicy`] the device doesn't even subscribe to rings.
@@ -68,6 +71,7 @@ pub struct ConnectPolicy {
     pub(crate) env: Vec<(String, String)>,
     pub(crate) cwd: Option<String>,
     pub(crate) max_sessions: usize,
+    pub(crate) screen: Option<String>,
 }
 
 impl ConnectPolicy {
@@ -85,6 +89,7 @@ impl ConnectPolicy {
             env: Vec::new(),
             cwd: None,
             max_sessions: 3,
+            screen: None,
         }
     }
 
@@ -128,6 +133,19 @@ impl ConnectPolicy {
         self.max_sessions = n.max(1);
         self
     }
+
+    /// Let people see this device's screen, and use its mouse and keyboard. `command` runs as a
+    /// single command does, once for each viewer, and is a VNC server on its input and output.
+    /// `floor-agent screen` is one; `nc 127.0.0.1 5900` reaches one that runs already, if it
+    /// asks for no password and knows the Tight encoding. What it prints before VNC's greeting
+    /// is left out.
+    ///
+    /// Without this nobody sees the screen through Floor. Whoever sits at the device isn't told
+    /// that someone looks.
+    pub fn screen(mut self, command: impl Into<String>) -> Self {
+        self.screen = Some(command.into());
+        self
+    }
 }
 
 /// What happened to a Floor Connect session, as [`Event::Connect`].
@@ -164,6 +182,10 @@ struct Ring {
     expires_at: Option<String>,
 }
 
+/// Where Floor rings for a shell or a command, and for the screen.
+pub(crate) const RING: &str = "connect/ring";
+pub(crate) const SCREEN_RING: &str = "connect/screen";
+
 pub(crate) struct Agent {
     policy: ConnectPolicy,
     root_certificates: Vec<String>,
@@ -182,6 +204,13 @@ impl Agent {
         }
     }
 
+    /// Where this device is rung, below its own topic.
+    pub(crate) fn topics(&self) -> impl Iterator<Item = &'static str> {
+        [RING]
+            .into_iter()
+            .chain(self.policy.screen.as_ref().map(|_| SCREEN_RING))
+    }
+
     /// Answer a ring, in its own task. Refusals are reported, not errors.
     pub(crate) async fn ring(&self, payload: &[u8], sink: &Sink) {
         let Ok(ring) = serde_json::from_slice::<Ring>(payload) else {
@@ -195,8 +224,13 @@ impl Agent {
                 reason: reason.to_owned(),
             })
         };
-        if !matches!(ring.kind.as_str(), "" | "shell" | "command") {
-            sink.send(refuse("this version answers only shells and commands"))
+        let known = match ring.kind.as_str() {
+            "" | "shell" | "command" => true,
+            "screen" => self.policy.screen.is_some(),
+            _ => false,
+        };
+        if !known {
+            sink.send(refuse("this device doesn't answer that kind of ring"))
                 .await;
             return;
         }
@@ -230,10 +264,10 @@ impl Agent {
         let roots = self.root_certificates.clone();
         tokio::spawn(async move {
             let session = ring.session.clone();
-            let ended = if ring.kind == "command" {
-                run_command(ring, &policy, &roots).await
-            } else {
-                run_session(ring, &policy, &roots).await
+            let ended = match ring.kind.as_str() {
+                "command" => run_command(ring, &policy, &roots).await,
+                "screen" => run_screen(ring, &policy, &roots).await,
+                _ => run_session(ring, &policy, &roots).await,
             };
             let reason = match ended {
                 Ok(r) => r,
@@ -615,6 +649,159 @@ fn groups_under(root: rustix::process::Pid) -> Vec<rustix::process::Pid> {
         .collect()
 }
 
+/// Start `command` as the policy's user.
+fn spawn(
+    policy: &ConnectPolicy,
+    command: &str,
+    session: &str,
+) -> Result<tokio::process::Child, String> {
+    let mut cmd = tokio::process::Command::new(&policy.program);
+    cmd.args(&policy.args)
+        .arg("-c")
+        .arg(command)
+        .env_clear()
+        .envs(environment(policy, session))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true);
+    if let Some(dir) = &policy.cwd {
+        cmd.current_dir(dir);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("can't start {}: {e}", policy.program))
+}
+
+/// Tell Floor why there's nothing to see, and leave.
+async fn fail<T: futures_util::Sink<Message> + Unpin>(tx: &mut T, why: &str) {
+    let m = json!({ "type": "error", "message": why }).to_string();
+    let _ = tx.send(Message::Text(m.into())).await;
+    let _ = tx.close().await;
+}
+
+/// What VNC starts with.
+const GREETING: &[u8] = b"RFB ";
+/// How much a login's own messages may take before it.
+const MAX_BEFORE: usize = 64 * 1024;
+/// The most of the screen's program's errors that's kept, the newest.
+const MAX_SAID: usize = 2000;
+/// A screen's program that lost its viewer lets go of the mouse and the keyboard in this time.
+const LETS_GO_IN: Duration = Duration::from_secs(1);
+
+/// Show the screen until the person leaves; the reason it ended.
+async fn run_screen(
+    ring: Ring,
+    policy: &ConnectPolicy,
+    own_roots: &[String],
+) -> Result<String, String> {
+    let (tx, rx) = dial(&ring, own_roots).await?.split();
+    Ok(screen(policy, &ring.session, tx, rx).await)
+}
+
+/// Pass bytes between the viewer and the screen's program: binary frames both ways, then
+/// `{"type":"error","message"}` if the program failed.
+async fn screen<T, R>(policy: &ConnectPolicy, session: &str, mut tx: T, mut rx: R) -> String
+where
+    T: futures_util::Sink<Message> + Unpin,
+    R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let started = policy.screen.as_deref().ok_or("no screen".to_owned());
+    let mut child = match started.and_then(|c| spawn(policy, c, session)) {
+        Ok(c) => c,
+        Err(why) => {
+            fail(&mut tx, &why).await;
+            return why;
+        }
+    };
+    let (Some(mut out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else {
+        return "the screen's program has no output".into();
+    };
+    let mut stdin = child.stdin.take();
+    let mut waiting: VecDeque<Bytes> = VecDeque::new();
+    let mut held = 0;
+    let (mut greeted, mut before) = (false, Vec::new());
+    let mut said = Vec::new();
+    let mut complaining = true;
+    let (mut out_buf, mut err_buf) = (vec![0u8; 32 * 1024], [0u8; 1024]);
+    let reason = loop {
+        tokio::select! {
+            n = out.read(&mut out_buf) => {
+                let Ok(n @ 1..) = n else { break None };
+                let mut b = out_buf[..n].to_vec();
+                if !greeted {
+                    before.extend(b);
+                    let at = before.windows(GREETING.len()).position(|w| w == GREETING);
+                    let Some(at) = at else {
+                        if before.len() > MAX_BEFORE { break None }
+                        continue;
+                    };
+                    b = before.split_off(at);
+                    greeted = true;
+                }
+                if tx.send(Message::Binary(b.into())).await.is_err() {
+                    break Some("Floor closed the session".to_owned());
+                }
+            }
+            n = err.read(&mut err_buf), if complaining => match n {
+                Ok(n) if n > 0 => {
+                    said.extend_from_slice(&err_buf[..n]);
+                    said.drain(..said.len().saturating_sub(MAX_SAID));
+                }
+                _ => complaining = false,
+            },
+            n = write_some(&mut stdin, waiting.front()), if !waiting.is_empty() => match n {
+                Some(n) => {
+                    held -= n;
+                    if let Some(b) = waiting.front_mut() {
+                        let _ = b.split_to(n);
+                        if b.is_empty() {
+                            waiting.pop_front();
+                        }
+                    }
+                }
+                None => break None,
+            },
+            m = rx.next(), if held < MAX_INPUT => match m {
+                Some(Ok(Message::Binary(b))) if !b.is_empty() => {
+                    held += b.len();
+                    waiting.push_back(b);
+                }
+                Some(Ok(Message::Close(f))) => {
+                    let why = f.map(|f| f.reason.to_string()).filter(|r| !r.is_empty());
+                    break Some(why.unwrap_or_else(|| "the person left".into()));
+                }
+                None | Some(Err(_)) => break Some("the connection to Floor dropped".to_owned()),
+                Some(Ok(_)) => {}
+            },
+        }
+    };
+    // Its input ends first: it lets go of what's pressed.
+    drop(stdin);
+    drop(out);
+    let _ = tokio::time::timeout(LETS_GO_IN, async {
+        while complaining
+            && matches!(err.read(&mut err_buf).await, Ok(n) if n > 0 && {
+                said.extend_from_slice(&err_buf[..n]);
+                true
+            })
+        {}
+        child.wait().await
+    })
+    .await;
+    end_command(&mut child).await;
+    if let Some(reason) = reason {
+        return reason;
+    }
+    let said = String::from_utf8_lossy(&said);
+    let last = said.lines().map(str::trim).rfind(|l| !l.is_empty());
+    let why = last.map_or("the screen's program ended", |l| {
+        l.strip_prefix("floor-agent: ").unwrap_or(l)
+    });
+    fail(&mut tx, why).await;
+    why.to_owned()
+}
+
 async fn command<T, R>(
     run: Run,
     policy: &ConnectPolicy,
@@ -626,27 +813,10 @@ where
     T: futures_util::Sink<Message> + Unpin,
     R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
 {
-    let mut cmd = tokio::process::Command::new(&policy.program);
-    cmd.args(&policy.args)
-        .arg("-c")
-        .arg(&run.command)
-        .env_clear()
-        .envs(environment(policy, session))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true);
-    if let Some(dir) = &policy.cwd {
-        cmd.current_dir(dir);
-    }
-    let mut child = match cmd.spawn() {
+    let mut child = match spawn(policy, &run.command, session) {
         Ok(c) => c,
-        Err(e) => {
-            let why = format!("can't start {}: {e}", policy.program);
-            let m = json!({ "type": "error", "message": why }).to_string();
-            let _ = tx.send(Message::Text(m.into())).await;
-            let _ = tx.close().await;
+        Err(why) => {
+            fail(&mut tx, &why).await;
             return why;
         }
     };
@@ -968,6 +1138,65 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
+    }
+
+    /// What a viewer gets that sends `said` and then stays, or leaves.
+    async fn viewed(program: &str, said: &str, stays: bool) -> (String, Value, String) {
+        let (sent_tx, mut sent) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        let tx = Box::pin(futures_util::sink::unfold(sent_tx, |tx, m| async move {
+            tx.send(m).map(|()| tx)
+        }));
+        let policy = plain_sh().screen(program);
+        let said = Ok(Message::Binary(said.as_bytes().to_vec().into()));
+        let rest = futures_util::stream::once(async move {
+            tokio::time::sleep(Duration::from_millis(if stays { 60_000 } else { 500 })).await;
+            Ok(Message::Close(None))
+        });
+        let rx = Box::pin(futures_util::stream::iter([said]).chain(rest));
+        let shown = screen(&policy, "s-1", tx, rx);
+        let reason = tokio::time::timeout(Duration::from_secs(10), shown).await;
+        let (mut out, mut last) = (Vec::new(), Value::Null);
+        while let Some(m) = sent.recv().await {
+            match m {
+                Message::Binary(b) => out.extend_from_slice(&b),
+                Message::Text(t) => last = serde_json::from_str(&t).unwrap(),
+                m => panic!("{m:?}"),
+            }
+        }
+        (String::from_utf8(out).unwrap(), last, reason.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_screen_is_vnc_from_its_greeting_on() {
+        // What a login prints first isn't part of it.
+        let program = "echo Welcome; printf 'RFB 003.008\\n'; read x; echo \"got $x\"; cat";
+        let (out, last, reason) = viewed(program, "hello\nmore\n", false).await;
+        assert_eq!(out, "RFB 003.008\ngot hello\nmore\n");
+        assert_eq!((last, reason.as_str()), (Value::Null, "the person left"));
+    }
+
+    #[tokio::test]
+    async fn a_screen_that_cant_be_shown_says_why() {
+        let program = "echo starting >&2; echo 'floor-agent: pi has no desktop open' >&2; exit 1";
+        let (out, last, reason) = viewed(program, "", true).await;
+        assert_eq!(
+            (out.as_str(), reason.as_str()),
+            ("", "pi has no desktop open")
+        );
+        assert_eq!(
+            last,
+            json!({ "type": "error", "message": "pi has no desktop open" })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_screens_program_hears_that_its_viewer_left() {
+        let dir = std::env::temp_dir().join(format!("floor-screen-{}", std::process::id()));
+        let at = dir.display();
+        let program = format!("printf 'RFB '; cat >/dev/null; sleep 0.2; echo ok > {at}");
+        viewed(&program, "x", false).await;
+        assert_eq!(std::fs::read_to_string(&dir).unwrap(), "ok\n");
+        std::fs::remove_file(dir).unwrap();
     }
 
     #[tokio::test]

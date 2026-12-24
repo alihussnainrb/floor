@@ -1085,13 +1085,13 @@ async fn run(
                 Ok(MqttEvent::Incoming(Packet::ConnAck(_))) => {
                     up_since = Some(Instant::now());
                     #[cfg(feature = "connect")]
-                    let ring = agent.is_some().then(|| "connect/ring".to_owned());
+                    let rings = agent.iter().flat_map(crate::connect::Agent::topics);
                     #[cfg(not(feature = "connect"))]
-                    let ring: Option<String> = None;
+                    let rings = std::iter::empty::<&str>();
                     let subs = ["cmd", "config", "ota"]
-                        .iter()
-                        .map(|s| (*s).to_owned())
-                        .chain(ring)
+                        .into_iter()
+                        .chain(rings)
+                        .map(str::to_owned)
                         .chain(cfg.subscribe.iter().cloned());
                     for sub in subs {
                         // The queue is empty and takes 64: no waiting here, where the event
@@ -1127,7 +1127,7 @@ async fn run(
                     #[cfg(feature = "connect")]
                     let rung = agent
                         .as_ref()
-                        .filter(|_| p.topic.strip_prefix(&prefix) == Some("connect/ring"));
+                        .filter(|a| a.topics().any(|t| p.topic.strip_prefix(&prefix) == Some(t)));
                     #[cfg(feature = "connect")]
                     if let Some(agent) = rung {
                         if closing.is_none() {

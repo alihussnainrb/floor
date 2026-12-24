@@ -26,7 +26,7 @@
 extern "C" {
 #endif
 
-#define FLOOR_SDK_VERSION "0.2.0"
+#define FLOOR_SDK_VERSION "0.4.0"
 
 /* Buffer sizes. Define them before including floor.h (or with -D) to change them. */
 #ifndef FLOOR_TOKEN_MAX
