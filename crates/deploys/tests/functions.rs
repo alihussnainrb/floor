@@ -688,6 +688,16 @@ async fn an_app_becomes_functions_and_goes_back(db: PgPool) {
     assert_eq!(s["events"]["handlers"][0]["ok"], 1, "{s}");
     assert_eq!(s["instances"][0]["state"], "running", "{s}");
 
+    // What they used, once it's written.
+    floor_core::meter::flush(&w.db).await.unwrap();
+    let (_, s) = f.api(Method::GET, &status, Body::empty()).await;
+    let used = |k: &str| -> i64 {
+        let days = s["usage"].as_array().unwrap().iter();
+        days.map(|d| d[k].as_i64().unwrap()).sum()
+    };
+    assert!(used("calls") >= 5 && used("starts") >= 4, "{s}");
+    assert!(used("cpu_ms") > 0, "{s}");
+
     let target = format!("/projects/{}/targets/api", w.project);
     let (code, _) = f.api(Method::DELETE, &target, Body::empty()).await;
     assert!(code.is_success());

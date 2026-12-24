@@ -561,6 +561,20 @@ async fn a_day_at_the_gate(db: PgPool, example: &str) {
         assert_eq!(got, want, "camera {lane}");
     }
 
+    // What that took is read from outside: from the unit's cgroup, or the processes.
+    let used = || {
+        let s = f.pool.status(&f.project);
+        s.iter()
+            .find_map(|i| Some((i.cpu_ms?, i.memory_used_mb?)))
+            .unwrap_or_default()
+    };
+    f.eventually("its use to be read", async || {
+        let (cpu_ms, memory_mb) = used();
+        cpu_ms >= 10 && (5..1024).contains(&memory_mb)
+    })
+    .await;
+    println!("used {} ms and {} MB", used().0, used().1);
+
     // Replaced while a plate comes in every few milliseconds: none is lost.
     let before: i64 = sqlx::query_scalar("select count(*) from visits")
         .fetch_one(&mine)
@@ -631,6 +645,27 @@ fn routers() -> Vec<String> {
                 .then(|| std::net::Ipv4Addr::from(by.swap_bytes()).to_string())
         })
         .collect()
+}
+
+/// The next instance has the number of the one before it, and what `runsc` knew by it.
+#[sqlx::test(migrator = "MIGRATOR")]
+#[ignore = "needs Bun: see the top of this file"]
+async fn an_instance_ended_early_leaves_nothing_for_the_next(db: PgPool) {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/litters");
+    let f = Floor::start(db, &app, false, None).await;
+    let m = json!({
+        "protocol": 1, "runtime": "bun", "entry": "server.js", "limits": { "memory_mb": 128 },
+    });
+    f.engine
+        .activate_functions(f.version("v1", m.to_string().as_bytes()));
+    let v = f.engine.functions().live(&f.project).unwrap();
+    for _ in 0..5 {
+        let e = f.pool.get(&v).await.err().unwrap();
+        assert!(e.contains("fn.sock.x"), "{e}\n{}", f.story());
+        // Or it would wait before it tries again.
+        f.pool.restart(&f.project);
+    }
+    f.end().await;
 }
 
 /// What a function that means harm finds in its sandbox.

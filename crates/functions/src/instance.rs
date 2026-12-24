@@ -15,6 +15,7 @@ use crate::logs::Log;
 use crate::room::Number;
 use crate::runner::{Child, Times};
 use crate::sockets::Forward;
+use crate::usage::Meter;
 
 /// An instance's own socket, in its folder.
 pub(crate) const LISTEN: &str = "fn.sock";
@@ -26,6 +27,8 @@ const CHECK_WITHIN: Duration = Duration::from_secs(5);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 /// How long a replaced instance may go on with what it has: the longest job, and a little.
 const DRAIN_WITHIN: Duration = Duration::from_secs(300);
+/// How often a stopping instance's use is read: what it does last counts too.
+const READ_EVERY: Duration = Duration::from_millis(250);
 
 /// Why an instance is stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -84,6 +87,7 @@ pub(crate) struct Running {
     pub memory_mb: u32,
     pub since: OffsetDateTime,
     pub at: Upstream,
+    pub meter: Meter,
     usage: Mutex<Usage>,
     /// Something changed that its supervisor should look at.
     wake: Notify,
@@ -119,6 +123,7 @@ impl Running {
             memory_mb: v.manifest.limits.memory_mb,
             since: OffsetDateTime::now_utc(),
             at,
+            meter: Meter::new(&v.project),
             usage: Mutex::new(Usage {
                 in_use: 0,
                 idle_since: Instant::now(),
@@ -157,6 +162,7 @@ impl Running {
     }
 
     pub fn status(&self) -> InstanceStatus {
+        let used = self.meter.last();
         let u = self.usage.lock().expect("instance lock");
         InstanceStatus {
             deployment: self.deployment.clone(),
@@ -168,6 +174,8 @@ impl Running {
             since: self.since,
             in_use: u.in_use,
             memory_mb: self.memory_mb,
+            memory_used_mb: used.map(|u| u.memory.div_ceil(1024 * 1024)),
+            cpu_ms: used.map(|u| u.cpu_us / 1000),
         }
     }
 
@@ -203,7 +211,13 @@ pub struct InstanceStatus {
     pub since: OffsetDateTime,
     /// Events and requests it's working on.
     pub in_use: usize,
+    /// What it may have.
     pub memory_mb: u32,
+    /// What it had at the last look, some seconds ago, its sandbox included; none before the
+    /// first.
+    pub memory_used_mb: Option<u64>,
+    /// Processor time since it started, by then.
+    pub cpu_ms: Option<u64>,
 }
 
 /// What an instance has while it runs. Dropping it takes its folder and sockets away.
@@ -374,7 +388,11 @@ pub(crate) async fn supervise(
     let socket = own.dir.sockets().join(LISTEN);
     let mut stuck = std::pin::pin!(stuck(&socket, times));
     let since = Instant::now();
+    r.meter.read(child.used());
     let why = loop {
+        if r.meter.age() >= times.check_every {
+            r.meter.read(child.used());
+        }
         if child.knows_addresses() && since.elapsed() >= times.fresh_addresses {
             r.close(Why::Refreshed);
         }
@@ -385,6 +403,9 @@ pub(crate) async fn supervise(
         };
         tokio::select! {
             ended = child.wait() => {
+                if let Some(us) = ended.cpu_us {
+                    r.meter.end(us);
+                }
                 r.close(Why::Ended);
                 log.floor(&format!("The instance {}", ended.why));
                 tracing::warn!(project = %r.project, deployment = %r.deployment, why = %ended.why,
@@ -401,6 +422,7 @@ pub(crate) async fn supervise(
         }
     };
     closed(why);
+    r.meter.read(child.used());
     if why == Why::Stuck {
         log.floor(&format!(
             "The instance didn't answer for {:.0?}: replaced",
@@ -416,10 +438,15 @@ pub(crate) async fn supervise(
         return why;
     }
     child.terminate().await;
-    if tokio::time::timeout(times.stop_within, child.wait())
-        .await
-        .is_err()
-    {
+    let gone = async {
+        loop {
+            tokio::select! {
+                ended = child.wait() => return ended,
+                () = tokio::time::sleep(READ_EVERY) => r.meter.read(child.used()),
+            }
+        }
+    };
+    if tokio::time::timeout(times.stop_within, gone).await.is_err() {
         log.floor(&format!(
             "The instance didn't stop within {:.0?}: ended",
             times.stop_within

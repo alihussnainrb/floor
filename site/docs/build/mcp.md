@@ -18,7 +18,7 @@ Curated read tools:
 | `whoami` | who you are signed in as, and what you may do |
 | `list_projects`, `get_project` | your projects, or one by slug |
 | `list_deployments`, `get_deployment` | deployments, and one with its events and build log |
-| `get_functions` | a project's [functions](/docs/build/functions): the live version, how each event handler does, the latest failures, the instances running and what they printed lately |
+| `get_functions` | a project's [functions](/docs/build/functions): the live version, how each event handler does, the latest failures, the instances running, the processor time and memory they used on each of the last 7 days, and what they printed lately |
 | `list_devices` | a project's devices, by text, state, organization or firmware, with counts by state and firmware |
 | `get_device` | one device: state, firmware, health, the configuration it has and should have, and whether it answers Floor Connect |
 | `device_logs`, `device_diagnostics` | a Linux device's own system logs, and a health check run on it now |

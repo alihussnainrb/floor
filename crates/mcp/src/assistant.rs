@@ -653,7 +653,7 @@ fn tools(customer: bool, ui: &[UiTool]) -> Vec<ToolDefinition> {
         ),
         (
             "get_functions",
-            "A project's functions (code Floor starts on demand): the live version, how its event handlers do, the latest failures, the instances running and what they printed lately.",
+            "A project's functions (code Floor starts on demand): the live version, how its event handlers do, the latest failures, the instances running, what they used on each of the last 7 days and what they printed lately.",
             schema::<FunctionsParam>(),
         ),
         (

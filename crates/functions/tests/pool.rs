@@ -72,6 +72,16 @@ async fn stand_in() {
             get(|Path(n): Path<String>| async move { std::env::var(n).unwrap_or_default() }),
         )
         .route("/pid", get(|| async { std::process::id().to_string() }))
+        .route(
+            "/work",
+            get(|| async {
+                let since = Instant::now();
+                while since.elapsed() < Duration::from_millis(300) {
+                    std::hint::spin_loop();
+                }
+                "done"
+            }),
+        )
         .route("/die", get(|| async { std::process::exit(7) }))
         .route(
             "/slow",
@@ -583,6 +593,41 @@ async fn a_restart_counts_for_one_that_is_starting() {
     let e = asked.await.unwrap().err().unwrap();
     assert!(e.contains("it exited with code 3"), "{e}");
     w.pool.get(&v).await.unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn what_an_instance_uses_counts_for_its_project() {
+    use floor_core::meter;
+
+    let w = world(1024, quick()).await;
+    let v = w.live("meter", "v1", 60);
+    let i = w.pool.get(&v).await.unwrap();
+    ask(&i, "/work").await.unwrap();
+    let used = || {
+        let s = w.pool.status("meter").remove(0);
+        (s.cpu_ms.unwrap_or(0), s.memory_used_mb.unwrap_or(0))
+    };
+    within(Duration::from_secs(5), || used().0 >= 200).await;
+    assert!((1..1024).contains(&used().1), "{:?}", used());
+    // What it does until its end counts, also since the last look.
+    let work = tokio::spawn(async move { ask(&i, "/work").await.map(|a| (a, i)) });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    w.pool.restart("meter");
+    drop(work.await.unwrap().unwrap());
+    w.none_left("meter").await;
+
+    let counted = meter::take();
+    let of = |m| {
+        let mine = counted
+            .iter()
+            .filter(|(p, name, _)| p == "meter" && *name == m);
+        mine.map(|(_, _, n)| n).sum::<i64>()
+    };
+    let cpu = of(meter::FUNCTION_CPU_MS);
+    assert!((450..10_000).contains(&cpu), "{cpu}");
+    assert!(of(meter::FUNCTION_MEMORY_MB_S) >= 1);
+    assert_eq!(of(meter::FUNCTION_STARTS), 1);
 }
 
 #[tokio::test]

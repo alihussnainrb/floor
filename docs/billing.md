@@ -37,8 +37,10 @@ The current numbers are a proposal, not final.
 | `active_devices` | Devices seen that day (level). |
 | `database_bytes` | The project's database size (level). |
 | `file_bytes` | Files and recordings kept (level). |
-
 | `function_wall_ms` | Not billed: how long handlers took, from a trigger reaching the backend to its ack. |
+| `function_cpu_ms` | Not billed yet: processor time of the instances of functions. |
+| `function_memory_mb_s` | Not billed: the memory those instances used, times how long. |
+| `function_starts` | Not billed: how often an instance was started. |
 
 Usage is kept with the team that used it (`billing.usage.org_id`): a deleted project's stays on the
 bill, and a new project with the same slug starts at nothing.
@@ -46,12 +48,15 @@ bill, and a new project with the same slug starts at nothing.
 Counters are kept in memory (`floor_core::meter`) and added to `billing.usage` every minute. If
 that write fails, the counts are kept for the next try. Levels are recorded every 15 minutes.
 
-`function_cpu_ms` (Function CPU) is on the bill but not counted yet, so it costs nothing. It is
-CPU time, as Cloudflare Workers and Vercel's Active CPU bill: time spent waiting on the
-database or a fetch is free. Today's backends are native processes, where one trigger's CPU
-can't be told apart, so it waits for functions to run in the shared workerd pool, which can
-time each request's CPU. Wall time is kept as `function_wall_ms` to see what calls cost Floor
-meanwhile.
+`function_cpu_ms` (Function CPU) is measured for projects whose code runs as functions, and on
+the bill, but not billed: a priced line costs nothing until its meter is in `COUNTED`
+(`prices.rs`), and the console says "Not counted yet" (YAR-174). It is CPU time, as Cloudflare
+Workers and Vercel's Active CPU bill: time spent waiting on the database or a fetch is free. It's
+read from outside the instance ([functions.md](functions.md#what-it-uses)), so gVisor and the
+instance's start are in it. Backends that link to Floor run on their own, so theirs isn't known.
+
+Before it's billed: usage from earlier in a team's running period would be on that period's bill
+too, so start with a new period or leave the days before out.
 
 ## The spend limit
 

@@ -16,7 +16,7 @@ use std::str::FromStr as _;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use floor_core::{Error, Result};
+use floor_core::{Error, Result, meter};
 use floor_data::capped;
 use floor_engine::EngineState;
 use floor_engine::functions::manifest::{Access, Manifest, Runtime};
@@ -755,8 +755,52 @@ pub struct Status {
     pub events: Option<FunctionsStatus>,
     /// Instances now; none when there's nothing to do.
     pub instances: Vec<InstanceStatus>,
+    /// What they used on each of the last days that they ran, today first. Days are UTC's, and
+    /// the last minute isn't in yet.
+    pub usage: Vec<DayUsage>,
     /// What they printed lately and what Floor did with them, oldest first.
     pub lines: Vec<Line>,
+}
+
+/// A project's functions on one day.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct DayUsage {
+    /// `2026-12-24`.
+    pub day: String,
+    /// Requests, events, jobs and scheduled runs.
+    pub calls: i64,
+    /// How often an instance was started.
+    pub starts: i64,
+    /// Processor time, starts and sandboxes included.
+    pub cpu_ms: i64,
+    /// Memory used, times how long: 256 MB for a minute is 15,360.
+    pub memory_mb_s: i64,
+}
+
+/// How many days [`Status::usage`] goes back, today included.
+const USAGE_DAYS: i32 = 7;
+
+async fn usage(s: &DeploysState, project: &str) -> Result<Vec<DayUsage>> {
+    Ok(sqlx::query_as(
+        "SELECT u.day::text AS day,
+                coalesce(sum(quantity) FILTER (WHERE meter = $3), 0)::bigint AS calls,
+                coalesce(sum(quantity) FILTER (WHERE meter = $4), 0)::bigint AS starts,
+                coalesce(sum(quantity) FILTER (WHERE meter = $5), 0)::bigint AS cpu_ms,
+                coalesce(sum(quantity) FILTER (WHERE meter = $6), 0)::bigint AS memory_mb_s
+           FROM billing.usage u
+           JOIN core.projects p ON p.slug = u.project AND p.org_id IS NOT DISTINCT FROM u.org_id
+          WHERE u.project = $1 AND u.meter = ANY(ARRAY[$3, $4, $5, $6])
+            AND u.day > (now() AT TIME ZONE 'UTC')::date - $2
+          GROUP BY u.day ORDER BY u.day DESC",
+    )
+    .bind(project)
+    .bind(USAGE_DAYS)
+    .bind(meter::FUNCTION_CALLS)
+    .bind(meter::FUNCTION_STARTS)
+    .bind(meter::FUNCTION_CPU_MS)
+    .bind(meter::FUNCTION_MEMORY_MB_S)
+    .fetch_all(&s.db)
+    .await?)
 }
 
 #[derive(Debug, Serialize)]
@@ -789,6 +833,7 @@ pub async fn status(s: &DeploysState, project: &str) -> Result<Status> {
             live: None,
             events: None,
             instances: Vec::new(),
+            usage: Vec::new(),
             lines: Vec::new(),
         });
     };
@@ -797,6 +842,7 @@ pub async fn status(s: &DeploysState, project: &str) -> Result<Status> {
         live: functions.live(project).map(|v| live(&v)),
         events: functions.status(project),
         instances: f.pool.status(project),
+        usage: usage(s, project).await?,
         lines: f.pool.logs(project),
     })
 }

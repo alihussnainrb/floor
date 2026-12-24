@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, BufReader};
 use tokio::process::Command;
@@ -13,6 +13,7 @@ use crate::Config;
 use crate::logs::Log;
 use crate::outbound::{self, Outbound};
 use crate::sandbox::{self, Parts};
+use crate::usage::{self, Used};
 
 /// The systemd unit an instance runs as on a Floor server (deploy/server/systemd).
 const TEMPLATE: &str = "/etc/systemd/system/floor-fn@.service";
@@ -20,6 +21,8 @@ const TEMPLATE: &str = "/etc/systemd/system/floor-fn@.service";
 const SANDBOX_MB: u32 = 96;
 /// The bundle's config, by the name `runsc` looks for. It has the function's variables.
 pub(crate) const CONFIG: &str = "config.json";
+/// How long `runsc` has to end after its sandbox was killed.
+const FORGET_WITHIN: Duration = Duration::from_secs(2);
 /// The longest line kept of what a function prints.
 const MAX_LINE: usize = 8 * 1024;
 
@@ -122,6 +125,8 @@ impl Drop for Kind {
 /// How an instance ended by itself.
 pub(crate) struct Ended {
     pub why: String,
+    /// All the processor time it had, where that's known.
+    pub cpu_us: Option<u64>,
 }
 
 fn clean(program: &Path) -> Command {
@@ -312,14 +317,22 @@ impl Child {
         let status = self.process.wait().await;
         let why = match (&self.kind, status) {
             (_, Err(e)) => format!("waiting for it failed: {e}"),
-            (Kind::Unit { .. }, Ok(_)) => unit_result(&unit(&self.id)).await,
+            (Kind::Unit { .. }, Ok(_)) => return unit_result(&unit(&self.id)).await,
             (_, Ok(s)) => match (s.code(), std::os::unix::process::ExitStatusExt::signal(&s)) {
                 (Some(code), _) => format!("exited with code {code}"),
                 (None, Some(n)) => format!("killed by signal {n}"),
                 (None, None) => "ended".into(),
             },
         };
-        Ended { why }
+        Ended { why, cpu_us: None }
+    }
+
+    /// What it has used up to now; nothing once it ended.
+    pub fn used(&self) -> Option<Used> {
+        match &self.kind {
+            Kind::Unit { .. } => usage::of_unit(&unit(&self.id)),
+            Kind::Process | Kind::Gvisor { .. } => usage::of_tree(self.process.id()?),
+        }
     }
 
     /// Asks it to finish what it's doing and exit.
@@ -348,7 +361,24 @@ impl Child {
         match &self.kind {
             Kind::Process => {}
             Kind::Gvisor { runsc, state } => {
-                let _ = signal(runsc, state, &self.id, "KILL").await;
+                // `runsc` takes away its record of the sandbox as it ends. Cut short, it leaves it,
+                // and the next instance with this number wouldn't start. While it's still making
+                // the sandbox there's nothing to kill yet, so it's asked again.
+                let until = Instant::now() + FORGET_WITHIN;
+                while Instant::now() < until {
+                    let _ = signal(runsc, state, &self.id, "KILL").await;
+                    let gone = self.process.wait();
+                    if tokio::time::timeout(FORGET_WITHIN / 20, gone).await.is_ok() {
+                        return;
+                    }
+                }
+                let _ = self.process.kill().await;
+                let _ = clean(runsc)
+                    .args(sandbox::base_flags(state))
+                    .args(["delete", "--force", &self.id])
+                    .output()
+                    .await;
+                return;
             }
             Kind::Unit { .. } => {
                 let _ = systemctl(&["kill", "--signal=KILL", &unit(&self.id)]).await;
@@ -373,9 +403,10 @@ async fn signal(runsc: &Path, state: &Path, id: &str, name: &str) -> io::Result<
     }
 }
 
-/// Why a unit ended, in words.
-async fn unit_result(unit: &str) -> String {
-    let shown = systemctl(&["show", unit, "--property=Result,ExecMainStatus"])
+/// Why a unit ended, in words, and what it used.
+async fn unit_result(unit: &str) -> Ended {
+    let properties = "--property=Result,ExecMainStatus,CPUUsageNSec";
+    let shown = systemctl(&["show", unit, properties])
         .await
         .unwrap_or_default();
     let of = |k: &str| {
@@ -390,7 +421,7 @@ async fn unit_result(unit: &str) -> String {
         // A failed unit stays until it's looked at, which was now.
         let _ = systemctl(&["reset-failed", unit]).await;
     }
-    match result.as_str() {
+    let why = match result.as_str() {
         "oom-kill" => "used more memory than it may".into(),
         "timeout" => "didn't stop when asked".into(),
         // The sandbox was killed (128 + SIGKILL) and systemd didn't see why: with cgroup v1.
@@ -398,6 +429,13 @@ async fn unit_result(unit: &str) -> String {
             "was killed, most likely because it used more memory than it may".into()
         }
         _ => format!("exited with code {}", of("ExecMainStatus")),
+    };
+    // systemd forgets a unit that ended well at once, and then has no number for it: "[not set]",
+    // or the highest there is.
+    let cpu_ns: Option<u64> = of("CPUUsageNSec").parse().ok().filter(|n| *n != u64::MAX);
+    Ended {
+        why,
+        cpu_us: cpu_ns.map(|n| n / 1000),
     }
 }
 

@@ -23,6 +23,7 @@ mod room;
 mod runner;
 mod sandbox;
 mod sockets;
+mod usage;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
@@ -463,6 +464,7 @@ impl Pool {
             }
         }
         outcome("ok");
+        floor_core::meter::add(&v.project, floor_core::meter::FUNCTION_STARTS, 1);
         metrics::histogram!("floor_functions_start_seconds", "project" => v.project.clone())
             .record(took.as_secs_f64());
         log.floor(&format!("Started in {took:.0?}"));
@@ -588,6 +590,8 @@ impl Pool {
                 since: *since,
                 in_use: 0,
                 memory_mb: *memory_mb,
+                memory_used_mb: None,
+                cpu_ms: None,
             }),
             _ => None,
         }));
