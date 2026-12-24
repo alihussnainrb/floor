@@ -20,7 +20,7 @@ if [ "${1:-}" = "--zip" ]; then
   version=$(sed -n 's/^version=//p' "$here/library.properties")
   stage=$(mktemp -d)
   cp -r "$here" "$stage/FloorDevice"
-  rm -rf "$stage/FloorDevice/tools"
+  rm -rf "$stage/FloorDevice/tools" "$stage/FloorDevice/.gitignore"
   (cd "$stage" && zip -qr "$out/FloorDevice-$version.zip" FloorDevice)
   rm -rf "$stage"
   echo "made $out/FloorDevice-$version.zip"

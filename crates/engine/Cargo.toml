@@ -27,12 +27,19 @@ axum = { workspace = true, features = ["ws"] }
 base64.workspace = true
 bytes.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }
+hex.workspace = true
+hmac.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 metrics.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["sync", "net", "io-util", "time", "rt"] }
+tower-service.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 

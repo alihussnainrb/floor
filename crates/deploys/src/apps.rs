@@ -103,7 +103,7 @@ fn old_unit_name(id: Uuid) -> String {
     format!("floor-app@{}.service", id.simple())
 }
 
-fn dir(s: &DeploysState, id: Uuid) -> PathBuf {
+pub(crate) fn dir(s: &DeploysState, id: Uuid) -> PathBuf {
     s.config.apps_dir.join(floor_core::unit_instance(id))
 }
 
@@ -568,7 +568,7 @@ async fn migrate_step(s: &DeploysState, project: &str, id: Uuid, migrate: &str) 
 
 /// floor.toml's `outbound`: the hosts (or addresses, or CIDRs) the app may reach; None when
 /// it doesn't say (anywhere).
-fn outbound_hosts(settings: &Value) -> Option<Vec<String>> {
+pub(crate) fn outbound_hosts(settings: &Value) -> Option<Vec<String>> {
     settings["outbound"].as_array().map(|a| {
         a.iter()
             .filter_map(|h| h.as_str().map(str::to_owned))
@@ -954,7 +954,8 @@ pub(crate) async fn restore(s: &DeploysState) -> Result<()> {
            FROM deploys.active a
            JOIN deploys.deployments d ON d.id = a.deployment_id
            JOIN deploys.targets t ON t.id = a.target_id
-          WHERE t.kind = 'app'",
+          WHERE t.kind = 'app'
+            AND NOT coalesce(d.settings, t.settings) @> '{\"functions\": true}'",
     )
     .fetch_all(&s.db)
     .await?;
@@ -1091,14 +1092,18 @@ fn link_old_files(apps: &Path) {
     }
 }
 
-/// Remove the files of an app's older releases, keeping the newest few (and whatever serves),
-/// so a rollback can still go back to them.
+/// Remove the files of an app's older releases, keeping the newest few that worked (and whatever
+/// serves), so a rollback can still go back to them. One that failed never serves: its files go,
+/// and it doesn't take the place of one that does.
 pub(crate) async fn prune(s: &DeploysState, target_id: Uuid) {
     let old: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT d.id FROM deploys.deployments d
-          WHERE d.target_id = $1
-            AND NOT EXISTS (SELECT 1 FROM deploys.active a WHERE a.deployment_id = d.id)
-          ORDER BY d.created_at DESC OFFSET $2",
+        "SELECT id FROM (
+             SELECT d.id, d.status,
+                    row_number() OVER (PARTITION BY d.status ORDER BY d.created_at DESC) AS nth
+               FROM deploys.deployments d
+              WHERE d.target_id = $1 AND d.status IN ('ready', 'failed', 'removed')
+                AND NOT EXISTS (SELECT 1 FROM deploys.active a WHERE a.deployment_id = d.id)
+         ) d WHERE status <> 'ready' OR nth > $2",
     )
     .bind(target_id)
     .bind(KEEP)

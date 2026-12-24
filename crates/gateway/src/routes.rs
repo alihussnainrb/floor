@@ -54,6 +54,7 @@ fn kind_from(s: &str) -> RouteKind {
         "media" => RouteKind::Media,
         "mqtt" => RouteKind::Mqtt,
         "redirect" => RouteKind::Redirect,
+        "functions" => RouteKind::Functions,
         _ => RouteKind::Upstream,
     }
 }
@@ -65,6 +66,7 @@ fn kind_str(k: RouteKind) -> &'static str {
         RouteKind::Media => "media",
         RouteKind::Mqtt => "mqtt",
         RouteKind::Redirect => "redirect",
+        RouteKind::Functions => "functions",
     }
 }
 
@@ -140,6 +142,9 @@ pub(crate) fn problem(state: &GatewayState, r: &RouteRow) -> Option<String> {
             Some(
                 "the MQTTS listener isn't configured (gateway.mqtts, gateway.mqtt_upstream)".into(),
             )
+        }
+        RouteKind::Functions if state.functions().is_none() => {
+            Some("functions are off on this server ([functions] in floord.toml)".into())
         }
         _ => None,
     }
@@ -293,7 +298,11 @@ fn check_kind(
         RouteKind::Mqtt if prefix != "/" => Err(Error::invalid(
             "an MQTT route covers the whole hostname; leave the path prefix as /",
         )),
-        RouteKind::Floor | RouteKind::Media | RouteKind::Mqtt | RouteKind::Redirect
+        RouteKind::Floor
+        | RouteKind::Media
+        | RouteKind::Mqtt
+        | RouteKind::Redirect
+        | RouteKind::Functions
             if !upstreams.is_empty() =>
         {
             Err(Error::invalid(format!(
@@ -306,6 +315,12 @@ fn check_kind(
 }
 
 pub async fn create(state: &GatewayState, input: CreateRoute) -> Result<GatewayRoute> {
+    create_as(state, Uuid::now_v7(), input).await
+}
+
+/// Creates a route whose id is known before it serves: who runs functions is told first which
+/// ones it goes to.
+pub async fn create_as(state: &GatewayState, id: Uuid, input: CreateRoute) -> Result<GatewayRoute> {
     let hostname = input
         .hostname
         .trim()
@@ -349,7 +364,6 @@ pub async fn create(state: &GatewayState, input: CreateRoute) -> Result<GatewayR
         }
         (None, None) => None,
     };
-    let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO gateway.routes
              (id, hostname, path_prefix, project_id, kind, upstreams, redirect_to, strip_prefix,
@@ -421,6 +435,31 @@ pub async fn update(state: &GatewayState, id: Uuid, input: UpdateRoute) -> Resul
             .map(str::trim)
             .unwrap_or(&current.note),
     )
+    .execute(&state.db)
+    .await?;
+    state.reload_or_log().await;
+    get(state, id).await
+}
+
+/// Has a route go to something of another kind, with no moment in between when it goes nowhere
+/// (an app that becomes functions, and back).
+pub async fn go_to(
+    state: &GatewayState,
+    id: Uuid,
+    kind: RouteKind,
+    upstreams: &[String],
+) -> Result<GatewayRoute> {
+    let current = get(state, id).await?;
+    let upstreams = check_upstreams(upstreams)?;
+    check_kind(kind, &upstreams, None, &current.path_prefix)?;
+    sqlx::query(
+        "UPDATE gateway.routes
+            SET kind = $2, upstreams = $3, redirect_to = NULL, enabled = true, updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(kind_str(kind))
+    .bind(&upstreams)
     .execute(&state.db)
     .await?;
     state.reload_or_log().await;

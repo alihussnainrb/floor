@@ -6,9 +6,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use floor::api::{
     Certificate, CreateRoute, DomainCheck, GatewayDomains, GatewayOverview, GatewayRequest,
-    GatewayRoute, RouteTraffic, UpdateRoute,
+    GatewayRoute, RouteKind, RouteTraffic, UpdateRoute,
 };
-use floor_core::Result;
+use floor_core::{Error, Result};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -55,6 +55,11 @@ async fn create(
     State(s): State<GatewayState>,
     Json(input): Json<CreateRoute>,
 ) -> Result<(StatusCode, Json<GatewayRoute>)> {
+    if input.kind == RouteKind::Functions {
+        return Err(Error::invalid(
+            "deploying a project's functions makes their route",
+        ));
+    }
     Ok((StatusCode::CREATED, Json(routes::create(&s, input).await?)))
 }
 

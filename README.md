@@ -78,7 +78,7 @@ newer), macOS (Apple silicon) and Windows (x86_64).
   crates.io: `cargo install usefloor --features cli`, or from git:
   `cargo install --locked --git https://github.com/alihussnainrb/floor --features cli usefloor`.
 
-**Releasing:** two tags, each with its own workflow and GitHub release (docs/packages.md):
+**Releasing:** three tags, each with its own workflow and GitHub release (docs/packages.md):
 
 - `cli-v0.7.0`: set `version` in `crates/floor/Cargo.toml` and `crates/floor-macros/Cargo.toml`,
   merge, push the tag. `cli-release` builds the four binaries, publishes them to Floor (the
@@ -86,6 +86,9 @@ newer), macOS (Apple silicon) and Windows (x86_64).
   GitHub release, and publishes `usefloor-macros` and `usefloor` to crates.io.
 - `sdk-v0.4.1`: set `version` in `sdk-ts/package.json` and its CHANGELOG, merge, push the tag.
   `sdk-release` publishes `@usefloor/floor` to npmjs and makes the GitHub release.
+- `device-sdk-v0.3.0`: set the version of the device SDKs in the four files that
+  `device-sdk-release` names, merge, wait for the deploy, push the tag. The workflow attaches the
+  Rust, C, ESP-IDF and Arduino files to the GitHub release.
 
 A version with a dash (`cli-v0.7.0-rc.1`) is a prerelease: the installers take it only when
 asked for it by version, and npm tags it `next`. Both registries trust the workflows through

@@ -2645,7 +2645,7 @@ export const api = {
 
 // Gateway, media and releases -------------------------------------------------------
 
-export type RouteKind = 'upstream' | 'floor' | 'media' | 'mqtt' | 'redirect'
+export type RouteKind = 'upstream' | 'floor' | 'media' | 'mqtt' | 'redirect' | 'functions'
 
 export interface CreateRoute {
   hostname: string
