@@ -68,6 +68,8 @@ floor connect --timeout 120 sl/SL-GW-0142 -- ./selftest.sh
 
 One command prints what it prints on the device and ends with its exit code, so it works in scripts. It's stopped after 30 seconds unless `--timeout` says otherwise (up to 300). `--json` gives the output, the errors and the exit code apart. Quote a command with pipes or `$`, or your own shell takes them first.
 
+This needs version 0.7 or later of the CLI. `floor --version` shows yours, and [installing it again](/docs/start/install) gets the newest.
+
 In the console, open the device and press **Connect**.
 
 Everyone in your team can do this. The console, the CLI and AI tools all go through the same checks.
@@ -121,7 +123,7 @@ Floor doesn't keep output, what was typed into a shell, or what a file held. It 
 | Device | State |
 |---|---|
 | Linux on x86-64 (PCs, industrial PCs) | Tested from end to end on Ubuntu 24.04 with systemd |
-@@ARM@@
+| Linux on ARM64 (Raspberry Pi with a 64-bit system, Jetson) | Tested on Debian 12 in an ARM64 emulator, not yet on a real Raspberry Pi or Jetson |
 | 32-bit Raspberry Pi OS | No ready program. The Rust SDK should build for it; we haven't tried |
 | Windows, macOS | No ready program, and the SDKs haven't been tried there |
 | ESP32 and other microcontrollers | They have no shell. Use [commands](/docs/services/devices-and-mqtt) and settings |
@@ -134,7 +136,8 @@ Floor Connect doesn't forward ports or copy large files yet. A text file up to 1
 
 | What you see | What to do |
 |---|---|
-| "didn't answer within 20 seconds" | The device is online but its program didn't take the request. Look at `journalctl -u floor-agent` on it, and check `[connect]` in its config. A program built with an SDK older than 0.3 answers only shells |
+| "its own program doesn't answer Floor Connect" | The device is online, but Floor Connect is off in its program. With floor-agent, check `[connect]` in `/etc/floor/agent.toml` |
+| "didn't answer within 20 seconds" | The device's program heard the request and didn't take it. Look at `journalctl -u floor-agent` on the device. A program built with an SDK older than 0.3 answers only shells |
 | "is offline" | The device has no connection to Floor now. The device's page says when it dropped |
 | Logs come back empty, or with a hint about permissions | The user may not read the system's journal. Add it to the group that may: `sudo usermod -aG systemd-journal pi` |
 | "AI tools can read … not control its devices" | An owner hasn't turned on **AI tools can control devices** in this project |

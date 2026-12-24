@@ -5713,7 +5713,7 @@ dependencies = [
 
 [[package]]
 name = "usefloor"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5792,7 +5792,7 @@ dependencies = [
 
 [[package]]
 name = "usefloor-macros"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "proc-macro2",
  "quote",
