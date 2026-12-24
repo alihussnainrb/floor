@@ -3460,8 +3460,28 @@ export interface AuthRole {
   name: string
   description: string
   permissions: string[]
+  /** People who have it, in any organization. */
   members: number
   orgs: number
+}
+
+/** What a change gave one role and took from it, and how many held it then. */
+export interface AuthRoleDiff {
+  role: string
+  gained: string[]
+  lost: string[]
+  people: number
+}
+
+export interface AuthRoleChange {
+  id: string
+  at: string
+  actor: string
+  roles: AuthRoleDiff[]
+  /** The permission it deleted, or brought back. */
+  permission: string | null
+  undo_of: string | null
+  undone: boolean
 }
 
 export interface AuthPermission {
@@ -3526,6 +3546,16 @@ export interface AuthUser {
   unsafe_metadata?: Record<string, unknown>
   /** In the list of users: the organizations they belong to, with their role in each. */
   orgs?: { id: string; slug: string; name: string; role: string }[]
+}
+
+/** Which users a list has: all of what's set must match. */
+export interface AuthUserFilter {
+  status?: string
+  q?: string
+  /** The project role they have. */
+  role?: string
+  /** A role they have in some organization. */
+  org_role?: string
 }
 
 export interface AuthUsers {
@@ -3607,8 +3637,8 @@ const authBase = (slug: string) => `/v1/projects/${enc(slug)}/auth`
 export const authApi = {
   settings: (slug: string) => request<AuthSettings>('GET', `${authBase(slug)}/settings`),
   putSettings: (slug: string, body: AuthSettings) => request<AuthSettings>('PUT', `${authBase(slug)}/settings`, body),
-  users: (slug: string, o: { status?: string; q?: string; before?: string } = {}) =>
-    request<AuthUsers>('GET', `${authBase(slug)}/users${qs({ status: o.status, q: o.q, before: o.before })}`),
+  users: (slug: string, o: AuthUserFilter & { before?: string } = {}) =>
+    request<AuthUsers>('GET', `${authBase(slug)}/users${qs({ status: o.status, q: o.q, role: o.role, org_role: o.org_role, before: o.before })}`),
   createUser: (slug: string, body: CreateAuthUser) => request<CreatedAuthUser>('POST', `${authBase(slug)}/users`, body),
   updateUser: (slug: string, id: string, body: UpdateAuthUser) =>
     request<AuthUser>('PATCH', `${authBase(slug)}/users/${enc(id)}`, body),
@@ -3654,7 +3684,14 @@ export const authApi = {
   createRole: (slug: string, body: SaveAuthRole) => request<AuthRole>('POST', `${authBase(slug)}/roles`, body),
   updateRole: (slug: string, key: string, body: SaveAuthRole) =>
     request<AuthRole>('PATCH', `${authBase(slug)}/roles/${enc(key)}`, body),
-  deleteRole: (slug: string, key: string) => request<void>('DELETE', `${authBase(slug)}/roles/${enc(key)}`),
+  roleChanges: (slug: string) => request<AuthRoleChange[]>('GET', `${authBase(slug)}/role-changes`),
+  undoRoleChange: (slug: string, id: string) => request<AuthRoles>('POST', `${authBase(slug)}/role-changes/${enc(id)}/undo`),
+  /** `moveTo`: the role its members and open invitations get. */
+  deleteRole: (slug: string, key: string, moveTo?: string) =>
+    request<void>('DELETE', `${authBase(slug)}/roles/${enc(key)}${qs({ move_to: moveTo })}`),
+  /** Saves what several roles may do as one change; null when nothing changed. */
+  saveRolePermissions: (slug: string, roles: Record<string, string[]>) =>
+    request<AuthRoleChange | null>('POST', `${authBase(slug)}/role-changes`, { roles }),
   createPermission: (slug: string, body: { key: string; name?: string; description?: string }) =>
     request<AuthPermission>('POST', `${authBase(slug)}/permissions`, body),
   deletePermission: (slug: string, key: string) => request<void>('DELETE', `${authBase(slug)}/permissions/${enc(key)}`),

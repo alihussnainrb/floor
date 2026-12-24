@@ -7,13 +7,13 @@ use std::collections::BTreeMap;
 use floor::api::{
     AuthDomainEnrollment, AuthInvitationStatus, AuthMember, AuthMemberUser, AuthMembership,
     AuthOrg, AuthOrgDomain, AuthOrgInvitation, AuthOrgSettings, AuthOrgStats, AuthOrgSummary,
-    AuthOrgs, AuthPermission, AuthRole, AuthRoleCount, AuthRoles, CreateAuthOrg,
-    CreateAuthPermission, SaveAuthRole, UpdateAuthMember, UpdateAuthOrg,
+    AuthOrgs, AuthPermission, AuthRole, AuthRoleChange, AuthRoleCount, AuthRoleDiff, AuthRoles,
+    CreateAuthOrg, CreateAuthPermission, SaveAuthRole, UpdateAuthMember, UpdateAuthOrg,
 };
 use floor_core::{Error, Result};
 use serde_json::Value;
 use sqlx::types::Json;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -269,7 +269,7 @@ pub async fn roles(db: &PgPool, project: Uuid, settings: &AuthOrgSettings) -> Re
     ensure(db, project).await?;
     let rows: Vec<(String, String, String, i64, i64)> = sqlx::query_as(
         "SELECT r.key, r.name, r.description,
-                (SELECT count(*) FROM auth.memberships m WHERE m.project_id = r.project_id AND m.role = r.key),
+                (SELECT count(DISTINCT m.user_id) FROM auth.memberships m WHERE m.project_id = r.project_id AND m.role = r.key),
                 (SELECT count(DISTINCT m.org_id) FROM auth.memberships m WHERE m.project_id = r.project_id AND m.role = r.key)
            FROM auth.roles r WHERE r.project_id = $1 ORDER BY r.created_at, r.key",
     )
@@ -328,6 +328,7 @@ pub async fn save_role(
     r: SaveAuthRole,
     create: bool,
     settings: &AuthOrgSettings,
+    actor: &str,
 ) -> Result<AuthRole> {
     ensure(db, project).await?;
     let key = role_key(key)?;
@@ -384,44 +385,10 @@ pub async fn save_role(
         }
     }
     if let Some(perms) = r.permissions {
-        let mut perms: Vec<String> = perms.iter().map(|p| p.trim().to_lowercase()).collect();
-        perms.sort();
-        perms.dedup();
-        let known: Vec<String> = sqlx::query_scalar(
-            "SELECT key FROM auth.permissions WHERE project_id = $1 AND key = ANY($2)",
-        )
-        .bind(project)
-        .bind(&perms)
-        .fetch_all(&mut *tx)
-        .await?;
-        if let Some(missing) = perms.iter().find(|p| !known.contains(p)) {
-            return Err(Error::invalid(format!(
-                "{missing:?} isn't one of the project's permissions"
-            )));
-        }
-        if key == settings.creator_role
-            && let Some(need) = CREATOR_NEEDS
-                .iter()
-                .find(|n| !perms.iter().any(|p| p == *n))
-        {
-            return Err(Error::invalid(format!(
-                "{key} is the creator role, so it keeps {need}"
-            )));
-        }
-        sqlx::query("DELETE FROM auth.role_permissions WHERE project_id = $1 AND role = $2")
-            .bind(project)
-            .bind(&key)
-            .execute(&mut *tx)
-            .await?;
-        for p in &perms {
-            sqlx::query(
-                "INSERT INTO auth.role_permissions (project_id, role, permission) VALUES ($1, $2, $3)",
-            )
-            .bind(project)
-            .bind(&key)
-            .bind(p)
-            .execute(&mut *tx)
-            .await?;
+        let diff = set_permissions(&mut tx, project, &key, perms, settings).await?;
+        // A new role changes nothing for anyone.
+        if !create {
+            record(&mut tx, project, actor, vec![diff], None, None).await?;
         }
     }
     tx.commit().await?;
@@ -431,6 +398,268 @@ pub async fn save_role(
         .into_iter()
         .find(|r| r.key == key)
         .ok_or_else(|| Error::not_found("no such role"))
+}
+
+/// Makes `perms` what `role` may do, and says what that gave and took. The caller has locked the
+/// role's row.
+async fn set_permissions(
+    tx: &mut PgConnection,
+    project: Uuid,
+    role: &str,
+    perms: Vec<String>,
+    settings: &AuthOrgSettings,
+) -> Result<AuthRoleDiff> {
+    let mut perms: Vec<String> = perms.iter().map(|p| p.trim().to_lowercase()).collect();
+    perms.sort();
+    perms.dedup();
+    let known: Vec<String> = sqlx::query_scalar(
+        "SELECT key FROM auth.permissions WHERE project_id = $1 AND key = ANY($2)",
+    )
+    .bind(project)
+    .bind(&perms)
+    .fetch_all(&mut *tx)
+    .await?;
+    if let Some(missing) = perms.iter().find(|p| !known.contains(p)) {
+        return Err(Error::invalid(format!(
+            "{missing:?} isn't one of the project's permissions"
+        )));
+    }
+    if role == settings.creator_role
+        && let Some(need) = CREATOR_NEEDS
+            .iter()
+            .find(|n| !perms.iter().any(|p| p == *n))
+    {
+        return Err(Error::invalid(format!(
+            "{role} is the creator role, so it keeps {need}"
+        )));
+    }
+    let before: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM auth.role_permissions WHERE project_id = $1 AND role = $2
+         RETURNING permission",
+    )
+    .bind(project)
+    .bind(role)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO auth.role_permissions (project_id, role, permission)
+         SELECT $1, $2, unnest($3::text[])",
+    )
+    .bind(project)
+    .bind(role)
+    .bind(&perms)
+    .execute(&mut *tx)
+    .await?;
+    let not_in = |a: &[String], b: &[String]| {
+        let mut v: Vec<String> = a.iter().filter(|p| !b.contains(p)).cloned().collect();
+        v.sort();
+        v
+    };
+    Ok(AuthRoleDiff {
+        role: role.to_owned(),
+        gained: not_in(&perms, &before),
+        lost: not_in(&before, &perms),
+        people: holders(tx, project, role).await?,
+    })
+}
+
+/// Saves what several roles may do as one change, all or nothing. `None` when nothing changed.
+pub async fn save_permissions(
+    db: &PgPool,
+    project: Uuid,
+    roles: BTreeMap<String, Vec<String>>,
+    settings: &AuthOrgSettings,
+    actor: &str,
+) -> Result<Option<AuthRoleChange>> {
+    ensure(db, project).await?;
+    let mut tx = db.begin().await?;
+    let mut diffs = Vec::new();
+    // In the roles' order, so two saves at once wait for each other instead of deadlocking.
+    for (role, perms) in roles {
+        let there: Option<String> = sqlx::query_scalar(
+            "SELECT key FROM auth.roles WHERE project_id = $1 AND key = $2 FOR UPDATE",
+        )
+        .bind(project)
+        .bind(&role)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if there.is_none() {
+            return Err(Error::not_found(format!("no role {role:?}")));
+        }
+        diffs.push(set_permissions(&mut tx, project, &role, perms, settings).await?);
+    }
+    let id = record(&mut tx, project, actor, diffs, None, None).await?;
+    tx.commit().await?;
+    match id {
+        Some(id) => Ok(role_changes(db, project)
+            .await?
+            .into_iter()
+            .find(|c| c.id == id)),
+        None => Ok(None),
+    }
+}
+
+/// How many members hold `role`, across organizations.
+async fn holders(tx: &mut PgConnection, project: Uuid, role: &str) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(DISTINCT user_id) FROM auth.memberships WHERE project_id = $1 AND role = $2",
+    )
+    .bind(project)
+    .bind(role)
+    .fetch_one(tx)
+    .await?)
+}
+
+/// Keeps what a change gave and took; nothing (`None`) when it did neither.
+async fn record(
+    tx: &mut PgConnection,
+    project: Uuid,
+    actor: &str,
+    mut roles: Vec<AuthRoleDiff>,
+    permission: Option<&AuthPermission>,
+    undo_of: Option<Uuid>,
+) -> Result<Option<Uuid>> {
+    roles.retain(|d| !d.gained.is_empty() || !d.lost.is_empty());
+    if roles.is_empty() && permission.is_none() && undo_of.is_none() {
+        return Ok(None);
+    }
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO auth.role_changes (id, project_id, actor, roles, permission, undo_of)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(id)
+    .bind(project)
+    .bind(actor)
+    .bind(sqlx::types::Json(roles))
+    .bind(permission.map(sqlx::types::Json))
+    .bind(undo_of)
+    .execute(tx)
+    .await?;
+    Ok(Some(id))
+}
+
+type ChangeRow = (
+    Uuid,
+    OffsetDateTime,
+    String,
+    sqlx::types::Json<Vec<AuthRoleDiff>>,
+    Option<sqlx::types::Json<AuthPermission>>,
+    Option<Uuid>,
+    bool,
+);
+
+/// The latest 200 changes to what roles may do, newest first.
+pub async fn role_changes(db: &PgPool, project: Uuid) -> Result<Vec<AuthRoleChange>> {
+    let rows: Vec<ChangeRow> = sqlx::query_as(
+        "SELECT id, at, actor, roles, permission, undo_of, undone_at IS NOT NULL
+           FROM auth.role_changes WHERE project_id = $1 ORDER BY at DESC, id DESC LIMIT 200",
+    )
+    .bind(project)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, at, actor, roles, permission, undo_of, undone)| AuthRoleChange {
+                id,
+                at,
+                actor,
+                roles: roles.0,
+                permission: permission.map(|p| p.0.key),
+                undo_of,
+                undone,
+            },
+        )
+        .collect())
+}
+
+/// Takes a change back: each role gets what it lost and loses what it gained, and keeps what
+/// changed since. A permission it deleted is made again.
+pub async fn undo_role_change(
+    db: &PgPool,
+    project: Uuid,
+    id: Uuid,
+    settings: &AuthOrgSettings,
+    actor: &str,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let row: Option<ChangeRow> = sqlx::query_as(
+        "SELECT id, at, actor, roles, permission, undo_of, undone_at IS NOT NULL
+           FROM auth.role_changes WHERE project_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(project)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((_, _, _, roles, permission, undo_of, undone)) = row else {
+        return Err(Error::not_found("no such change"));
+    };
+    if undone {
+        return Err(Error::conflict("this change is undone already"));
+    }
+    if undo_of.is_some() && permission.is_some() {
+        return Err(Error::conflict(
+            "to take this back, delete the permission again",
+        ));
+    }
+    if let Some(p) = &permission {
+        sqlx::query(
+            "INSERT INTO auth.permissions (project_id, key, name, description)
+             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        )
+        .bind(project)
+        .bind(&p.key)
+        .bind(&p.name)
+        .bind(&p.description)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let mut diffs = Vec::new();
+    for d in &roles.0 {
+        let there: Option<String> = sqlx::query_scalar(
+            "SELECT key FROM auth.roles WHERE project_id = $1 AND key = $2 FOR UPDATE",
+        )
+        .bind(project)
+        .bind(&d.role)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if there.is_none() {
+            // Nobody holds a deleted role: the others still get theirs back.
+            if roles.0.len() > 1 {
+                continue;
+            }
+            return Err(Error::conflict(format!(
+                "the role {} has been deleted since",
+                d.role
+            )));
+        }
+        let mut perms: Vec<String> = sqlx::query_scalar(
+            "SELECT permission FROM auth.role_permissions WHERE project_id = $1 AND role = $2",
+        )
+        .bind(project)
+        .bind(&d.role)
+        .fetch_all(&mut *tx)
+        .await?;
+        perms.retain(|p| !d.gained.contains(p));
+        perms.extend(d.lost.iter().cloned());
+        diffs.push(set_permissions(&mut tx, project, &d.role, perms, settings).await?);
+    }
+    sqlx::query("UPDATE auth.role_changes SET undone_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    record(
+        &mut tx,
+        project,
+        actor,
+        diffs,
+        permission.as_ref().map(|p| &p.0),
+        Some(id),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 fn title(key: &str) -> String {
@@ -447,11 +676,13 @@ fn title(key: &str) -> String {
     words.join(" ")
 }
 
-/// Deletes a role nobody holds that isn't the creator or default role.
+/// Deletes a role that isn't the creator or default role. Its members and open invitations get
+/// `move_to`; without one, a role members hold stays.
 pub async fn delete_role(
     db: &PgPool,
     project: Uuid,
     key: &str,
+    move_to: Option<&str>,
     settings: &AuthOrgSettings,
 ) -> Result<()> {
     if key == settings.creator_role || key == settings.default_role {
@@ -464,12 +695,56 @@ pub async fn delete_role(
             }
         )));
     }
+    let mut tx = db.begin().await?;
+    if let Some(to) = move_to {
+        if to == key {
+            return Err(Error::invalid("move its people to a different role"));
+        }
+        check_role(db, project, to).await?;
+        // Someone in each organization can still manage its members afterwards.
+        let stuck: Vec<String> = sqlx::query_scalar(
+            "SELECT o.name FROM auth.orgs o
+              WHERE o.project_id = $1
+                AND EXISTS (SELECT 1 FROM auth.memberships m
+                             WHERE m.org_id = o.id AND m.role = $2)
+                AND EXISTS (SELECT 1 FROM auth.role_permissions rp
+                             WHERE rp.project_id = $1 AND rp.role = $2 AND rp.permission = $4)
+                AND NOT EXISTS (SELECT 1 FROM auth.memberships m
+                                  JOIN auth.role_permissions rp
+                                    ON rp.project_id = $1 AND rp.permission = $4
+                                   AND rp.role = CASE WHEN m.role = $2 THEN $3 ELSE m.role END
+                                 WHERE m.org_id = o.id)
+              ORDER BY o.name LIMIT 3",
+        )
+        .bind(project)
+        .bind(key)
+        .bind(to)
+        .bind(MANAGE_MEMBERS)
+        .fetch_all(&mut *tx)
+        .await?;
+        if !stuck.is_empty() {
+            return Err(Error::conflict(format!(
+                "nobody could manage members in {} then: choose a role that can",
+                stuck.join(", ")
+            )));
+        }
+        for table in ["memberships", "org_invitations"] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE auth.{table} SET role = $3 WHERE project_id = $1 AND role = $2"
+            )))
+            .bind(project)
+            .bind(key)
+            .bind(to)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
     let held: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM auth.memberships WHERE project_id = $1 AND role = $2",
     )
     .bind(project)
     .bind(key)
-    .fetch_one(db)
+    .fetch_one(&mut *tx)
     .await?;
     if held > 0 {
         return Err(Error::conflict(format!(
@@ -481,11 +756,12 @@ pub async fn delete_role(
     let done = sqlx::query("DELETE FROM auth.roles WHERE project_id = $1 AND key = $2")
         .bind(project)
         .bind(key)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
     if done.rows_affected() == 0 {
         return Err(Error::not_found(format!("no role {key:?}")));
     }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -522,18 +798,53 @@ pub async fn create_permission(
 }
 
 /// Removes a permission the project made, from every role too.
-pub async fn delete_permission(db: &PgPool, project: Uuid, key: &str) -> Result<()> {
+pub async fn delete_permission(db: &PgPool, project: Uuid, key: &str, actor: &str) -> Result<()> {
     if key.starts_with("sys:") {
         return Err(Error::invalid("Floor's own permissions stay"));
     }
-    let done = sqlx::query("DELETE FROM auth.permissions WHERE project_id = $1 AND key = $2")
+    let mut tx = db.begin().await?;
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT name, description FROM auth.permissions WHERE project_id = $1 AND key = $2
+            FOR UPDATE",
+    )
+    .bind(project)
+    .bind(key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((name, description)) = row else {
+        return Err(Error::not_found(format!("no permission {key:?}")));
+    };
+    let had: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM auth.role_permissions WHERE project_id = $1 AND permission = $2
+         RETURNING role",
+    )
+    .bind(project)
+    .bind(key)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM auth.permissions WHERE project_id = $1 AND key = $2")
         .bind(project)
         .bind(key)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    if done.rows_affected() == 0 {
-        return Err(Error::not_found(format!("no permission {key:?}")));
+    let mut diffs = Vec::new();
+    for role in had {
+        diffs.push(AuthRoleDiff {
+            people: holders(&mut tx, project, &role).await?,
+            role,
+            gained: vec![],
+            lost: vec![key.to_owned()],
+        });
     }
+    diffs.sort_by(|a, b| a.role.cmp(&b.role));
+    let gone = AuthPermission {
+        key: key.to_owned(),
+        name,
+        description,
+        system: false,
+    };
+    record(&mut tx, project, actor, diffs, Some(&gone), None).await?;
+    tx.commit().await?;
     Ok(())
 }
 

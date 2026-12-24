@@ -107,6 +107,14 @@ start) and `feature:action` permissions, and gives each role a set. Floor's own 
 | `sys:domains:read` | See its domains |
 | `sys:domains:manage` | Add, verify and remove domains |
 
+**Changes to what a role may do** are kept (`auth.role_changes`): who, when, what each role gained
+and lost, and how many people held it. `GET …/auth/role-changes` lists them, and
+`POST …/auth/role-changes/{id}/undo` takes one back, keeping what came after it; a deleted
+permission is made again for the roles that had it. The console asks before it saves, naming who
+loses what. A Floor backend reads what the caller's organization role allows from Floor, not from
+the token, so a change or an undo reaches it within a minute. The browser, and a server that checks
+tokens itself, see it with the next token.
+
 The last member who can manage members can't lose that role or leave (409); an operator can.
 The project-wide `role` stays as it was, beside the organization roles.
 
@@ -170,7 +178,7 @@ Under `/v1/projects/{slug}/auth/…`, for operators:
 | Call | Does |
 |---|---|
 | `GET/PUT settings` | The project's Auth settings |
-| `GET users` | A page of users, filtered by `status` and searched with `q` |
+| `GET users` | A page of users, searched with `q` and filtered by `status`, `role` (the project's own) and `org_role` (in some organization) |
 | `POST users` | Makes a user: with a password, or invited by link (`send_invite`) |
 | `GET/PATCH/DELETE users/{id}` | One user. Disabling them, or setting a password, ends their sessions |
 | `POST users/{id}/sessions/end` | Ends that user's sessions |
@@ -183,7 +191,8 @@ Under `/v1/projects/{slug}/auth/…`, for operators:
 | `GET/POST orgs/{org}/members`, `PATCH/DELETE …/{user}` | Members (with the other organizations each is in), adding a user, roles, metadata |
 | `GET/POST orgs/{org}/invitations`, `DELETE …/{id}` | Invitations (`?all=true` for every status); the answer carries the link |
 | `GET/POST orgs/{org}/domains`, `PATCH/DELETE …/{id}` | Domains, which an operator may mark verified |
-| `GET/POST roles`, `PATCH/DELETE roles/{key}` | Roles and their permissions; the creator and default roles, and roles people hold, can't be deleted |
+| `GET/POST roles`, `PATCH/DELETE roles/{key}` | Roles and their permissions. The creator and default roles can't be deleted; a role people hold only with `?move_to={role}`, which they and open invitations then get |
+| `GET/POST role-changes`, `POST role-changes/{id}/undo` | What changed in what roles may do; a POST saves several roles (`{ "roles": { "guard": ["gates:open"] } }`) as one change |
 | `POST permissions`, `DELETE permissions/{key}` | The project's `feature:action` permissions |
 | `GET users/{id}/memberships` | A person's organizations |
 
