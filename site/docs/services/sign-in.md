@@ -44,7 +44,7 @@ Every method is off until the project turns it on, in the console under the proj
 
 **Auth › Keys and URLs** shows what the app needs:
 
-- **The Auth URL,** `https://app.usefloor.dev/auth/v1/sac`. A product's own hostname answers the same paths too (`https://sac.example.com/auth/v1/sac/…`), so a dashboard deployed on Floor signs in on its own origin.
+- **The Auth URL,** `https://sac.floor.example/auth/v1/sac`: your project's own address, whether or not anything is deployed there. (`sac.floor.example` stands for it here. A project without one shows Floor's address, `https://app.usefloor.dev`, which works for every project.) A site on your own hostname answers the same paths too (`https://sac.example.com/auth/v1/sac/…`), so a dashboard deployed on Floor signs in on its own origin.
 - **The publishable key,** `pk_sac_…`. It is safe in a browser or a phone app: it names the project and opens nothing by itself. Rolling it stops the old one at once.
 - **Redirect URLs:** where links in emails (confirm, reset, invite, magic link) may send people back to. A URL ending in `*` allows anything under it. Anything else is refused. They must be https, except `http://localhost` and `127.0.0.1` for development, or an app's own scheme (`myapp://`).
 
@@ -121,6 +121,8 @@ See [`cx.grant`](/docs/reference/cx#cxgrant). If the app has many customers, **o
 ### Organizations, roles and permissions
 
 This is for apps with many customers; skip it if one organization uses yours. Turn organizations on in **Auth › Roles and permissions** by choosing "Many customers" (or in **Auth › Organizations**), and call them what your product does (organization, team, workspace or company). People can belong to many, with one role in each. In **Auth › Roles and permissions** the project defines its roles (`admin` and `member` to start) and `feature:action` permissions such as `gates:open`, and gives each role a set. Floor's own `sys:…` permissions decide who may invite, change roles, rename the organization or verify its domains.
+
+A change in the console reaches your backend within a minute, without a deploy. So the console shows who loses what before it saves, and keeps each change in the **Changes** tab, where you can undo it.
 
 From the app:
 

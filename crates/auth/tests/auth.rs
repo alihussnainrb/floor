@@ -1269,6 +1269,56 @@ async fn a_sign_up_that_cannot_send_its_link_makes_nothing(db: PgPool) {
     assert_eq!(users, 0);
 }
 
+/// Apps are told the project's own address once it has one on Floor's domain, and tokens name
+/// Floor as their issuer whatever address they came from.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_auth_url_is_at_the_projects_own_address(db: PgPool) {
+    let t = setup(db.clone()).await;
+    let domain =
+        floor_core::ProjectsDomain::new("apps.test", Some("floor.test"), None, false).unwrap();
+    let url = async |scheme: &str| {
+        let s = t.state.clone().with_projects_domain(domain.clone(), scheme);
+        let app = floor_auth::admin::operator_router(s).layer(Extension(Principal::AdminToken));
+        let req = Request::builder()
+            .uri("/projects/sac/auth/keys")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let keys: Value = serde_json::from_slice(&body).unwrap();
+        keys["auth_url"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(url("https").await, "http://floor.test/auth/v1/sac");
+    // Looking up its key set the project up for sign-in, so Floor gives it an address.
+    let given = floor_core::addresses::give(&db, &domain).await.unwrap();
+    assert_eq!(given, ["sac.apps.test"]);
+    assert_eq!(url("https").await, "https://sac.apps.test/auth/v1/sac");
+    assert_eq!(url("http").await, "http://sac.apps.test/auth/v1/sac");
+}
+
+/// Asking for sign-in at a project that never set it up doesn't set it up: strangers could have
+/// Floor ask for a certificate for every project.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_strangers_call_sets_nothing_up(db: PgPool) {
+    let t = setup(db.clone()).await;
+    sqlx::query("INSERT INTO core.projects (id, slug, name) VALUES ($1, 'web', 'Web')")
+        .bind(Uuid::now_v7())
+        .execute(&db)
+        .await
+        .unwrap();
+    for key in [true, false] {
+        let (status, e) = t
+            .call(Method::GET, "/auth/v1/web/settings", key, None, Value::Null)
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{e}");
+    }
+    let set_up: Vec<String> = sqlx::query_scalar("SELECT slug FROM core.addressed_projects")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(set_up, ["sac"]);
+}
+
 /// A role the project's users hold, or that new sign-ups get, stays on the project's list: their
 /// tokens would go on carrying it.
 #[sqlx::test(migrator = "MIGRATOR")]

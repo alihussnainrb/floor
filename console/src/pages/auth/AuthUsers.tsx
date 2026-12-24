@@ -1,6 +1,6 @@
 import { EllipsisIcon, UserPlusIcon, UsersIcon } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CopyBlock } from '@/components/CopyBlock'
@@ -35,6 +35,7 @@ import {
   useCreateAuthUser,
   useDeleteAuthUser,
   useEndAuthSessions,
+  useAuthSettings,
   useProjectRoles,
   useSendAuthReset,
   useUpdateAuthUser,
@@ -230,11 +231,22 @@ export function AuthUsers() {
   const slug = project?.slug ?? ''
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('')
-  const users = useAuthUserPages(slug, { q, status })
+  // `?role=org:guard`: people with a role in some organization; `app:guard`, with the project's own.
+  const [params, setParams] = useSearchParams()
+  const withRole = params.get('role') ?? ''
+  const [kind, roleKey] = [withRole.slice(0, 3), withRole.slice(4)]
+  const users = useAuthUserPages(slug, { q, status, role: kind === 'app' ? roleKey : undefined, org_role: kind === 'org' ? roleKey : undefined })
   const list = (users.data?.pages ?? []).flatMap((p) => p.users)
   const found = users.data?.pages[0]?.total
   const orgRoles = useAuthRoles(slug)
   const roleName = (key: string) => orgRoles.data?.roles.find((r) => r.key === key)?.name ?? key
+  const appRoles = useProjectRoles(slug)
+  const orgsOn = useAuthSettings(slug).data?.orgs.on
+  const roleOptions = [
+    { value: '', label: 'Every role' },
+    ...(orgsOn ? (orgRoles.data?.roles ?? []).map((r) => ({ value: `org:${r.key}`, label: r.name })) : []),
+    ...(appRoles.data ?? []).map((r) => ({ value: `app:${r.role}`, label: orgsOn ? `${r.role} (app-wide)` : r.role })),
+  ]
   const stats = useAuthStats(slug)
   const update = useUpdateAuthUser(slug)
   const del = useDeleteAuthUser(slug)
@@ -246,7 +258,7 @@ export function AuthUsers() {
   const orgCount = useAuthOrgStats(slug).data?.orgs
   if (loading || !project) return <PageSkeleton />
 
-  const none = users.isSuccess && list.length === 0 && !q && !status
+  const none = users.isSuccess && list.length === 0 && !q && !status && !withRole
   const n = (v?: number) => (v == null ? '—' : v.toLocaleString('en-GB'))
   const run = async (label: string, p: Promise<unknown>) => {
     try {
@@ -329,6 +341,15 @@ export function AuthUsers() {
                 ]}
                 pill
               />
+              {roleOptions.length > 1 ? (
+                <Select
+                  aria-label="Role"
+                  value={withRole}
+                  onValueChange={(v) => setParams(v ? { role: v } : {}, { replace: true })}
+                  options={roleOptions}
+                  pill
+                />
+              ) : null}
               <span className="ml-auto text-[13.5px] text-muted-foreground tabular-nums">
                 {found === undefined ? '' : `${found.toLocaleString('en-GB')} ${found === 1 ? 'person' : 'people'}`}
               </span>

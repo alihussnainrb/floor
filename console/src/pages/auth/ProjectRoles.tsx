@@ -1,161 +1,368 @@
-import { BookOpenIcon, XIcon } from 'lucide-react'
+import { EllipsisIcon, FileCodeIcon, PencilIcon, PlusIcon, Trash2Icon, UserPlusIcon, UsersIcon } from 'lucide-react'
 import type * as React from 'react'
 import { useState } from 'react'
+import { Link, useNavigate } from 'react-router'
 
 import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailSection } from '@/components/layout/Rail'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Field, Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
 import { SkeletonRows } from '@/components/ui/skeleton'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { type AuthSettings, errorMessage, type Project, type RoleInUse } from '@/lib/api'
+import type { AuthSettings, Project, RoleInUse } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useProjectRoles, usePutAuthSettings, useSetRoleDefs } from '@/lib/queries'
-import { cn } from '@/lib/utils'
+import { useAuthUsers, useProjectRoles, usePutAuthSettings, useSetRoleDefs } from '@/lib/queries'
+import { cn, plural } from '@/lib/utils'
+
+import { PersonChip } from './orgs-shared'
+import { people } from './orgs-words'
+import { FormError, IconChip, RailCode } from './role-parts'
 
 const roleOk = (r: string) => /^[a-z][a-z0-9_-]{0,31}$/.test(r)
-const people = (n: number) => `${n.toLocaleString('en-GB')} ${n === 1 ? 'person' : 'people'}`
+const defs = (roles: RoleInUse[]) => roles.map(({ role, description }) => ({ role, description }))
 
-/** The project's own roles: a person holds one, in the whole app. Removing one that people hold asks which they get instead. */
-export function ProjectRolesCard({ project, title, about }: { project: Project; title: string; about: string }) {
-  const saved = useProjectRoles(project.slug)
-  const set = useSetRoleDefs(project.slug)
-  const [draft, setDraft] = useState<RoleInUse[] | null>(null)
-  const [moves, setMoves] = useState<Record<string, string>>({})
+/** The project's own roles: a person holds one, in the whole app. With `about`, the toolbar says it instead of searching. */
+export function ProjectRolesCard({
+  project,
+  settings,
+  about,
+  adding: asked,
+  onAdding,
+}: {
+  project: Project
+  settings: AuthSettings
+  about?: string
+  /** Whether the new role's form is open, when the page's own button opens it. */
+  adding?: boolean
+  onAdding?: (on: boolean) => void
+}) {
+  const slug = project.slug
+  const saved = useProjectRoles(slug)
+  const navigate = useNavigate()
+  const [q, setQ] = useState('')
+  const [open, setOpen] = useState(false)
+  const adding = asked ?? open
+  const setAdding = onAdding ?? setOpen
+  const [editing, setEditing] = useState<RoleInUse | null>(null)
+  const [removing, setRemoving] = useState<RoleInUse | null>(null)
+  const roles = saved.data ?? []
+  const w = q.trim().toLowerCase()
+  const shown = roles.filter((r) => !w || r.role.includes(w) || r.description.toLowerCase().includes(w))
+  return (
+    <>
+      <Card className="gap-0 overflow-hidden p-0">
+        <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-3">
+          {about ? (
+            <span className="min-w-0 flex-[1_1_220px] text-[13.5px] text-muted-foreground">{about}</span>
+          ) : (
+            <SearchInput aria-label="Search roles" placeholder="Search roles" value={q} onChange={(e) => setQ(e.target.value)} />
+          )}
+          {about ? (
+            <Button variant="secondary" size="sm" onClick={() => setAdding(true)} disabled={!saved.data || adding}>
+              <PlusIcon className="size-3.5" aria-hidden="true" />
+              Add role
+            </Button>
+          ) : saved.data ? (
+            <span className="ml-auto text-[13.5px] text-muted-foreground tabular-nums">
+              {plural(roles.length, 'role')} · {people(roles.reduce((n, r) => n + r.users, 0))}
+            </span>
+          ) : null}
+        </div>
+        {adding && saved.data ? <AddRole slug={slug} roles={roles} onClose={() => setAdding(false)} /> : null}
+        {saved.isLoadingError ? (
+          <LoadError error={saved.error} what="the roles" />
+        ) : !saved.data ? (
+          <SkeletonRows rows={4} />
+        ) : roles.length === 0 ? (
+          adding ? null : (
+            <NoneYet title="No roles yet" onAdd={() => setAdding(true)} />
+          )
+        ) : shown.length === 0 ? (
+          <p className="m-0 px-4 py-4 text-[14px] text-subtle">No role matches.</p>
+        ) : (
+          <Table stack="lines" stackBelow={560} className="text-[14px]">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Role</TableHead>
+                <TableHead>What it&apos;s for</TableHead>
+                <TableHead>
+                  <span className="sr-only">Who gets it</span>
+                </TableHead>
+                <TableHead className="text-right">People</TableHead>
+                <TableHead>
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {shown.map((r) => {
+                const signup = settings.signup_role === r.role
+                return (
+                  <TableRow key={r.role}>
+                    <TableCell className="py-3.5 font-mono text-[13.5px] whitespace-nowrap text-heading">{r.role}</TableCell>
+                    <TableCell data-line className="text-muted-foreground">
+                      {r.description}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">{signup ? <Badge>New sign-ups</Badge> : null}</TableCell>
+                    <TableCell data-suffix={r.users === 1 ? 'person' : 'people'} className="text-right tabular-nums">
+                      {r.users.toLocaleString('en-GB')}
+                    </TableCell>
+                    <TableCell data-actions className="w-14 py-1.5 text-right">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon" aria-label={`Actions for ${r.role}`}>
+                            <EllipsisIcon aria-hidden="true" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-[260px]">
+                          <DropdownMenuItem onSelect={() => setEditing(r)}>
+                            <PencilIcon aria-hidden="true" />
+                            Edit what it&apos;s for
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => void navigate(paths.authUsersWith(slug, 'app', r.role))}>
+                            <UsersIcon aria-hidden="true" />
+                            See who has it
+                          </DropdownMenuItem>
+                          {signup ? (
+                            <DropdownMenuItem onSelect={() => void navigate(paths.authSignups(slug))}>
+                              <UserPlusIcon aria-hidden="true" />
+                              Open Sign-ups
+                            </DropdownMenuItem>
+                          ) : null}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem tone="danger" disabled={signup} onSelect={() => setRemoving(r)}>
+                            <Trash2Icon aria-hidden="true" />
+                            Remove {r.role}
+                          </DropdownMenuItem>
+                          {signup ? (
+                            <p className="m-0 px-2.5 pb-2 pl-[34px] text-[12.5px] text-muted-foreground">New sign-ups get it. Choose another role in Sign-ups first.</p>
+                          ) : null}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        )}
+        {roles.length === 1 && !about && !adding ? (
+          <div className="border-t border-divider">
+            <NoneYet
+              title={
+                <>
+                  Everyone has <code className="font-mono">{roles[0].role}</code> so far
+                </>
+              }
+              onAdd={() => setAdding(true)}
+            />
+          </div>
+        ) : null}
+      </Card>
+      {editing ? <EditRole slug={slug} role={editing} roles={roles} onClose={() => setEditing(null)} /> : null}
+      {removing ? <RemoveRole slug={slug} role={removing} roles={roles} onClose={() => setRemoving(null)} /> : null}
+    </>
+  )
+}
+
+function NoneYet({ title, onAdd }: { title: React.ReactNode; onAdd: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+      <h2 className="m-0 text-[15px] font-medium text-heading">{title}</h2>
+      <p className="m-0 max-w-[380px] text-muted-foreground">
+        Add a role like <code className="font-mono text-[13px]">admin</code> or <code className="font-mono text-[13px]">guard</code>, then say in permissions.rs what it may do.
+      </p>
+      <Button className="mt-2" onClick={onAdd}>
+        <PlusIcon className="size-4" aria-hidden="true" />
+        Add role
+      </Button>
+    </div>
+  )
+}
+
+function AddRole({ slug, roles, onClose }: { slug: string; roles: RoleInUse[]; onClose: () => void }) {
+  const set = useSetRoleDefs(slug)
   const [name, setName] = useState('')
-  const [nameError, setNameError] = useState<string | null>(null)
-
-  const before = saved.data ?? []
-  const roles = draft ?? before
-  const removed = before.filter((s) => !roles.some((r) => r.role === s.role))
-  const toMove = removed.filter((r) => r.users > 0)
-  const undecided = toMove.some((r) => !roles.some((x) => x.role === moves[r.role]))
-  const edit = (next: RoleInUse[]) => {
-    setDraft(next)
-    set.reset()
-  }
-  const discard = () => {
-    setDraft(null)
-    setMoves({})
-    set.reset()
-  }
-
+  const [description, setDescription] = useState('')
+  const [error, setError] = useState<string | null>(null)
   function add(e: React.FormEvent) {
     e.preventDefault()
     const role = name.trim().toLowerCase()
-    if (!roleOk(role)) return setNameError("Lowercase letters, digits, '_' and '-', starting with a letter.")
-    if (roles.some((r) => r.role === role)) return setNameError('That role is here already.')
-    // Taken off and put back before saving: its people never left it.
-    edit([...roles, before.find((r) => r.role === role) ?? { role, description: '', users: 0 }])
-    setName('')
-    setNameError(null)
-  }
-
-  async function save() {
-    if (!draft) return
-    const replace = Object.fromEntries(toMove.map((r) => [r.role, moves[r.role]]))
-    const ok = await set.mutateAsync({ roles: draft.map(({ role, description }) => ({ role, description })), replace }).then(
-      () => true,
-      () => false,
+    if (!roleOk(role)) return setError("Lowercase letters, digits, '_' and '-', starting with a letter.")
+    if (roles.some((r) => r.role === role)) return setError('That role is here already.')
+    setError(null)
+    void set.mutateAsync({ roles: [...defs(roles), { role, description: description.trim() }] }).then(
+      () => {
+        toast.success(`${role} is added`)
+        onClose()
+      },
+      () => undefined,
     )
-    if (!ok) return
-    discard()
-    toast.success('Roles are saved')
   }
-
   return (
-    <Card className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-divider px-5 py-3.5">
-        <div className="flex min-w-0 flex-[1_1_260px] flex-col gap-0.5">
-          <h2 className="m-0 text-[15px] font-medium text-heading">{title}</h2>
-          <span className="text-[13px] text-muted-foreground">{about}</span>
-        </div>
-        {draft ? (
-          <div className="flex gap-2">
-            <Button variant="secondary" size="sm" onClick={discard}>
-              Discard
-            </Button>
-            <Button size="sm" onClick={() => void save()} disabled={set.isPending || undecided}>
-              {set.isPending ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-        ) : null}
+    <form onSubmit={add} className="flex flex-col gap-3 border-b border-divider bg-inner px-4 py-4">
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <Field label="Role, as your code names it" htmlFor="pr-name">
+          <Input id="pr-name" autoFocus className="font-mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="visitor_desk" autoComplete="off" maxLength={32} required />
+        </Field>
+        <Field label="What it's for" htmlFor="pr-desc">
+          <Input id="pr-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Books visits at reception" autoComplete="off" />
+        </Field>
       </div>
-      {saved.isPending ? (
-        <SkeletonRows rows={3} />
-      ) : saved.isLoadingError ? (
-        <LoadError error={saved.error} what="the roles" />
-      ) : (
-        <>
-          {roles.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-[14px] text-muted-foreground">None yet. Add the roles your app understands, such as admin, guard or resident.</p>
-          ) : (
-            <ul className="m-0 flex list-none flex-col p-0">
-              {roles.map((r, i) => (
-                <li key={r.role} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-divider px-5 py-2.5">
-                  <span className="w-28 shrink-0 truncate font-mono text-[13px] text-heading" title={r.role}>
-                    {r.role}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {error ? (
+          <p className="m-0 mr-auto text-[13.5px] text-destructive" role="alert">
+            {error}
+          </p>
+        ) : set.error ? (
+          <span className="mr-auto">
+            <FormError error={set.error} />
+          </span>
+        ) : (
+          <span className="mr-auto text-[13px] text-muted-foreground">Lower case, digits, _ and -. It goes in tokens as it is.</span>
+        )}
+        <Button variant="ghost" size="sm" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" disabled={set.isPending || !name.trim()}>
+          Add role
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function EditRole({ slug, role, roles, onClose }: { slug: string; role: RoleInUse; roles: RoleInUse[]; onClose: () => void }) {
+  const set = useSetRoleDefs(slug)
+  const [description, setDescription] = useState(role.description)
+  return (
+    <Dialog open onOpenChange={(o) => (o ? null : onClose())}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            Edit <span className="font-mono">{role.role}</span>
+          </DialogTitle>
+          <DialogDescription>Its name stays: tokens and your code use it.</DialogDescription>
+        </DialogHeader>
+        <form
+          id="pr-edit"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void set
+              .mutateAsync({ roles: defs(roles).map((r) => (r.role === role.role ? { ...r, description: description.trim() } : r)) })
+              .then(onClose, () => undefined)
+          }}
+        >
+          <Field label="What it's for" htmlFor="pr-e-desc">
+            <Input id="pr-e-desc" value={description} onChange={(e) => setDescription(e.target.value)} />
+          </Field>
+        </form>
+        <FormError error={set.error} />
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="pr-edit" disabled={set.isPending}>
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Removes a role, once the people who have it are given another. */
+function RemoveRole({ slug, role, roles, onClose }: { slug: string; role: RoleInUse; roles: RoleInUse[]; onClose: () => void }) {
+  const set = useSetRoleDefs(slug)
+  const held = role.users > 0
+  const users = useAuthUsers(slug, { role: role.role }, held)
+  const [to, setTo] = useState('')
+  const some = (users.data?.users ?? []).slice(0, 4)
+  const more = role.users - some.length
+  const others = roles.filter((r) => r.role !== role.role)
+  return (
+    <Dialog open onOpenChange={(o) => (o ? null : onClose())}>
+      <DialogContent className="max-w-[540px]" data-agent-confirm={`Remove ${role.role}?`}>
+        <DialogHeader>
+          <DialogTitle>
+            Remove <span className="font-mono">{role.role}</span>?
+          </DialogTitle>
+          <DialogDescription>
+            {!held
+              ? 'Nobody has it.'
+              : others.length === 0
+                ? `${people(role.users)} ${role.users === 1 ? 'has' : 'have'} it, and there's no other role to give them. Add one first.`
+                : `${people(role.users)} ${role.users === 1 ? 'has' : 'have'} it. Choose the role they get instead.`}
+          </DialogDescription>
+        </DialogHeader>
+        {some.length > 0 ? (
+          <ul className="m-0 flex list-none flex-col gap-3 rounded-xl border border-divider px-4 py-3.5">
+            {some.map((u) => {
+              const who = u.name || u.email || u.username || u.phone || 'Someone'
+              const contact = u.email || u.phone || u.username || ''
+              return (
+                <li key={u.id} className="flex items-center gap-3">
+                  <PersonChip name={who} />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-heading">{who}</span>
+                    {contact !== who ? <span className="truncate text-[13px] text-muted-foreground">{contact}</span> : null}
                   </span>
-                  <Input
-                    className="order-last min-w-0 flex-[1_1_100%] sm:order-none sm:flex-[1_1_200px]"
-                    aria-label={`What ${r.role} is for`}
-                    value={r.description}
-                    placeholder="What is this role for?"
-                    onChange={(e) => edit(roles.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))}
-                  />
-                  <span className="ml-auto w-[92px] shrink-0 text-right text-[13px] text-muted-foreground tabular-nums">{people(r.users)}</span>
-                  <Button variant="ghost" size="icon" aria-label={`Remove ${r.role}`} onClick={() => edit(roles.filter((_, j) => j !== i))}>
-                    <XIcon className="size-4" aria-hidden="true" />
-                  </Button>
                 </li>
-              ))}
-            </ul>
-          )}
-          {toMove.map((r) => (
-            <div key={r.role} className="flex flex-wrap items-center gap-3 border-b border-divider bg-active px-5 py-3">
-              <label htmlFor={`pr-move-${r.role}`} className="min-w-0 flex-[1_1_240px] text-[13.5px] text-ink">
-                {people(r.users)} {r.users === 1 ? 'holds' : 'hold'} <span className="font-mono text-[13px]">{r.role}</span>. Give them this role instead:
-              </label>
-              <div className="w-[180px]">
-                <Select
-                  id={`pr-move-${r.role}`}
-                  value={moves[r.role] ?? ''}
-                  onValueChange={(v) => setMoves({ ...moves, [r.role]: v })}
-                  options={[{ value: '', label: 'Choose a role' }, ...roles.map((x) => ({ value: x.role, label: x.role }))]}
-                />
-              </div>
-            </div>
-          ))}
-          <form onSubmit={add} className="flex flex-wrap items-start gap-2 px-5 py-3">
-            <Input
-              className="w-[180px] font-mono text-[13px]"
-              aria-label="New role"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="new_role"
-              autoComplete="off"
-              maxLength={32}
+              )
+            })}
+            {more > 0 ? <li className="text-[13px] text-muted-foreground">and {people(more)} more</li> : null}
+          </ul>
+        ) : null}
+        {held && others.length > 0 ? (
+          <Field label="Their new role" htmlFor="pr-r-to" hint="Each of them gets it with their next token.">
+            <Select
+              id="pr-r-to"
+              value={to}
+              onValueChange={setTo}
+              placeholder="Choose a role"
+              options={others.map((r) => ({ value: r.role, label: r.description ? `${r.role} · ${r.description}` : r.role }))}
             />
-            <Button type="submit" variant="secondary" disabled={!name.trim()}>
-              Add role
-            </Button>
-            {nameError ? (
-              <p className="m-0 w-full text-[13.5px] text-destructive" role="alert">
-                {nameError}
-              </p>
-            ) : null}
-          </form>
-          {set.error ? (
-            <p className="m-0 border-t border-divider px-5 py-3 text-[13.5px] text-destructive" role="alert">
-              {errorMessage(set.error)}
-            </p>
-          ) : null}
-        </>
-      )}
-    </Card>
+          </Field>
+        ) : null}
+        <div className="flex items-start gap-3 rounded-xl border border-divider bg-inner px-4 py-3.5 text-[13.5px] text-muted-foreground">
+          <IconChip>
+            <FileCodeIcon />
+          </IconChip>
+          <span>
+            If <code className="font-mono text-[13px]">permissions.rs</code> names <code className="font-mono text-[13px]">{role.role}</code>, nobody will match it any more. Take it out in your next deploy.
+          </span>
+        </div>
+        <FormError error={set.error} />
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            disabled={set.isPending || (held && !to)}
+            onClick={() =>
+              void set.mutateAsync({ roles: defs(others), replace: held ? { [role.role]: to } : undefined }).then(
+                () => {
+                  toast.success(`${role.role} is removed`, held ? `${people(role.users)} moved to ${to}.` : undefined)
+                  onClose()
+                },
+                () => undefined,
+              )
+            }
+          >
+            {held ? `Move ${people(role.users)} and remove` : 'Remove role'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -164,100 +371,139 @@ const WHO = [
   { many: true, title: 'Many customers', body: 'Each customer is an organization with its own members, and people have a role in each.' },
 ]
 
-/** Who uses the app: one organization, or many customers. It turns Auth's organizations on or off. */
-function WhoUsesIt({ project, settings }: { project: Project; settings: AuthSettings }) {
+/** Who uses the app: one organization, or many customers. It turns Auth's organizations on. */
+function WhoDialog({ project, settings, onClose }: { project: Project; settings: AuthSettings; onClose: () => void }) {
   const put = usePutAuthSettings(project.slug)
-  const choose = (many: boolean) => {
-    if (many === settings.orgs.on || put.isPending) return
-    void put.mutateAsync({ ...settings, orgs: { ...settings.orgs, on: many } }).then(
-      () => toast.success(many ? 'Organizations are on' : 'Organizations are off'),
-      (e: unknown) => toast.error('That didn’t work', errorMessage(e)),
-    )
-  }
+  const [many, setMany] = useState(settings.orgs.on)
   return (
-    <Card className="gap-0 overflow-hidden p-0">
-      <h2 id="pr-who" className="m-0 border-b border-divider px-5 py-3.5 text-[15px] font-medium text-heading">
-        Who uses {project.name}?
-      </h2>
-      <div role="radiogroup" aria-labelledby="pr-who" className="grid gap-2.5 px-5 py-4 sm:grid-cols-2">
-        {WHO.map((w) => {
-          const on = settings.orgs.on === w.many
-          return (
-            <button
-              key={w.title}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              disabled={put.isPending}
-              onClick={() => choose(w.many)}
-              className={cn(
-                'flex cursor-pointer items-start gap-3 rounded-xl border bg-transparent px-4 py-3.5 text-left',
-                on ? 'border-[color-mix(in_oklab,var(--primary)_55%,var(--border))] bg-accent' : 'border-border hover:bg-active',
-              )}
-            >
-              <span
-                aria-hidden="true"
-                className={cn('mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full border', on ? 'border-primary' : 'border-input')}
+    <Dialog open onOpenChange={(o) => (o ? null : onClose())}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle id="pr-who">Who uses {project.name}?</DialogTitle>
+          <DialogDescription>Nobody loses their role when you change it. You can change it back in the organization settings.</DialogDescription>
+        </DialogHeader>
+        <div role="radiogroup" aria-labelledby="pr-who" className="flex flex-col gap-2.5">
+          {WHO.map((w) => {
+            const on = many === w.many
+            return (
+              <label
+                key={w.title}
+                className={cn(
+                  'flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3.5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring',
+                  on ? 'border-[color-mix(in_oklab,var(--primary)_55%,var(--border))] bg-accent' : 'border-border hover:bg-active',
+                )}
               >
-                {on ? <span className="size-2 rounded-full bg-primary" /> : null}
-              </span>
-              <span className="flex flex-col gap-0.5">
-                <span className="text-[14.5px] font-medium text-heading">{w.title}</span>
-                <span className="text-[13.5px] text-muted-foreground">{w.body}</span>
-              </span>
-            </button>
-          )
-        })}
-      </div>
-    </Card>
+                <input type="radio" name="pr-who" className="sr-only" checked={on} onChange={() => setMany(w.many)} />
+                <span
+                  aria-hidden="true"
+                  className={cn('mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full border', on ? 'border-primary' : 'border-input')}
+                >
+                  {on ? <span className="size-2 rounded-full bg-primary" /> : null}
+                </span>
+                <span className="flex flex-col gap-0.5">
+                  <span className="text-[14.5px] font-medium text-heading">{w.title}</span>
+                  <span className="text-[13.5px] text-muted-foreground">{w.body}</span>
+                </span>
+              </label>
+            )
+          })}
+        </div>
+        <FormError error={put.error} />
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            disabled={put.isPending || many === settings.orgs.on}
+            onClick={() =>
+              void put.mutateAsync({ ...settings, orgs: { ...settings.orgs, on: many } }).then(
+                () => {
+                  toast.success(many ? 'Organizations are on' : 'Organizations are off')
+                  onClose()
+                },
+                () => undefined,
+              )
+            }
+          >
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 
-/** Auth › Roles and permissions for an app one organization uses: a role per person, and what each may do in the code. */
-export function SingleOrgRoles({ project, settings }: { project: Project; settings: AuthSettings }) {
-  const roles = useProjectRoles(project.slug)
+/** In a rail: where the code says what the project's own roles may do. */
+export function RoleCodeSection({ slug }: { slug: string }) {
+  const roles = useProjectRoles(slug)
   const [first = 'admin', second = 'guard'] = (roles.data ?? []).map((r) => (r.role.includes('-') ? `"${r.role}"` : r.role))
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Roles and permissions" description={`Each person who signs in to ${project.name} has one role. Your code says what each role may do.`} />
-      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
-        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
-          <WhoUsesIt project={project} settings={settings} />
-          <ProjectRolesCard project={project} title="Roles" about="A person's role is in their token. Changing it reaches them with their next one." />
-        </div>
-        <aside aria-label="About roles" className="rail">
-          <RailSection title="What each role may do">
-            <pre className="m-0 overflow-auto rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink">
-              {`// permissions.rs
+    <RailSection title="What each role may do">
+      <RailCode>{`// permissions.rs
 floor::permissions! {
   gates: {
     open: [${first}, ${second}],
   },
   vehicles: {
-    write: [${first}],
+    edit: [${first}, ${second}(own)],
   },
-}`}
-            </pre>
-            <p className="m-0 mt-2.5 text-[13px] text-faint">
-              It ships with your backend, so a change is tested and deployed like any other. Nothing on this page changes what a role may do.
+}`}</RailCode>
+      <p className="m-0 mt-2.5 text-[13px] text-muted-foreground">
+        Set in your code and shipped with each deploy, so a change is tested like any other. This page doesn&apos;t change it.{' '}
+        <a href="https://usefloor.dev/docs/build/realtime-and-permissions" target="_blank" rel="noreferrer">
+          Read more
+        </a>
+      </p>
+    </RailSection>
+  )
+}
+
+export function SignupRoleSection({ slug, settings }: { slug: string; settings: AuthSettings }) {
+  return (
+    <RailSection title="New sign-ups get" link={{ to: paths.authSignups(slug), label: 'Change in Sign-ups' }}>
+      <p className="m-0 text-heading">{settings.signup_role ? <code className="font-mono text-[13.5px]">{settings.signup_role}</code> : 'No role'}</p>
+    </RailSection>
+  )
+}
+
+/** Auth › Roles and permissions for an app one organization uses: a role per person, and what each may do in the code. */
+export function SingleOrgRoles({ project, settings }: { project: Project; settings: AuthSettings }) {
+  const slug = project.slug
+  const [adding, setAdding] = useState(false)
+  const [who, setWho] = useState(false)
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Roles and permissions"
+        description={`Each person who signs in to ${project.name} has one role. Your code says what each role may do.`}
+        actions={
+          <Button onClick={() => setAdding(true)} disabled={adding}>
+            <PlusIcon className="size-4" aria-hidden="true" />
+            Add role
+          </Button>
+        }
+      />
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+        <div className="min-w-0 flex-[999_1_560px]">
+          <ProjectRolesCard project={project} settings={settings} adding={adding} onAdding={setAdding} />
+        </div>
+        <aside aria-label="About roles" className="rail">
+          <RoleCodeSection slug={slug} />
+          <SignupRoleSection slug={slug} settings={settings} />
+          <RailSection title={`Who uses ${project.name}`}>
+            <p className="m-0 mb-2.5 text-[13px] text-muted-foreground">One organization. Each person has one role in the app.</p>
+            <Button variant="secondary" size="sm" className="w-full" onClick={() => setWho(true)}>
+              Change
+            </Button>
+          </RailSection>
+          <RailSection title="Who has which role" link={{ to: paths.authUsers(slug), label: 'Users' }}>
+            <p className="m-0 text-[13px] text-muted-foreground">
+              Give someone a role, or change it, in <Link to={paths.authUsers(slug)}>Users</Link>.
             </p>
-          </RailSection>
-          <RailSection title="Who has which role" link={{ to: paths.authUsers(project.slug), label: 'Users' }}>
-            <p className="m-0 text-muted-foreground">Give someone a role, or change it, in Users.</p>
-          </RailSection>
-          <RailSection title="Read more">
-            <a
-              className="flex items-center gap-2 text-ink no-underline hover:underline"
-              href="https://usefloor.dev/docs/build/realtime-and-permissions"
-              target="_blank"
-              rel="noreferrer"
-            >
-              <BookOpenIcon className="size-4 text-faint" aria-hidden="true" />
-              Permissions in the docs
-            </a>
           </RailSection>
         </aside>
       </div>
+      {who ? <WhoDialog project={project} settings={settings} onClose={() => setWho(false)} /> : null}
     </div>
   )
 }

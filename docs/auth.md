@@ -107,6 +107,14 @@ start) and `feature:action` permissions, and gives each role a set. Floor's own 
 | `sys:domains:read` | See its domains |
 | `sys:domains:manage` | Add, verify and remove domains |
 
+**Changes to what a role may do** are kept (`auth.role_changes`): who, when, what each role gained
+and lost, and how many people held it. `GET …/auth/role-changes` lists them, and
+`POST …/auth/role-changes/{id}/undo` takes one back, keeping what came after it; a deleted
+permission is made again for the roles that had it. The console asks before it saves, naming who
+loses what. A Floor backend reads what the caller's organization role allows from Floor, not from
+the token, so a change or an undo reaches it within a minute. The browser, and a server that checks
+tokens itself, see it with the next token.
+
 The last member who can manage members can't lose that role or leave (409); an operator can.
 The project-wide `role` stays as it was, beside the organization roles.
 
@@ -170,7 +178,7 @@ Under `/v1/projects/{slug}/auth/…`, for operators:
 | Call | Does |
 |---|---|
 | `GET/PUT settings` | The project's Auth settings |
-| `GET users` | A page of users, filtered by `status` and searched with `q` |
+| `GET users` | A page of users, searched with `q` and filtered by `status`, `role` (the project's own) and `org_role` (in some organization) |
 | `POST users` | Makes a user: with a password, or invited by link (`send_invite`) |
 | `GET/PATCH/DELETE users/{id}` | One user. Disabling them, or setting a password, ends their sessions |
 | `POST users/{id}/sessions/end` | Ends that user's sessions |
@@ -183,7 +191,8 @@ Under `/v1/projects/{slug}/auth/…`, for operators:
 | `GET/POST orgs/{org}/members`, `PATCH/DELETE …/{user}` | Members (with the other organizations each is in), adding a user, roles, metadata |
 | `GET/POST orgs/{org}/invitations`, `DELETE …/{id}` | Invitations (`?all=true` for every status); the answer carries the link |
 | `GET/POST orgs/{org}/domains`, `PATCH/DELETE …/{id}` | Domains, which an operator may mark verified |
-| `GET/POST roles`, `PATCH/DELETE roles/{key}` | Roles and their permissions; the creator and default roles, and roles people hold, can't be deleted |
+| `GET/POST roles`, `PATCH/DELETE roles/{key}` | Roles and their permissions. The creator and default roles can't be deleted; a role people hold only with `?move_to={role}`, which they and open invitations then get |
+| `GET/POST role-changes`, `POST role-changes/{id}/undo` | What changed in what roles may do; a POST saves several roles (`{ "roles": { "guard": ["gates:open"] } }`) as one change |
 | `POST permissions`, `DELETE permissions/{key}` | The project's `feature:action` permissions |
 | `GET users/{id}/memberships` | A person's organizations |
 
@@ -214,10 +223,23 @@ naming the same slug for anyone in one. Nobody in a moved organization can manag
 until an operator or the backend gives someone `admin`. `users.org` is kept but no longer read
 while organizations are on.
 
-## On the product's own hostname
+## At the project's own address
 
-A deployed site's hostname passes `/auth/v1/<its project>/…` to the auth API, so an app on
-`sac.example.com` signs in on its own origin. Another project's auth paths there are a 404.
+With `[deploys] projects_domain` set, Floor answers `/auth/v1/<project>/…` and the project's
+[live updates](realtime.md) at the project's address (`https://sac.floor-apps.example`), whatever
+is deployed there, or nothing ([gateway.md](gateway.md#project-addresses)). `GET
+/v1/projects/{slug}/auth/keys` and Auth › Keys and URLs give that address once the project has it.
+Another project's paths there are a 404.
+
+- **It starts when the project is set up for sign-in:** when it has a user, or someone in its team
+  has opened Auth › Keys and URLs. A call from an app never sets a project up.
+- **Floor's own address goes on answering,** so apps that have it built in need no change, and
+  nobody is signed out.
+- **Tokens name Floor as their issuer** (`server.public_url`) whichever address they came from.
+
+On the customer's own hostnames (`sac.example.com`) and previews, a deployed site passes the same
+paths on, so its app signs in on its own origin. An app deployed there that covers the path gets
+it instead.
 
 ## Not yet
 

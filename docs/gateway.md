@@ -55,7 +55,7 @@ floor gateway routes
 
 Every hostname with an enabled route gets its own certificate, issued as soon as the route
 exists and renewed 30 days before it expires. So does the
-[address of a project with devices](#project-addresses):
+[address of a project with devices or users](#project-addresses):
 
 - **Production**: Let's Encrypt through ACME HTTP-01. Let's Encrypt fetches
   `http://<hostname>/.well-known/acme-challenge/…` from the gateway, so the hostname's DNS must
@@ -164,8 +164,9 @@ device token ([mqtt.md](mqtt.md)).
 ## Project addresses
 
 With `[deploys] projects_domain` set ([deploys.md](deploys.md#project-addresses)), a project's
-devices use its own address for everything: `gate.floor-apps.example` on 443 and 8883. Floor
-answers these there itself, whatever the project deploys, each path exactly as written:
+devices use its own address for everything: `gate.floor-apps.example` on 443 and 8883. Its users
+sign in and follow live updates there too. Floor answers these there itself, whatever the project
+deploys, each path exactly as written:
 
 | Request | For |
 |---|---|
@@ -173,19 +174,24 @@ answers these there itself, whatever the project deploys, each path exactly as w
 | `POST /v1/devices/token` | [Device tokens](devices.md#3-get-a-device-token-every-hour) |
 | WebSocket at `/v1/connect/agent` | [Floor Connect](devices.md#floor-connect-a-shell-on-a-linux-device) |
 | WebSocket at `/mqtt` | MQTT over WebSocket |
+| `/auth/v1/gate`, and everything under it | [Its users' sign-in](auth.md#at-the-projects-own-address) |
+| `/v1/projects/gate/realtime/sse`, `…/ws` and `…/publish` | [Live updates](realtime.md) |
 
 Everything else there is the project's: another method, a page at `/mqtt`, `/v1/devices/other`.
 The list is `FLOORS` in `crates/core/src/addresses.rs`, and the gateway, floord and deploys all go
 by it.
 
-- **That project only.** Another project's device is refused at the address, on both ports.
+- **That project only.** Another project's device is refused at the address, on both ports. Paths
+  that name another project (`/auth/v1/lamp/token`) aren't Floor's there: a 404, unless an app of
+  the project's covers them.
 - **When it starts.** The address gets its certificate when the project gets its first device,
-  claim code, device type or enrollment group, with nothing deployed. Not earlier, because
+  claim code, device type or enrollment group, its first user, or when someone in its team first
+  opens Auth › Keys and URLs, with nothing deployed. Not earlier, because
   Let's Encrypt limits how many new certificates a domain gets in a week. Until then TLS to it
   fails. A project from before `projects_domain` was set gets its address within a minute of its
-  first device.
-- **When the domain changes.** Set another `projects_domain` and projects with devices get an
-  address there too; the old one keeps working for the devices that have it built in, for as long
+  first device or of being set up for sign-in.
+- **When the domain changes.** Set another `projects_domain` and these projects get an
+  address there too; the old one keeps working for the devices and apps that have it built in, for as long
   as its DNS record points here and it stays among the project's hostnames.
 - **Customers' own hostnames.** Floor answers the same requests there too, unless a route of the
   project covers the path: then the project's app gets them, as it always did.

@@ -87,6 +87,12 @@ export const paths = {
   authOrg: (slug: string, org: { id: string; slug: string }) =>
     `${p(slug)}/auth/orgs/${e(org.slug === 'settings' ? org.id : org.slug)}`,
   authRoles: (slug: string) => `${p(slug)}/auth/roles`,
+  authRole: (slug: string, role: string) => `${p(slug)}/auth/roles/org/${e(role)}`,
+  authAppRoles: (slug: string) => `${p(slug)}/auth/roles/app`,
+  authPermissions: (slug: string) => `${p(slug)}/auth/roles/permissions`,
+  authRoleChanges: (slug: string) => `${p(slug)}/auth/roles/changes`,
+  /** Users who have a role: `app` for the project's own, `org` for one in some organization. */
+  authUsersWith: (slug: string, kind: 'app' | 'org', role: string) => `${p(slug)}/auth?role=${kind}:${e(role)}`,
   providers: (slug: string) => `${p(slug)}/messages`,
   providerNew: (slug: string, channel?: string) => `${p(slug)}/messages/providers/new${channel ? `?channel=${e(channel)}` : ''}`,
   providerAdd: (slug: string, kind: string) => `${p(slug)}/messages/providers/new/${e(kind)}`,

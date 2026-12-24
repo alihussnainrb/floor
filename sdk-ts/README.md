@@ -79,12 +79,13 @@ if (event.type === 'device.offline') { /* … */ }
 
 Each product has its own users and draws its own sign-in pages; `createAuth` does the calls,
 keeps the session (in `localStorage`) and refreshes it. Only the methods the project turned
-on in the console (Auth › Sign-in methods) work: ask `settings()` and draw those.
+on in the console (Auth › Sign-in methods) work: ask `settings()` and draw those. The `url` is
+the project's own address: copy the whole call from Auth › Keys and URLs.
 
 ```ts
 import { createAuth } from '@usefloor/floor'
 
-const auth = createAuth({ url: 'https://app.usefloor.dev', project: 'sac', key: 'pk_sac_…' })
+const auth = createAuth({ url: 'https://sac.floor.example', project: 'sac', key: 'pk_sac_…' })
 const { methods } = await auth.settings()
 
 await auth.signInWithPassword({ email, password })        // or { username, password }
