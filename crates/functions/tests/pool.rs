@@ -75,10 +75,19 @@ async fn stand_in() {
         .route(
             "/work",
             get(|| async {
-                let since = Instant::now();
-                while since.elapsed() < Duration::from_millis(300) {
-                    std::hint::spin_loop();
-                }
+                // On a thread of its own, so that Floor's checks are answered meanwhile. By its
+                // processor time and not the clock: on a busy machine it gets less of it.
+                let work = tokio::task::spawn_blocking(|| {
+                    let used = || {
+                        let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+                        Duration::try_from(t).unwrap()
+                    };
+                    let until = used() + Duration::from_millis(300);
+                    while used() < until {
+                        std::hint::spin_loop();
+                    }
+                });
+                work.await.unwrap();
                 "done"
             }),
         )

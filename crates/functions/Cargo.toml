@@ -35,6 +35,7 @@ floor-jobs.workspace = true
 floor-mqtt.workspace = true
 floor-realtime.workspace = true
 rumqttc.workspace = true
+rustix = { workspace = true, features = ["time"] }
 sqlx.workspace = true
 tokio = { workspace = true, features = ["fs", "sync", "signal"] }
 
