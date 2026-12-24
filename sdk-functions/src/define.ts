@@ -175,16 +175,21 @@ export function isRouteDef(v: unknown): v is RouteDef {
 
 // --- permissions and channels ----------------------------------------------------------------
 
-/** A role, or roles that have it only inside a limit: `{ user: 'own', 'group-admin': ['own', 'group'] }`. */
+/**
+ * A role, an organization role (`'org:technician'`), or roles that have it only inside a limit:
+ * `{ user: 'own', 'group-admin': ['own', 'group'] }`.
+ */
 export type Grant = string | Record<string, string | string[]>
 
 /** `resource:action` and who may: `{ 'visits:read': ['admin', 'guard'] }`. */
 export type PermissionMap = Record<string, Grant[]>
 
+const ORG = 'org:'
 const LIMIT = /^[a-z][a-z0-9_-]{0,63}$/i
 
 /**
- * Which project roles may do what. A role can have a permission only on some records: `own` is
+ * Which roles may do what. `'org:technician'` is an organization role: a deploy to production
+ * gives those what it says here, and shows who gets and loses what. A project role can have a permission only on some records: `own` is
  * the caller's own (their user id), and any other limit is a function that gives the caller's
  * keys.
  *
@@ -218,14 +223,16 @@ export function permissions(map: PermissionMap, limits: Record<string, LimitKeys
   for (const [perm, who] of Object.entries(map)) {
     if (!/^[a-z0-9_.-]+:[a-z0-9_.*-]+$/i.test(perm)) throw new Error(`permission "${perm}" must be resource:action`)
     if (!Array.isArray(who)) throw new Error(`permission "${perm}": a list of roles`)
-    const g: Grants = { roles: [], limited: new Map() }
+    const g: Grants = { roles: [], limited: new Map(), orgRoles: [] }
     for (const w of who) {
       if (typeof w === 'string' && w) {
-        g.roles.push(w)
+        if (w.startsWith(ORG)) g.orgRoles.push(w.slice(ORG.length))
+        else g.roles.push(w)
         continue
       }
       if (!w || typeof w !== 'object' || Array.isArray(w)) throw new Error(`permission "${perm}": a role, or { role: limit }`)
       for (const [role, l] of Object.entries(w)) {
+        if (role.startsWith(ORG)) throw new Error(`permission "${perm}": ${role} is an organization role, which can't have a limit`)
         const names = Array.isArray(l) ? l : [l]
         if (names.length === 0) throw new Error(`permission "${perm}": say which limit ${role} has, or list it as a role`)
         for (const n of names) {

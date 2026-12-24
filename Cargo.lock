@@ -1517,6 +1517,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "flate2",
+ "floor-auth",
  "floor-core",
  "floor-data",
  "floor-engine",

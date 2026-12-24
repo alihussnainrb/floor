@@ -33,6 +33,7 @@ DELETE /v1/projects/{slug}/auth/permissions/{key}
 PUT /v1/projects/{slug}/auth/redirect-urls
 GET /v1/projects/{slug}/auth/role-changes  what changed in what organization roles may do
 POST /v1/projects/{slug}/auth/role-changes  {roles: {role: [permission]}}
+GET /v1/projects/{slug}/auth/role-changes/from-code  what would change if the app's code said it
 POST /v1/projects/{slug}/auth/role-changes/{id}/undo
 GET /v1/projects/{slug}/auth/roles
 POST /v1/projects/{slug}/auth/roles

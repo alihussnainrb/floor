@@ -124,6 +124,17 @@ This is for apps with many customers; skip it if one organization uses yours. Tu
 
 A change in the console reaches your backend within a minute, without a deploy. So the console shows who loses what before it saves, and keeps each change in the **Changes** tab, where you can undo it.
 
+Or let your code say it, beside the project's own roles. Mark an organization role with `org:`, in quotes:
+
+```rust
+// permissions.rs
+floor::permissions! {
+    gates: { open: [admin, "org:admin", "org:guard"] },
+}
+```
+
+From then on a deploy to production gives organization roles what the file says, and its log shows who gets and loses what: `organization role guard loses gates:open, 8 people`. The console shows those permissions but doesn't change them; you still make, rename and remove roles there. A rollback brings the earlier permissions back. If you had set permissions in the console that differ from the code, they stay until you choose the code. Update the `floor` command line first: it reads the file when it builds.
+
 From the app:
 
 ```ts

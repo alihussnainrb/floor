@@ -93,6 +93,7 @@ apps call them (`noun`: `organization`, `team`, `workspace` or `company`); the A
 | `default_role` | `member` | What invitations start with, and what people joining through a domain get |
 | `required` | off | Someone with no active organization gets `"pending": "choose_org"` in their token |
 | `domains` | on | Organizations may verify email domains |
+| `permissions_from` | unset | Who says what organization roles may do once the app's code names them: `code` or `console` (below) |
 
 **Roles and permissions.** The project defines its roles (up to 20; `admin` and `member` to
 start) and `feature:action` permissions, and gives each role a set. Floor's own permissions,
@@ -114,6 +115,28 @@ permission is made again for the roles that had it. The console asks before it s
 loses what. A Floor backend reads what the caller's organization role allows from Floor, not from
 the token, so a change or an undo reaches it within a minute. The browser, and a server that checks
 tokens itself, see it with the next token.
+
+**From the app's code.** `permissions.rs` and `permissions.ts` can name organization roles beside
+the project's own: `gates: { open: [admin, "org:guard"] }`, `'gates:open': ['admin', 'org:guard']`.
+The mark keeps an organization's `admin`, whom a customer chose, apart from the app's. The release
+that serves production then decides (`crates/auth/src/code.rs`):
+
+- As it goes live, each organization role gets the permissions the code gives it and loses the
+  others, as one recorded change that carries the release. A rollback does the same with the
+  earlier release's. Several targets that name roles add up.
+- The console and the API refuse to change those permissions (409). Floor's own `sys:` permissions,
+  and making, renaming and removing roles, stay there. A new role has what the code says from the
+  start.
+- A permission the code gives an organization role is `feature:action`, each word in lower-case
+  letters, digits, `-` and `_`. The deploy refuses another one. Organization roles can't have limits.
+- The first release that names one chooses `code`, unless the project had set permissions by hand
+  that differ: then it's `console`, and nothing changes until somebody chooses `code` in the
+  settings. `GET …/auth/role-changes/from-code` says first what that would change.
+- Code that stops naming them takes nothing away: the roles keep what they have, and the console
+  sets it again.
+
+`floor dev` doesn't change what organization roles may do; a deploy does. What each deploy shows is
+in [deploys.md](deploys.md#who-may-do-what).
 
 The last member who can manage members can't lose that role or leave (409); an operator can.
 The project-wide `role` stays as it was, beside the organization roles.
@@ -193,6 +216,7 @@ Under `/v1/projects/{slug}/auth/…`, for operators:
 | `GET/POST orgs/{org}/domains`, `PATCH/DELETE …/{id}` | Domains, which an operator may mark verified |
 | `GET/POST roles`, `PATCH/DELETE roles/{key}` | Roles and their permissions. The creator and default roles can't be deleted; a role people hold only with `?move_to={role}`, which they and open invitations then get |
 | `GET/POST role-changes`, `POST role-changes/{id}/undo` | What changed in what roles may do; a POST saves several roles (`{ "roles": { "guard": ["gates:open"] } }`) as one change |
+| `GET role-changes/from-code` | What each organization role would get and lose if the app's code decided |
 | `POST permissions`, `DELETE permissions/{key}` | The project's `feature:action` permissions |
 | `GET users/{id}/memberships` | A person's organizations |
 

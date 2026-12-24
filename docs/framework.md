@@ -373,6 +373,10 @@ the backend stops at start. `cx.can` is `false` for a limited role; `cx.limit("â
 which records. Channels and `#[ws(can)]` can't use one. The manifest has it as `limited`, and the
 client as `limitOf`.
 
+**Organization roles** go in quotes with a mark: `open: [admin, "org:guard"]`. A deploy to production
+gives them what this file says, and shows who gets and loses what ([auth.md](auth.md#organizations)).
+They can't have a limit. In the manifest they're `org_roles`.
+
 **Who may listen:** the backend declares its channels when it links, and Floor's realtime hub
 enforces them for signed-in users (operators, service tokens and backends hear everything):
 

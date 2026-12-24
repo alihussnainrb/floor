@@ -130,7 +130,8 @@ that hold it. Routes use it with `#[get(can = "visits:read")]`, and handlers wit
 
 `user(own)` gives a role the permission only on its own records, and `; group = groups_of` at the
 end says what another limit is: [Limits](/docs/build/realtime-and-permissions#limits-only-their-own-records).
-A role whose name isn't a Rust word goes in quotes (`"group-admin"`).
+A role whose name isn't a Rust word goes in quotes (`"group-admin"`). `"org:guard"` is an
+[organization role](/docs/services/sign-in#organizations-roles-and-permissions).
 
 Write it in `permissions.rs` at the crate root; the build step includes it. A `can` that names
 a permission this file doesn't define stops the backend when it starts, and fails its tests.

@@ -146,6 +146,16 @@ impl World {
         Self { db, dir, project }
     }
 
+    async fn create_database(&self, project: &str) {
+        let input = CreateDatabase {
+            extensions: vec![],
+            connection_limit: None,
+        };
+        floor_data::databases::create(&self.data(), project, input, "test")
+            .await
+            .unwrap();
+    }
+
     fn data(&self) -> DataState {
         let server = std::env::var("DATABASE_URL").expect("DATABASE_URL");
         DataState::new(
@@ -278,6 +288,9 @@ impl World {
         if let Some(m) = &r.manifest {
             write(".floor/manifest.json", &m.to_string());
         }
+        if let Some(p) = &r.permissions {
+            write(".floor/permissions.json", &p.to_string());
+        }
         for (name, sql) in &r.migrations {
             write(&format!("db/migrations/{name}.sql"), sql);
         }
@@ -292,7 +305,7 @@ impl World {
         part
     }
 
-    fn bundle(&self, r: &Release) -> Vec<u8> {
+    fn bundle(&self, project: &str, r: &Release) -> Vec<u8> {
         let part = self.part(r);
         let file = part.with_file_name("release.floor");
         let mut b = bundle::Builder::new();
@@ -311,8 +324,8 @@ impl World {
         .unwrap();
         let m = bundle::Manifest {
             format: bundle::FORMAT,
-            project: self.project.clone(),
-            release: bundle::release_name(&self.project, r.version),
+            project: project.into(),
+            release: bundle::release_name(project, r.version),
             version: r.version.into(),
             commit: "3f2c1ab".into(),
             branch: "main".into(),
@@ -334,6 +347,8 @@ struct Release {
     hostname: &'static str,
     /// Functions, or an app without one.
     manifest: Option<Value>,
+    /// What a Rust backend's build writes of its permissions.
+    permissions: Option<Value>,
     migrations: Vec<(&'static str, &'static str)>,
 }
 
@@ -349,6 +364,7 @@ fn app(version: &'static str) -> Release {
         mode: "serves",
         hostname: "gate.test/api",
         manifest: None,
+        permissions: None,
         migrations: vec![],
     }
 }
@@ -384,13 +400,18 @@ impl Floord {
 
     /// Ships a release; the deployment once it's over, with its log.
     async fn ship(&self, w: &World, r: &Release) -> Result<Value, String> {
-        let uri = format!("/projects/{}/bundles", w.project);
-        let (status, body) = self.api(Method::POST, &uri, Body::from(w.bundle(r))).await;
+        self.ship_to(w, &w.project, r).await
+    }
+
+    async fn ship_to(&self, w: &World, project: &str, r: &Release) -> Result<Value, String> {
+        let uri = format!("/projects/{project}/bundles");
+        let body = Body::from(w.bundle(project, r));
+        let (status, body) = self.api(Method::POST, &uri, body).await;
         if !status.is_success() {
             return Err(body["error"]["message"].as_str().unwrap().to_owned());
         }
         let id = body[0]["id"].as_str().unwrap();
-        let d = self.over(w, id).await;
+        let d = self.over(project, id).await;
         if d["status"] == "ready" {
             Ok(d)
         } else {
@@ -398,8 +419,8 @@ impl Floord {
         }
     }
 
-    async fn over(&self, w: &World, id: &str) -> Value {
-        let uri = format!("/projects/{}/deployments/{id}", w.project);
+    async fn over(&self, project: &str, id: &str) -> Value {
+        let uri = format!("/projects/{project}/deployments/{id}");
         for _ in 0..600 {
             let (_, d) = self.api(Method::GET, &uri, Body::empty()).await;
             if d["status"] != "deploying" && d["status"] != "pending" {
@@ -537,13 +558,7 @@ fn said(d: &Value, what: &str) -> bool {
 async fn an_app_becomes_functions_and_goes_back(db: PgPool) {
     let w = World::new(db).await;
     let f = w.floord().await;
-    let input = CreateDatabase {
-        extensions: vec![],
-        connection_limit: None,
-    };
-    floor_data::databases::create(&w.data(), &w.project, input, "test")
-        .await
-        .unwrap();
+    w.create_database(&w.project).await;
     let variable = format!("/projects/{}/deploy-variables/production/LANE", w.project);
     let set = |v: &str| {
         f.api(
@@ -709,5 +724,336 @@ async fn an_app_becomes_functions_and_goes_back(db: PgPool) {
     assert!(f.engine.functions().live(&w.project).is_none());
     assert_ne!(slow.await.unwrap().unwrap().status(), 200);
     assert_eq!(f.get("/api/version").await.0, 404);
+    f.end().await;
+}
+
+/// A release whose code says who may do what.
+fn who(version: &'static str, permissions: Value) -> Release {
+    let mut r = functions(version);
+    let m = r.manifest.as_mut().unwrap();
+    m["permissions"] = permissions;
+    m["routes"].as_array_mut().unwrap().push(json!({
+        "method": "POST", "path": "/api/gates/{lane}/open", "access": { "can": "gates:open" },
+    }));
+    r
+}
+
+/// What each organization role may do, without Floor's own permissions.
+async fn org_roles(db: &PgPool, project: Uuid) -> Value {
+    let settings = floor_auth::settings::get(db, project).await.unwrap().orgs;
+    let roles = floor_auth::code::with(db, project, &settings)
+        .await
+        .unwrap();
+    let own = |r: floor::api::AuthRole| {
+        let mut p = r.permissions;
+        p.retain(|p| !p.starts_with("sys:"));
+        (r.key, json!(p))
+    };
+    Value::Object(roles.roles.into_iter().map(own).collect())
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_deploy_gives_roles_what_its_code_says_and_shows_it(db: PgPool) {
+    use floor::api::{AuthOrgSettings, AuthPermissionsFrom, CreateAuthPermission, SaveAuthRole};
+    use floor_auth::{code, orgs, settings};
+
+    let w = World::new(db).await;
+    let f = w.floord().await;
+    w.create_database(&w.project).await;
+    let db = &w.db;
+    let project = floor_core::projects::id_for_slug(db, &w.project)
+        .await
+        .unwrap();
+    let on = AuthOrgSettings::default();
+    for (role, people) in [("admin", 1), ("guard", 2), ("user", 0)] {
+        sqlx::query("INSERT INTO identity.project_roles (project_id, role) VALUES ($1, $2)")
+            .bind(project)
+            .bind(role)
+            .execute(db)
+            .await
+            .unwrap();
+        for n in 0..people {
+            sqlx::query(
+                "INSERT INTO auth.users (id, project_id, email, name, role) VALUES ($1, $2, $3, $3, $4)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(project)
+            .bind(format!("{role}{n}@gate.test"))
+            .bind(role)
+            .execute(db)
+            .await
+            .unwrap();
+        }
+    }
+    let role = |key: &str, permissions: Option<Vec<String>>| SaveAuthRole {
+        key: key.into(),
+        permissions,
+        ..Default::default()
+    };
+    let make =
+        |key: &'static str| orgs::save_role(db, project, key, role(key, None), true, &on, "ali");
+    make("technician").await.unwrap();
+    // Set by hand, before the code said anything.
+    for key in ["gates:open", "gates:close"] {
+        let p = CreateAuthPermission {
+            key: key.into(),
+            ..Default::default()
+        };
+        orgs::create_permission(db, project, p, &on).await.unwrap();
+    }
+    let by_hand = |perms: &[&str]| {
+        let perms = perms.iter().map(|p| (*p).to_owned()).collect();
+        role("technician", Some(perms))
+    };
+    orgs::save_role(
+        db,
+        project,
+        "technician",
+        by_hand(&["gates:close"]),
+        false,
+        &on,
+        "ali",
+    )
+    .await
+    .unwrap();
+
+    // Code that names no organization role leaves them alone. Nothing to compare with yet.
+    let v1 = who(
+        "v1",
+        json!({ "gates:open": { "roles": ["admin", "guard"] } }),
+    );
+    let v1 = f.ship(&w, &v1).await.unwrap();
+    assert!(!said(&v1, "Permissions:"), "{v1}");
+    assert_eq!(
+        org_roles(db, project).await["technician"],
+        json!(["gates:close"])
+    );
+
+    // What people set in the console stays, until somebody chooses the code.
+    let names = json!({
+        "gates:open": {
+            "roles": ["admin"], "limited": { "gaurd": ["own"] },
+            "org_roles": ["technician", "driver"],
+        },
+        "gates:read": { "roles": [], "org_roles": ["technician", "member"] },
+    });
+    let v2 = f.ship(&w, &who("v2", names.clone())).await.unwrap();
+    assert!(said(&v2, "so they stay as they are"), "{v2}");
+    assert!(
+        said(&v2, "Permissions: guard loses gates:open, 2 people"),
+        "{v2}"
+    );
+    assert!(!said(&v2, "organization role technician loses"), "{v2}");
+    assert_eq!(v2["permissions"]["console"], true);
+    assert_eq!(
+        org_roles(db, project).await["technician"],
+        json!(["gates:close"])
+    );
+    let choose = async |from: Option<AuthPermissionsFrom>| {
+        let mut all = settings::get(db, project).await.unwrap();
+        all.orgs.permissions_from = from;
+        settings::put(db, project, all, "ali").await.unwrap().orgs
+    };
+    // A client that doesn't know the setting leaves it.
+    let console = choose(None).await;
+    assert_eq!(console.permissions_from, Some(AuthPermissionsFrom::Console));
+    let would = code::preview(db, project, &console, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(would.changes[1].lost, ["gates:close"]);
+    let on = choose(Some(AuthPermissionsFrom::Code)).await;
+    let v2 = f.ship(&w, &who("v2", names)).await.unwrap();
+    for line in [
+        "The code names the role \"gaurd\", which the project doesn't have. Did you mean \"guard\"?",
+        "The code names the organization role \"driver\", which the project doesn't have",
+    ] {
+        assert!(said(&v2, line), "{line} isn't in {v2}");
+    }
+    assert_eq!(
+        v2["permissions"]["unknown_org_roles"],
+        json!([{ "role": "driver", "permissions": ["gates:open"] }])
+    );
+    assert_eq!(
+        org_roles(db, project).await,
+        json!({ "admin": [], "member": ["gates:read"], "technician": ["gates:open", "gates:read"] })
+    );
+    let known = code::with(db, project, &on).await.unwrap();
+    let its = known.code.unwrap();
+    assert!(its.decides);
+    assert_eq!(its.permissions, ["gates:open", "gates:read"]);
+    assert_eq!(its.releases[0].target, "api");
+    assert_eq!(
+        known.checks.unwrap()["gates:open"],
+        ["POST /api/gates/{lane}/open"]
+    );
+    let change = &orgs::role_changes(db, project).await.unwrap()[0];
+    assert!(change.release.is_none(), "a person chose the code");
+
+    // The console can't change what it says, only Floor's own permissions and the roles.
+    let refused = |e: floor_core::Error| {
+        assert!(
+            e.to_string().contains("the app's code says who has gates:"),
+            "{e}"
+        );
+    };
+    let save = |r: SaveAuthRole| orgs::save_role(db, project, "technician", r, false, &on, "ali");
+    refused(save(by_hand(&["gates:close"])).await.unwrap_err());
+    save(by_hand(&["gates:open", "gates:read", "sys:members:read"]))
+        .await
+        .unwrap();
+    refused(
+        orgs::undo_role_change(db, project, change.id, &on, "ali")
+            .await
+            .unwrap_err(),
+    );
+    let p = CreateAuthPermission {
+        key: "gates:lock".into(),
+        ..Default::default()
+    };
+    refused(
+        orgs::create_permission(db, project, p, &on)
+            .await
+            .unwrap_err(),
+    );
+    // A role the code named before it was made has it from the start.
+    let driver = orgs::save_role(
+        db,
+        project,
+        "driver",
+        role("driver", None),
+        true,
+        &on,
+        "ali",
+    )
+    .await
+    .unwrap();
+    assert_eq!(driver.permissions, ["gates:open"]);
+
+    // Staging has roles of its own; its deploys also say what they'd do in production.
+    let staging = format!("{}-staging", w.project);
+    let new = floor::api::CreateEnvironment {
+        name: "staging".into(),
+        hostnames: None,
+    };
+    floor_core::projects::create_environment(db, &w.project, new, None)
+        .await
+        .unwrap();
+    w.create_database(&staging).await;
+    let next = json!({
+        "gates:open": { "roles": ["admin"], "limited": { "guard": ["own"] }, "org_roles": ["driver"] },
+    });
+    let mut r = who("v3", next.clone());
+    r.hostname = "staging.gate.test/api";
+    let d = f.ship_to(&w, &staging, &r).await.unwrap();
+    for line in [
+        "In production: guard would get gates:open (own), 2 people",
+        "In production: organization role technician would lose gates:open and gates:read",
+        "The code names the organization role \"driver\", which the project doesn't have",
+    ] {
+        assert!(said(&d, line), "{line} isn't in {d}");
+    }
+    assert!(!said(&d, "which production doesn't have"), "{d}");
+    assert_eq!(
+        d["permissions"]["production"]["org_roles"][1]["role"],
+        "technician"
+    );
+    assert_eq!(
+        org_roles(db, project).await["technician"],
+        json!(["gates:open", "gates:read"])
+    );
+    // It had nothing by hand, so there the code decided at once.
+    let id = floor_core::projects::id_for_slug(db, &staging)
+        .await
+        .unwrap();
+    let from = settings::get(db, id).await.unwrap().orgs.permissions_from;
+    assert_eq!(from, Some(AuthPermissionsFrom::Code));
+
+    // Two targets add up: this one is an app, whose build wrote the file.
+    let other = Release {
+        target: "reports",
+        hostname: "gate.test/reports",
+        permissions: Some(json!({
+            "permissions": { "reports:read": { "roles": ["admin"], "org_roles": ["member"] } },
+            "checks": [{ "what": "GET /api/reports", "can": "reports:read" }],
+        })),
+        ..app("r1")
+    };
+    f.ship(&w, &other).await.unwrap();
+    assert_eq!(
+        org_roles(db, project).await,
+        json!({
+            "admin": [], "driver": ["gates:open"], "member": ["gates:read", "reports:read"],
+            "technician": ["gates:open", "gates:read"],
+        })
+    );
+    let target = format!("/projects/{}/targets/reports", w.project);
+    assert!(
+        f.api(Method::DELETE, &target, Body::empty())
+            .await
+            .0
+            .is_success()
+    );
+    assert_eq!(
+        org_roles(db, project).await["member"],
+        json!(["gates:read"])
+    );
+
+    // With the console, a release changes nothing; back to the code, it does at once.
+    let console = choose(Some(AuthPermissionsFrom::Console)).await;
+    let hand = by_hand(&["gates:close"]);
+    orgs::save_role(db, project, "technician", hand, false, &console, "ali")
+        .await
+        .unwrap();
+    f.ship(&w, &who("v3", next)).await.unwrap();
+    assert_eq!(
+        org_roles(db, project).await["technician"],
+        json!(["gates:close"])
+    );
+    choose(Some(AuthPermissionsFrom::Code)).await;
+    assert_eq!(
+        org_roles(db, project).await,
+        json!({ "admin": [], "driver": ["gates:open"], "member": [], "technician": [] })
+    );
+
+    // A rollback brings back what the earlier release said.
+    f.back_to(&w, &v2).await;
+    let mut back = Value::Null;
+    for _ in 0..100 {
+        back = org_roles(db, project).await["technician"].clone();
+        if back != json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(back, json!(["gates:open", "gates:read"]));
+    let change = &orgs::role_changes(db, project).await.unwrap()[0];
+    let release = change.release.as_ref().unwrap();
+    assert_eq!(json!(release.deployment), v2["id"]);
+    assert_eq!(
+        (release.commit.as_str(), release.file.as_str()),
+        ("3f2c1ab", "permissions.rs")
+    );
+
+    // What Floor couldn't keep is refused before anything runs.
+    let bad = who(
+        "bad",
+        json!({ "gates.lane:open": { "roles": [], "org_roles": ["guard"] } }),
+    );
+    let why = f.ship(&w, &bad).await.unwrap_err();
+    assert!(why.contains("gates.lane:open"), "{why}");
+
+    // Code that names none any more takes nothing away.
+    let v4 = f.ship(&w, &who("v4", json!({}))).await.unwrap();
+    assert!(said(&v4, "names no organization roles any more"), "{v4}");
+    assert_eq!(
+        org_roles(db, project).await["technician"],
+        json!(["gates:open", "gates:read"])
+    );
+    for project in [&w.project, &staging] {
+        floor_data::databases::delete(&w.data(), project, "test")
+            .await
+            .unwrap();
+    }
     f.end().await;
 }

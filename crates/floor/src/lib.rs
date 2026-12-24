@@ -205,7 +205,8 @@ macro_rules! __channel_scope {
 /// }
 /// ```
 ///
-/// A role whose name isn't a Rust word goes in quotes. `own` is the caller's own user id; any
+/// A role whose name isn't a Rust word goes in quotes. `"org:technician"` is an organization role:
+/// a deploy to production gives those what it says here, and shows who gets and loses what. `own` is the caller's own user id; any
 /// other limit is an `async fn(Cx) -> Result<Vec<String>>` giving the keys the caller has.
 #[macro_export]
 macro_rules! permissions {
