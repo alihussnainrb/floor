@@ -15,9 +15,15 @@ use time::OffsetDateTime;
 /// Functions run for the project: each trigger delivered to its backend.
 pub const FUNCTION_CALLS: &str = "function_calls";
 /// Milliseconds its functions took, wall clock: from a trigger reaching the backend to its ack.
-/// Kept for insight, not billed: the bill's `function_cpu_ms` is CPU time, which comes from
-/// the functions runtime once functions run in the shared workerd pool.
+/// Kept for insight, not billed.
 pub const FUNCTION_WALL_MS: &str = "function_wall_ms";
+/// Milliseconds of processor time its functions' instances used, their start and their sandbox
+/// included. Only of functions: a linked backend runs on its own.
+pub const FUNCTION_CPU_MS: &str = "function_cpu_ms";
+/// The memory those instances used, times how long: MB-seconds. Kept for insight, not billed.
+pub const FUNCTION_MEMORY_MB_S: &str = "function_memory_mb_s";
+/// How often an instance was started for it. Kept for insight, not billed.
+pub const FUNCTION_STARTS: &str = "function_starts";
 /// Messages its devices sent over MQTT.
 pub const DEVICE_MESSAGES: &str = "device_messages";
 /// Messages sent to its apps' realtime subscribers.

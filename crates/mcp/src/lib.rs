@@ -873,7 +873,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "A project's functions (the code Floor starts on demand): the live version and its routes, how each event handler does, the latest events that weren't taken and why, the instances running now, and what the functions printed lately.",
+        description = "A project's functions (the code Floor starts on demand): the live version and its routes, how each event handler does, the latest events that weren't taken and why, the instances running now, the calls, starts, processor time and memory of each of the last 7 days, and what the functions printed lately.",
         annotations(
             title = "Get a project's functions",
             read_only_hint = true,

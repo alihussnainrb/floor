@@ -36,7 +36,7 @@ PR #19 is merged and live since 2026-12-24.
 | YAR-182 | gVisor sandboxes, on demand, idle stop | done in PR #19 (`crates/functions`, `deploy/server/install-functions.sh`) |
 | YAR-183 | Deploys: releases carry the manifest and migrations | done in PR #19 (`crates/deploys/src/functions.rs`) |
 | YAR-184 | CLI | done: `floor build` and `floor deploy`, `floor new --ts` and `--functions`, `floor dev` (`crates/engine/src/functions/dev.rs`, `crates/floor/src/bin/floor/dev_functions.rs`) |
-| YAR-185 | cgroup metering (blocks YAR-174) | not started |
+| YAR-185 | cgroup metering (blocks YAR-174) | done (`crates/functions/src/usage.rs`); billing it is YAR-174 |
 | YAR-186 | Console Functions page | needs a design pass |
 | YAR-187 | Move the gate example and Floor's backends | the gate example is done in PR #19; Floor's backends not started |
 
@@ -48,7 +48,7 @@ PR #19 is merged and live since 2026-12-24.
    `--floor-path <a checkout of Floor>`. The public docs say so: once both are out, take away the
    notes that `grep -rn "Not released yet\|Until version 0.7\|Until that's released" site/docs`
    finds, and `--floor-path` from step 1 of `site/docs/build/functions.md`.
-2. YAR-185 and YAR-186: metering, and the console's Functions page.
+2. YAR-186: the console's Functions page. YAR-174: bill function CPU, which is measured now.
 
 Smaller things seen on the way:
 

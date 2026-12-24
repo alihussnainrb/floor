@@ -153,6 +153,8 @@ Deploying from GitHub works as for [a backend](/docs/ship/deploy#4-deploy-from-g
 
 Ask your AI tool, once it's [connected over MCP](/docs/build/mcp): "How do the functions of `shop` do, and why did the last events fail?" Its `get_functions` tool reads the live version, each handler's counts, the latest failures, the instances running and what the functions printed.
 
+It also has what they used on each of the last 7 days: calls, starts, processor time (`cpu_ms`) and memory (`memory_mb_s`: 256 MB in use for a minute is 15,360). Processor time counts only while the code works, not while it waits for the database or an answer. Starting an instance and its sandbox count too.
+
 The same is at `GET /v1/projects/shop/functions` in Floor's API. What functions print isn't in `floor logs` or the console's Logs page yet.
 
 ## How events are delivered

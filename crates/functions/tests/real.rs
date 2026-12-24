@@ -570,6 +570,20 @@ async fn a_day_at_the_gate(db: PgPool, example: &str) {
         assert_eq!(got, want, "camera {lane}");
     }
 
+    // What that took is read from outside: from the unit's cgroup, or the processes.
+    let used = || {
+        let s = f.pool.status(&f.project);
+        s.iter()
+            .find_map(|i| Some((i.cpu_ms?, i.memory_used_mb?)))
+            .unwrap_or_default()
+    };
+    f.eventually("its use to be read", async || {
+        let (cpu_ms, memory_mb) = used();
+        cpu_ms >= 10 && (5..1024).contains(&memory_mb)
+    })
+    .await;
+    println!("used {} ms and {} MB", used().0, used().1);
+
     // Replaced while a plate comes in every few milliseconds: none is lost.
     let before: i64 = sqlx::query_scalar("select count(*) from visits")
         .fetch_one(&mine)

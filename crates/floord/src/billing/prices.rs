@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 /// The prices built into floord.
 pub const BUILT_IN: &str = include_str!("prices.toml");
 
-/// Meters floord counts today. A priced line whose meter isn't here shows as not counted yet
-/// (it costs nothing until it is).
+/// Meters that are billed. A priced line whose meter isn't here shows as not counted yet and
+/// costs nothing, whatever `billing.usage` has for it: function CPU is measured already
+/// (`floor_functions`), and starts to cost when it's added here.
 pub const COUNTED: [&str; 7] = [
     "function_calls",
     "device_messages",
@@ -98,7 +99,8 @@ impl Prices {
             .map(|l| {
                 let used = used.get(&l.meter).copied().unwrap_or(0);
                 let over = (used - l.included).max(0);
-                let cost = if paid {
+                let counted = COUNTED.contains(&l.meter.as_str());
+                let cost = if paid && counted {
                     cents(over as f64 / l.per as f64 * l.price)
                 } else {
                     0
@@ -112,7 +114,7 @@ impl Prices {
                     per: l.per,
                     unit: l.unit.clone(),
                     cost_cents: cost,
-                    counted: COUNTED.contains(&l.meter.as_str()),
+                    counted,
                 }
             })
             .collect();
@@ -227,6 +229,9 @@ mod tests {
         assert_eq!(line("device_messages"), 0);
         assert_eq!(b.usage_cents, 714);
         assert_eq!(b.total_cents, 1214);
+        // Measured, and not billed yet.
+        let cpu = HashMap::from([("function_cpu_ms".to_owned(), 900_000_000)]);
+        assert_eq!(p.bill(&cpu, true).usage_cents, 0);
         // Free pays nothing.
         assert_eq!(p.bill(&used, false).total_cents, 0);
     }

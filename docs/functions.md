@@ -156,6 +156,21 @@ in it: the function's system calls go to a kernel of its own, not to the server'
 
 How a server gets this is in [server.md](server.md#functions).
 
+### What it uses
+
+floord reads each instance's processor time and memory every 10 s, when it's told to stop and
+while it stops, and counts them for the project (`crates/functions/src/usage.rs`): `function_cpu_ms`
+and `function_memory_mb_s` in `billing.usage`, and `function_starts` for each start. On a server
+they come from the unit's cgroup, so gVisor and the start are included, and files that only stay
+cached aren't. Without systemd they come from `/proc`: the instance's process and those under it.
+
+An instance that's killed because it's stuck or its project is deleted, or that ends by itself where
+systemd doesn't know its total, loses at most what it used since the last reading. A start that
+fails isn't counted.
+
+`GET /v1/projects/{slug}/functions` has the last 7 days, and each instance's `cpu_ms` and
+`memory_used_mb` at the last reading.
+
 ## Requests from callers
 
 The gateway forwards `https://<project>.usefloor.dev/<path>` as it came, with `x-request-id`
