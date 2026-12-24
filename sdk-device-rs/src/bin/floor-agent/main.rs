@@ -10,6 +10,8 @@
 //! A device with a program of its own that uses this SDK doesn't need it, and can't run both:
 //! one device has one connection. Give that program a `ConnectPolicy` instead.
 
+mod screen;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -65,6 +67,18 @@ enum Cmd {
     /// Set this device up as root: writes the config, and starts floor-agent as a systemd
     /// service. Run again without options, from a newer download, to update the program.
     Install(Install),
+    /// Write a picture of this user's screen, as a JPEG.
+    Screenshot {
+        /// The most pixels its longer side gets. As it is without.
+        #[arg(long, default_value_t = 0)]
+        max_side: usize,
+        /// Write it here rather than to the output.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
+    /// Show this user's screen live, as a VNC server on the input and output (what Floor
+    /// Connect runs).
+    Screen,
 }
 
 #[derive(Args)]
@@ -125,12 +139,51 @@ async fn main() -> std::process::ExitCode {
     let done = match Cli::parse().command {
         Cmd::Run { config } => run(&config).await,
         Cmd::Install(args) => install(args),
+        Cmd::Screenshot { max_side, out } => screenshot(max_side, out.as_deref()),
+        Cmd::Screen => show().await,
     };
     if let Err(e) = done {
         eprintln!("floor-agent: {}", whole(e.as_ref()));
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
+}
+
+fn screenshot(max_side: usize, out: Option<&Path>) -> Result<(), Failed> {
+    use std::io::{IsTerminal, Write};
+
+    let mut stdout = std::io::stdout();
+    if out.is_none() && stdout.is_terminal() {
+        return Err("that's a picture: say where it goes with --out FILE".into());
+    }
+    let jpeg = screen::screenshot(max_side)?;
+    match out {
+        Some(p) => std::fs::write(p, jpeg).map_err(|e| format!("{}: {e}", p.display()))?,
+        None => stdout.write_all(&jpeg).and_then(|()| stdout.flush())?,
+    }
+    Ok(())
+}
+
+async fn show() -> Result<(), Failed> {
+    let hands = screen::Hands::default();
+    let mut stop = signal(SignalKind::terminate())?;
+    let showing = {
+        let hands = hands.clone();
+        tokio::task::spawn_blocking(move || {
+            screen::serve(std::io::stdin(), std::io::stdout(), screen::open()?, &hands)
+        })
+    };
+    let done = tokio::select! {
+        done = showing => done?,
+        () = asked_to_stop(&mut stop) => Ok(()),
+    };
+    // Reading the input can't be stopped, and leaving waits for it.
+    hands.let_go();
+    if let Err(e) = done {
+        eprintln!("floor-agent: {e}");
+        std::process::exit(1);
+    }
+    std::process::exit(0)
 }
 
 async fn run(path: &Path) -> Result<(), Failed> {
