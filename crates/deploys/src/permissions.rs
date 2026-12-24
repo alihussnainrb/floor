@@ -373,11 +373,13 @@ async fn compare(
     .fetch_all(&s.db)
     .await?;
     let mut named = by_role(&now.permissions);
-    let roles = before.map_or(vec![], |b| diff(&by_role(&b.permissions), &named, &users));
+    let mut roles = before.map_or(vec![], |b| diff(&by_role(&b.permissions), &named, &users));
     for r in now.checks.iter().flat_map(|c| &c.roles) {
         named.entry(r.clone()).or_default();
     }
     let has: Vec<&str> = users.iter().map(|(r, _)| r.as_str()).collect();
+    // Nobody can hold the ones the project doesn't have.
+    roles.retain(|d| has.contains(&d.role.as_str()));
     let unknown_roles = code::unknown(&named, &has);
 
     let has: Vec<String> = sqlx::query_scalar("SELECT key FROM auth.roles WHERE project_id = $1")
@@ -426,7 +428,7 @@ fn lines(c: &DeployPermissions, live: bool) -> Vec<(&'static str, String)> {
     for (kind, diffs) in [("", &c.roles), ("organization role ", org_roles)] {
         for d in diffs {
             let people = match d.people {
-                0 => "nobody has it".to_owned(),
+                0 => "held by nobody".to_owned(),
                 1 => "1 person".to_owned(),
                 n => format!("{n} people"),
             };
