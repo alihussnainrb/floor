@@ -60,11 +60,25 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The parts of the floor crate nothing in the workspace turns on: the CLI and the build step.
       - run: cargo clippy -p usefloor --all-targets --locked --features cli,build -- -D warnings
-      # The device SDK's Floor Connect agent.
-      - run: cargo clippy -p usefloor-device --all-targets --locked --features connect -- -D warnings
+      # The device SDK with Floor Connect, and floor-agent.
+      - run: cargo clippy -p usefloor-device --all-targets --locked --features agent -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo test -p usefloor --locked --features cli,build
-      - run: cargo test -p usefloor-device --lib --locked --features connect
+      - run: cargo test -p usefloor-device --lib --bins --locked --features agent
+
+  # The device SDK and floor-agent on ARM64, which a Raspberry Pi and a Jetson are.
+  device-arm64:
+    runs-on: ubuntu-24.04-arm
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p usefloor-device --lib --bins --locked --features agent
+      - run: deploy/package-device-sdks.sh dist agent
 
   c-sdk:
     runs-on: ubuntu-latest

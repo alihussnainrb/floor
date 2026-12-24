@@ -3,7 +3,7 @@ title: "AI tools (MCP)"
 description: "Connect Claude Code, Codex, Cursor, VS Code, OpenCode and other AI tools to your Floor over MCP: sign in with OAuth or a token, and know what the agent can do."
 ---
 
-Every Floor runs an [MCP](https://modelcontextprotocol.io) server at `/mcp` (Streamable HTTP), so an AI coding tool can work with your Floor directly: read your projects, deployments, logs, alerts, devices, releases and queues, search these docs, and - with a read-write token - change things the way you would in the console.
+Every Floor runs an [MCP](https://modelcontextprotocol.io) server at `/mcp` (Streamable HTTP), so an AI coding tool can work with your Floor directly: read your projects, deployments, logs, alerts, devices, releases and queues, search these docs, and - with a read-write token - change things the way you would in the console. On Linux devices with [Floor Connect](/docs/services/floor-connect) it can read the system's logs and check the device's health, and, once an owner allows it, run commands there.
 
 Your endpoint is your Floor's address plus `/mcp`: `https://app.usefloor.dev/mcp` on Floor's hosted service, `https://<your-floor>/mcp` on your own. `floor mcp config` prints the setup for each tool with your endpoint filled in.
 
@@ -19,7 +19,8 @@ Curated read tools:
 | `list_projects`, `get_project` | your projects, or one by slug |
 | `list_deployments`, `get_deployment` | deployments, and one with its events and build log |
 | `list_devices` | a project's devices, by text, state, organization or firmware, with counts by state and firmware |
-| `get_device` | one device: state, firmware, health, and the configuration it has and should have |
+| `get_device` | one device: state, firmware, health, the configuration it has and should have, and whether it answers Floor Connect |
+| `device_logs`, `device_diagnostics` | a Linux device's own system logs, and a health check run on it now |
 | `search_logs` | what your apps print, with each request and trigger |
 | `alerts` | what is firing and what resolved in the last 24 hours, by rule |
 | `list_releases` | firmware releases and how their rollouts go |
@@ -31,12 +32,23 @@ Curated read tools:
 
 If you run Floor yourself, a super user's token also gets `query_metrics` (PromQL over Floor's metrics) and `audit_log` (who changed what).
 
+Tools that control a Linux device, through [Floor Connect](/docs/services/floor-connect):
+
+| Tool | What it does |
+|---|---|
+| `device_exec` | runs one command, and answers its output, errors and exit code |
+| `device_read_file`, `device_write_file` | read or replace a text file |
+| `device_shell_open`, `device_shell`, `device_shell_close` | open a shell, type into it and read it, close it |
+
+These need two things: a connection that may **Look and change**, and an owner's yes. A team owner gives it for each project in the console, under **Settings › Sign-in and access › AI tools can control devices**. It's off until then, and only a person signed in to the console can turn it on: a token can't. Everything done on a device is listed on its page, with the AI tool and the person it acted for.
+
 Things worth asking once it's connected:
 
 - "Which gateways are offline, and which organization do they belong to?"
 - "Why did last night's deployment fail?"
 - "Show me every request that answered 500 in the last hour, and find the bug in this repository."
 - "How far is the 1.4.2 rollout, and why did it pause?"
+- "SL-GW-0142 keeps dropping off. Read its logs and tell me why."
 
 Two tools cover the rest: `list_api` finds the endpoint, and `call_api` calls it (method, `/v1/…` path, JSON body) - the same API as the console, in the same shape as the [handlers reference](/docs/reference/handlers).
 
@@ -168,3 +180,4 @@ Point it at your Floor's `/mcp` over Streamable HTTP, with OAuth (it will find t
 - Every request stands alone, so a restart of your Floor disconnects nobody.
 - `/mcp` checks the `Host` header against the issuer's host (and localhost), against DNS rebinding.
 - Answers longer than 100 kB are cut, and say so - ask for less with a `limit`.
+- Many AI tools give up on an answer after 60 seconds. A command on a device may take up to 300, so for long work ask for a shell instead.
