@@ -22,7 +22,7 @@ use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, USER_AGENT, WWW_AUTHENTICA
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use floor::api::ConnectFile;
+use floor::api::{ConnectFile, ConnectPicture};
 use floor_identity::IdentityState;
 use floor_identity::ai_tools::ThroughMcp;
 use floor_identity::auth::{self, Access, Principal};
@@ -59,9 +59,9 @@ changes things exactly like the console would, and is recorded in Floor's audit 
 name of the person who connected you. Prefer the specific tools. For anything else, list_api finds the endpoint in Floor's /v1 API and \
 call_api calls it. database_tables and run_sql read a project's own database. search_docs says how \
 something works and how to write code for Floor. On a Linux device that answers Floor Connect, \
-device_logs and device_diagnostics read its system's logs and a health check. device_exec, \
-device_read_file, device_write_file and the device_shell tools control it, once an owner of the \
-team has turned on \"AI tools can control devices\" for the project; when they answer that it's \
+device_logs and device_diagnostics read its system's logs and a health check. device_screenshot \
+shows you its screen, and device_exec, device_read_file, device_write_file and the device_shell \
+tools control it, once an owner of the team has turned on \"AI tools can control devices\" for the project; when they answer that it's \
 off, tell the person rather than look for a way around. What you do on a device is real, and is \
 recorded on its page in the console. If a tool answers that the token is read-only, \
 the person can reconnect you with Look and change.";
@@ -226,6 +226,17 @@ pub struct DeviceExecParam {
     /// Stop it after this many seconds: 1 to 300 (default 30). Many AI tools give up on a call
     /// after 60: for longer work, open a shell.
     pub timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeviceScreenshotParam {
+    /// The project's slug.
+    pub project: String,
+    /// The device's hardware id, e.g. `SL-GW-0142`.
+    pub device: String,
+    /// At most this many pixels on the picture's longer side: 100 to 16384 (default 1568, which is
+    /// enough to read most screens). Ask for more to read small text.
+    pub max_side: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -964,7 +975,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "One device: its state, firmware, last seen, health and labels, its configuration (what Floor wants and what the device last reported), and `connect`: whether its program answers Floor Connect, for the device_ tools, and whether AI tools may control it. Commands it was sent: call_api GET /v1/projects/{slug}/devices/{hardware id}/commands.",
+        description = "One device: its state, firmware, last seen, health and labels, its configuration (what Floor wants and what the device last reported), and `connect`: whether its program answers Floor Connect, for the device_ tools, whether it shows its screen, and whether AI tools may control it. Commands it was sent: call_api GET /v1/projects/{slug}/devices/{hardware id}/commands.",
         annotations(title = "Get a device", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_device(
@@ -1066,6 +1077,44 @@ impl FloorMcp {
         let path = connect(&p.project, &p.device, "/check");
         self.on_device("device_diagnostics", &parts, Method::GET, &path, None)
             .await
+    }
+
+    #[tool(
+        description = "A picture of a Linux device's screen as it is now, through Floor Connect: its desktop, or the app its display shows, with the mouse. For a device whose `connect` says `screen` in get_device. To act on what you see, use device_exec. Needs the same leave as device_exec, since a screen can show anything.",
+        annotations(
+            title = "See a device's screen",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn device_screenshot(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeviceScreenshotParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = connect(&p.project, &p.device, "/screenshot");
+        let body = serde_json::json!({ "max_side": p.max_side.unwrap_or(1568) });
+        let reply = self
+            .send(
+                "device_screenshot",
+                &parts,
+                Method::POST,
+                &path,
+                Some(&body),
+            )
+            .await?;
+        let picture = serde_json::from_slice::<ConnectPicture>(&reply.body);
+        let Some(shot) = picture.ok().filter(|_| reply.status.is_success()) else {
+            return Ok(result(reply.answer(MAX_ANSWER)));
+        };
+        let about = format!(
+            "{}'s screen, {} by {} pixels here.",
+            p.device, shot.width, shot.height
+        );
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(about),
+            ContentBlock::image(shot.data, shot.media_type),
+        ]))
     }
 
     #[tool(
