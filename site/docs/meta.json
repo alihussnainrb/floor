@@ -10,6 +10,7 @@
     "---Build---",
     "./build/routes",
     "./build/triggers",
+    "./build/functions",
     "./build/database",
     "./build/floor-from-cx",
     "./build/realtime-and-permissions",
@@ -41,6 +42,7 @@
     "./reference/handlers",
     "./reference/attributes",
     "./reference/errors",
+    "./reference/functions-typescript",
     "./reference/testing",
     "./reference/floor-toml",
     "./reference/cli"

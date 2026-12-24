@@ -75,7 +75,7 @@ git push origin staging
 
 The run's log starts with `Signed in as acme/access-control, deploying to sac-staging`. From your machine, `floor deploy --env staging` does the same with your own sign-in.
 
-The log also says what the release would change for people in production, before you merge it: `In production: guard would lose gates:open, 8 people`. See [`permissions.rs`](/docs/build/realtime-and-permissions#permissionsrs).
+From version 0.7 of the CLI (not released yet), the log also says what the release would change for people in production, before you merge it: `In production: guard would lose gates:open, 8 people`. See [`permissions.rs`](/docs/build/realtime-and-permissions#permissionsrs).
 
 In the console, the environment picker beside the project's name switches between production and each environment. An environment's pages carry a striped strip across the top, so you can tell them apart.
 

@@ -31,7 +31,7 @@ floor::permissions! {
 
 That defines `visits:read`, `visits:remark`, `visits:reopen`, `gates:open`, `vehicles:read` and `vehicles:write`, and which roles have each. A role not listed doesn't have it. A role whose name has a `-` goes in quotes: `"group-admin"`.
 
-Each deploy shows in its log what this file changes, such as `guard loses gates:open, 8 people`, and names a role the project doesn't have, such as a misspelt `gaurd`. A role inside a customer's organization is written `"org:guard"`: see [Organizations, roles and permissions](/docs/services/sign-in#organizations-roles-and-permissions).
+With version 0.7 of the `floor` command line (not released yet), each deploy shows in its log what this file changes, such as `guard loses gates:open, 8 people`, and names a role the project doesn't have, such as a misspelt `gaurd`. A role inside a customer's organization is written `"org:guard"`: see [Organizations, roles and permissions](/docs/services/sign-in#organizations-roles-and-permissions).
 
 ## On a route: `can`
 
@@ -71,7 +71,7 @@ pub async fn post(cx: Cx, Path(id): Path<i64>, Json(r): Json<Remark>) -> Result<
 
 ## Limits: only their own records
 
-Some rules aren't yes or no: a user may edit a vehicle, but only their own. Put the limit in brackets after the role:
+Some rules aren't yes or no: a user may edit a vehicle, but only their own. Put the limit in brackets after the role. This needs version 0.7 of the `usefloor` crate, which isn't released yet.
 
 ```rust
 // permissions.rs

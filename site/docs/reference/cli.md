@@ -72,17 +72,23 @@ elsewhere doesn't send it.
 | Command | |
 |---|---|
 | `floor new <name> [--project <slug>]` | Make a backend on the framework in `./<name>`: `Cargo.toml`, `floor.toml`, `build.rs`, `src/`, `api/health.rs`, `permissions.rs`, `channels.rs`, a first migration and a test. |
+| `floor new <name> --ts` | Make [functions](/docs/build/functions) in TypeScript instead: `package.json`, `floor.toml`, `api/health.ts`, `permissions.ts`, `channels.ts`, a first migration and a test. From version 0.7. |
+| `floor new <name> --functions` | Make functions in Rust: a backend's files, with `[functions]` in `floor.toml`. From version 0.7. |
 | `floor new route <path> [--method get\|post\|put\|patch\|delete] [--public \| --role <roles> \| --can <resource:action>]` | Add a route under `api/`: `floor new route "visits/[id]" --can visits:read`. Without `--public`, `--role` or `--can`, it is `signed_in`. |
 | `floor new job <name> (--every <interval> \| --cron <schedule> \| --queue <queue> [--concurrency <n>])` | Add a tick, a cron schedule or a queue's jobs under `jobs/`. |
 | `floor new mqtt <name> [--filter <filter>]` | Add an MQTT handler under `on/mqtt/`; the filter defaults to `+/events`. |
 | `floor dev [--project <slug>] [--port <port>] [--database-url <url>] [--ts <file>] [--web]` | Run the backend in this folder against Floor. On every save it rebuilds, regenerates the dashboard's client and restarts. |
+| `floor dev [--events] [--project <slug>] [--port <port>] [--database-url <url>]` | Run the functions in this folder, with the project's real events. Deployed functions keep their events unless `--events` takes them while it runs. From version 0.7. |
 | `floor test [-- <cargo test args>]` | Run the backend's tests (`cargo test`) against the local Postgres. Each `TestApp` makes a database of its own there. |
 | `floor prepare [--database-url <url>]` | Check the backend's `query!` SQL against its migrated dev database and keep what builds need in `.sqlx/`. Commit it: deploys and CI then check offline. |
 
 `floor dev` runs against the project in `floor.toml` unless `--project` names another; use a
 dev environment (`--project sac-dev`), not production, because Floor sends that project's
 triggers to your backend. Its database defaults to `<name>_dev` on the local Postgres
-(`FLOOR_DEV_POSTGRES`). `--web` also runs the dashboard's dev server in `web/`. See
+(`FLOOR_DEV_POSTGRES`). `floor new route`, `job` and `mqtt` write TypeScript in a project of
+TypeScript functions; functions have no `--every`. `--floor-path <dir>` on `floor new` uses the
+framework from a checkout of Floor. `--link <address>` says where a backend connects to Floor when
+the endpoint you signed in to doesn't tell. `--web` also runs the dashboard's dev server in `web/`. See
 [The dev loop](/docs/build/dev-loop).
 
 `floor test` sets `FLOOR_TEST_DATABASE_URL` from `--postgres`, `FLOOR_DEV_POSTGRES`, or the
@@ -106,9 +112,11 @@ local default. See [Testing](/docs/reference/testing).
 | `floor deployments set-var <project> <name> [<value>] [--env production\|preview\|all] [--secret]` | Set one. Without the value it is asked for, or read from stdin, which keeps a secret out of shell history. A secret is never shown again. |
 | `floor deployments rm-var <project> <name> [--env …]` | Remove one. |
 
-`--env staging` deploys to the project's staging environment, `<project>-staging`. In GitHub
-Actions, `floor deploy` signs in with the run's OIDC token (the job needs `permissions:
-id-token: write`), and the branch decides the environment. See [Deploy](/docs/ship/deploy) and
+`--env staging` deploys to the project's staging environment, `<project>-staging`. `--config`
+(`-c`) names another `floor.toml`, and `--message` (`-m`) is a note shown with the deployment. In
+GitHub Actions, `floor deploy` signs in with the run's OIDC token (the job needs `permissions:
+id-token: write`), and the branch decides the environment. `--audience` asks GitHub for a token
+with another audience than Floor's URL. See [Deploy](/docs/ship/deploy) and
 [floor.toml](/docs/reference/floor-toml).
 
 ## Projects and access
@@ -128,7 +136,7 @@ id-token: write`), and the branch decides the environment. See [Deploy](/docs/sh
 | `floor invite --email <email> --name <name> [--org <slug>] [--role <project:role>]…` | Invite someone: makes their account and prints a link to set a password. |
 | `floor orgs list \| create <slug> --name <name> \| delete <slug>` | Organizations: customers, and the team that runs Floor. |
 | `floor roles list` | The roles each project defines. |
-| `floor roles set <project> <role[=description]>… [--move <old>=<new>]…` | Replace a project's roles. For a role you leave out that people hold, `--move` says which one they get instead. |
+| `floor roles set <project> <role[=description]>… [--move <old>=<new>]…` | Replace a project's roles. For a role you leave out that people hold, `--move` says which one they get instead (from version 0.7). |
 | `floor clients list <project>` | A project's sign-in clients: OIDC apps and service accounts. |
 | `floor clients create <project> <client-id> --name <name> --kind …` | Register one. A service client's secret is printed once. |
 | `floor clients rotate-secret <project> <client-id>` | Replace a service client's secret; the old one stops at once. |
@@ -239,3 +247,13 @@ See [Messages](/docs/services/messages).
 | `floor ai limits <project> [--tokens <n>]` | Set a project's monthly token limit. |
 
 See [AI](/docs/services/ai).
+
+## Your own server
+
+| Command | |
+|---|---|
+| `floor server install [--config <file>] [--host <hostname>] [--version <v>]` | Set up Floor on this machine, or add a part to it. |
+| `floor server upgrade [--version <v>]` | Move it to a newer release; the one before goes back if the new one doesn't come up. |
+| `floor server status` | Floor's services, its address and its version. |
+
+See [Self-host Floor](/docs/ship/self-host).

@@ -1,7 +1,7 @@
 # AI tools (MCP) and access tokens
 
 Floor runs an MCP server at `/mcp` (Streamable HTTP), so Claude Code, Codex, Cursor and other
-agents can work with Floor: read deployments, logs, alerts, devices, releases and queues, and
+agents can work with Floor: read deployments, functions, logs, alerts, devices, releases and queues, and
 (with a read-write token) change things the way the console does.
 
 `floor mcp config` prints the setup for each tool, with your endpoint filled in.
@@ -18,6 +18,8 @@ agents can work with Floor: read deployments, logs, alerts, devices, releases an
   - `list_deployments`, `get_deployment` (with what its code changes in who may do what);
   - `list_roles`: the project's roles and, with organizations on, theirs with their permissions,
     who sets them and the routes that check them;
+  - `get_functions`: the live version, its handlers' counts, the latest failures and instances as
+    JSON, then the newest lines the functions printed as text (`lines`, 100 unless it says);
   - `list_devices` (search, state, organization, firmware; counts by state and firmware cover
     every match), `get_device` (with its configuration);
   - `search_logs`, one line of text per entry;

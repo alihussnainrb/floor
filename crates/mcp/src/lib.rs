@@ -52,13 +52,14 @@ const MAX_PROJECTS: usize = 20;
 const FLOOR_WIDE: [&str; 2] = ["query_metrics", "audit_log"];
 
 const INSTRUCTIONS: &str = "Floor is a platform for connected products: projects (one per product) with their \
-databases, caches, queues, deployments, devices, cameras, releases and messages. \
+databases, caches, queues, deployments, functions, devices, cameras, releases and messages. \
 Start with list_projects: most tools take a project's slug, and read every project you can reach \
 when you leave it out. Read tools are safe to call; call_api with a method other than GET \
 changes things exactly like the console would, and is recorded in Floor's audit log under the \
 name of the person who connected you. Prefer the specific tools. For anything else, list_api finds the endpoint in Floor's /v1 API and \
-call_api calls it. database_tables and run_sql read a project's own database. search_docs says how \
-something works and how to write code for Floor. list_roles says who may do what in a project. On a Linux device that answers Floor Connect, \
+call_api calls it. database_tables and run_sql read a project's own database. get_functions says how a project's \
+functions do: which are live, their events, the latest failures and what they printed. \
+search_docs says how something works and how to write code for Floor. list_roles says who may do what in a project. On a Linux device that answers Floor Connect, \
 device_logs and device_diagnostics read its system's logs and a health check. device_exec, \
 device_read_file, device_write_file and the device_shell tools control it, once an owner of the \
 team has turned on \"AI tools can control devices\" for the project; when they answer that it's \
@@ -166,6 +167,54 @@ pub struct DeploymentParam {
     pub project: String,
     /// The deployment's id.
     pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FunctionsParam {
+    /// The project's slug.
+    pub project: String,
+    /// How many of the lines they printed, the newest (default 100, at most 1000; 0 for none).
+    pub lines: Option<u32>,
+}
+
+fn functions_path(project: &str) -> String {
+    format!("/v1/projects/{}/functions", enc(project))
+}
+
+/// A project's functions, with the newest `lines` of what they printed (100 when it's left out).
+pub(crate) fn functions_answer(reply: &Reply, lines: Option<u32>, max: usize) -> Answer {
+    let lines = lines.unwrap_or(100).min(1000) as usize;
+    reply.read(max, |status| answer::functions(status, lines, max))
+}
+
+/// What [`roles_answer`] reads: the project's roles, its Auth settings, and its organizations'
+/// roles.
+fn roles_paths(project: &str) -> [String; 3] {
+    ["roles", "auth/settings", "auth/roles"]
+        .map(|what| format!("/v1/projects/{}/{what}", enc(project)))
+}
+
+/// Who may do what in a project, from the answers to [`roles_paths`]. Organization roles are left
+/// out while organizations are off: they'd mean nothing.
+pub(crate) fn roles_answer(read: &[Reply], max: usize) -> Answer {
+    if let Some(failed) = read.iter().find(|r| !r.status.is_success()) {
+        return failed.answer(max);
+    }
+    let [project, settings, orgs] = read else {
+        unreachable!("roles_paths has three")
+    };
+    let value = |r: &Reply| serde_json::from_slice::<Value>(&r.body).unwrap_or_default();
+    let settings = &value(settings)["orgs"];
+    let on = settings["on"] == true;
+    let mut all = serde_json::json!({ "project_roles": value(project), "organizations": on });
+    if on {
+        all["permissions_from"] = match &settings["permissions_from"] {
+            Value::Null => "console".into(),
+            from => from.clone(),
+        };
+        all["organization_roles"] = value(orgs);
+    }
+    orgs.with_text(answer::json(&all, max))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -426,7 +475,7 @@ pub(crate) struct Answer {
 }
 
 /// What Floor's API said to a call, before it's written for the model.
-struct Reply {
+pub(crate) struct Reply {
     status: StatusCode,
     body: Bytes,
 }
@@ -755,7 +804,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "Recent deployments (sites and apps; production and previews), newest first.",
+        description = "Recent deployments (backends, functions, sites and apps; production and previews), newest first.",
         annotations(
             title = "List deployments",
             read_only_hint = true,
@@ -802,34 +851,34 @@ impl FloorMcp {
         Extension(parts): Extension<http::request::Parts>,
         Parameters(p): Parameters<ProjectParam>,
     ) -> Result<CallToolResult, ErrorData> {
-        let project = format!("/v1/projects/{}", enc(&p.project));
         let mut read = Vec::new();
-        for path in ["roles", "auth/settings", "auth/roles"] {
-            let path = format!("{project}/{path}");
-            let reply = self
-                .send("list_roles", &parts, Method::GET, &path, None)
-                .await?;
-            if !reply.status.is_success() {
-                return Ok(result(reply.answer(MAX_ANSWER)));
-            }
-            read.push(reply);
+        for path in roles_paths(&p.project) {
+            read.push(
+                self.send("list_roles", &parts, Method::GET, &path, None)
+                    .await?,
+            );
         }
-        let value = |r: &Reply| serde_json::from_slice::<Value>(&r.body).unwrap_or_default();
-        let orgs = &value(&read[1])["orgs"];
-        let on = orgs["on"] == true;
-        let mut all = serde_json::json!({
-            "project_roles": value(&read[0]),
-            "organizations": on,
-        });
-        if on {
-            all["permissions_from"] = match &orgs["permissions_from"] {
-                Value::Null => "console".into(),
-                from => from.clone(),
-            };
-            all["organization_roles"] = value(&read[2]);
-        }
-        let last = read.remove(2);
-        Ok(result(last.with_text(answer::json(&all, MAX_ANSWER))))
+        Ok(result(roles_answer(&read, MAX_ANSWER)))
+    }
+
+    #[tool(
+        description = "A project's functions (the code Floor starts on demand): the live version and its routes, how each event handler does, the latest events that weren't taken and why, the instances running now, and what the functions printed lately.",
+        annotations(
+            title = "Get a project's functions",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn get_functions(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<FunctionsParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = functions_path(&p.project);
+        let reply = self
+            .send("get_functions", &parts, Method::GET, &path, None)
+            .await?;
+        Ok(result(functions_answer(&reply, p.lines, MAX_ANSWER)))
     }
 
     #[tool(

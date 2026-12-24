@@ -67,8 +67,8 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
-    AuditParam, DeploymentParam, DeploymentsParam, LogsParam, MetricsParam, ProjectParam,
-    ReadDocParam, SearchDocsParam, enc, forward, qs,
+    AuditParam, DeploymentParam, DeploymentsParam, FunctionsParam, LogsParam, MetricsParam,
+    ProjectParam, ReadDocParam, SearchDocsParam, enc, forward, qs,
 };
 
 /// The user agent of the assistant's calls: the audit log's client.
@@ -99,7 +99,7 @@ const FALLBACK_MODELS: &[&str] = &[
 
 const SYSTEM: &str = "You are the assistant in Floor's console. Floor is an open platform for \
 connected products: each project (one per product) has devices, data (Postgres, key-value, \
-files), realtime, auth for its users, backends, deployments, firmware and model releases \
+files), realtime, auth for its users, backends, functions, deployments, firmware and model releases \
 and messages. The operator talking to you is signed in to the console, and your tools call \
 Floor's API as them: you see what they may see.
 
@@ -643,13 +643,23 @@ fn tools(customer: bool, ui: &[UiTool]) -> Vec<ToolDefinition> {
         ),
         (
             "list_deployments",
-            "Recent deployments (sites and apps; production and previews), newest first.",
+            "Recent deployments (backends, functions, sites and apps; production and previews), newest first.",
             schema::<DeploymentsParam>(),
         ),
         (
             "get_deployment",
             "One deployment with its events and build log: why it failed, what it serves, and `permissions`: what its code gives each role and takes from it.",
             schema::<DeploymentParam>(),
+        ),
+        (
+            "list_roles",
+            "Who may do what in a project: its roles and how many hold each and, with organizations on, what each organization role may do, whether the app's code or the console says so, and the routes that check it.",
+            schema::<ProjectParam>(),
+        ),
+        (
+            "get_functions",
+            "A project's functions (code Floor starts on demand): the live version, how its event handlers do, the latest failures, the instances running and what they printed lately.",
+            schema::<FunctionsParam>(),
         ),
         (
             "search_logs",
@@ -773,6 +783,8 @@ pub fn label(name: &str, a: &Map<String, Value>) -> String {
             "Looked at deployment {}",
             short(str_arg(a, "id").unwrap_or("?"), 12)
         ),
+        "list_roles" => format!("Looked at {}'s roles", project.unwrap_or("?")),
+        "get_functions" => format!("Looked at {}'s functions", project.unwrap_or("?")),
         "search_logs" => {
             let minutes = a.get("minutes").and_then(Value::as_u64).unwrap_or(60);
             let when = if minutes.is_multiple_of(60) && minutes >= 120 {
@@ -874,6 +886,8 @@ fn act_label(a: &Map<String, Value>) -> String {
 /// What a read tool asks of Floor: an API path, or an answer from the docs.
 enum Read {
     Get(String),
+    Functions(FunctionsParam),
+    Roles(ProjectParam),
     Answer(String, bool),
 }
 
@@ -901,6 +915,8 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
                 ),
             });
         }
+        "list_roles" => return Ok(Read::Roles(args(a)?)),
+        "get_functions" => return Ok(Read::Functions(args(a)?)),
         "whoami" => "/v1/auth/me".into(),
         "list_projects" => "/v1/projects".into(),
         "get_project" => {
@@ -1675,6 +1691,48 @@ impl Assistant {
                         {
                             Ok(a) => (a.text, a.ok),
                             Err(e) => (e, false),
+                        }
+                    }
+                    Ok(Read::Functions(p)) => {
+                        let path = crate::functions_path(&p.project);
+                        match crate::send(&self.api, headers, AGENT, None, Method::GET, &path, None)
+                            .await
+                        {
+                            Ok(reply) => {
+                                let a = crate::functions_answer(&reply, p.lines, MAX_RESULT);
+                                (a.text, a.ok)
+                            }
+                            Err(e) => (e, false),
+                        }
+                    }
+                    Ok(Read::Roles(p)) => {
+                        let mut read = Vec::new();
+                        let mut failed = None;
+                        for path in crate::roles_paths(&p.project) {
+                            match crate::send(
+                                &self.api,
+                                headers,
+                                AGENT,
+                                None,
+                                Method::GET,
+                                &path,
+                                None,
+                            )
+                            .await
+                            {
+                                Ok(reply) => read.push(reply),
+                                Err(e) => {
+                                    failed = Some(e);
+                                    break;
+                                }
+                            }
+                        }
+                        match failed {
+                            Some(e) => (e, false),
+                            None => {
+                                let a = crate::roles_answer(&read, MAX_RESULT);
+                                (a.text, a.ok)
+                            }
                         }
                     }
                     Err(why) => (why, false),

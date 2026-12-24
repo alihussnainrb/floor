@@ -39,6 +39,7 @@ spa = true                                 # unknown paths get index.html
 - **Without a hostname** (`mount = "/api"`, and a site with no `hostname`), both answer at the project's own address, the one `floor projects show sac` prints. That's enough for a first deploy: Floor gives each project an address, `<project>.<its domain for projects>`, with its certificate.
 - **`project`** is the project's slug. A hostname in `floor.toml` must be one of the project's (Settings › General in the console, or `floor projects update sac --host …`, which replaces the list, so repeat `--host` for each). If the project has no address at all, the Floor you use gives none: add a hostname first.
 - **`[[sites]]`** is optional. A site serves a whole hostname from blob storage.
+- **`[functions]`** takes the place of `[backend]` for [functions](/docs/build/functions), in TypeScript or Rust. Floor starts those on demand.
 - **`[[apps]]`** is for a program that isn't a Floor backend: a built folder and a `run` command, listening on `$PORT`. It takes the same `health`, `memory_mb`, `cpu`, `idle` and `outbound` keys.
 
 The limits (`memory_mb`, `cpu`, `idle`, `outbound`) are explained in [Sandbox and limits](/docs/ship/sandbox-and-limits). Every key is listed in [floor.toml](/docs/reference/floor-toml).
@@ -90,7 +91,7 @@ floor deploy sac-1.5.0+3f2c1ab.floor          # ship a file as it is
 
 Deploying from a laptop uses your own Floor sign-in (`floor login`), and reaches the projects you can: your team's. For a script, make a token limited to deploys for one project in the console, under **Tokens** (a token can't make tokens, so this one isn't a CLI command after a browser sign-in).
 
-The line `Permissions` is there when `permissions.rs` changed who may do what: it says which role gets or loses a permission, and how many people hold it. A role the file names and the project doesn't have, such as a misspelt `gaurd`, is named too. See [Realtime and permissions](/docs/build/realtime-and-permissions#permissionsrs).
+The line `Permissions` comes with version 0.7 of the CLI, which isn't released yet. It's there when `permissions.rs` changed who may do what: it says which role gets or loses a permission, and how many people hold it. A role the file names and the project doesn't have, such as a misspelt `gaurd`, is named too. See [Realtime and permissions](/docs/build/realtime-and-permissions#permissionsrs).
 
 ## 3. Check that it's live
 
@@ -173,6 +174,8 @@ To use Floor's variables in a build step of your own, `floor build-env` adds the
 5. **Start.** The new version starts as `floor-app@<deployment>.service`, next to the old one, with its link to Floor's engine, `DATABASE_URL` and variables.
 6. **Health check.** Floor waits for the health path to answer with a status below 500. If it doesn't within 90 seconds, or the process exits, the deploy fails and the log shows its last lines.
 7. **Swap.** The route and the engine's triggers switch to the new version, then the old one drains (up to 30 seconds for requests in flight) and stops. A deploy drops no requests.
+
+[Functions](/docs/build/functions#4-deploy) go live a little differently: Floor runs their SQL migrations itself, starts one instance to see that it starts, then moves the address and the events to the new version.
 
 Sites go to blob storage under the deployment's own folder, and the hostname switches to them at once.
 

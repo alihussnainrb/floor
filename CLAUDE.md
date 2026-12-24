@@ -1,5 +1,20 @@
 # Floor
 
+## Docs and MCP
+
+A feature isn't done until what describes it says so, in the same pull request:
+
+- **Customer docs** (`site/docs`, see `docs/docs-site.md`): the guide, and the reference pages it
+  touches (`reference/cli.md`, `reference/floor-toml.md`). Say plainly when something needs a
+  version or a package that isn't released yet, and take that away when it is.
+- **MCP** (`crates/mcp`, see `docs/mcp.md`): a new `/v1/projects` route goes in `src/api.txt`. When
+  people will ask about the feature, give it a look-only tool, in the console's assistant
+  (`assistant.rs`) too, and add the tool to `site/docs/build/mcp.md`.
+- **The repository's own docs** (`docs/`), for how it works inside.
+
+Tests hold some of this: every route is in `api.txt`, and every MCP tool and CLI command is on its
+docs page.
+
 ## Paddle (billing)
 
 How Floor bills is in `docs/billing.md`; the code is `crates/floord/src/billing/` and

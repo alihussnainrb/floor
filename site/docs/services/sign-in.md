@@ -25,7 +25,7 @@ floor roles set sac "admin=Runs the site and its lanes" "guard=Works the gates" 
 floor roles list sac
 ```
 
-`roles set` replaces the whole list. The console has the same list in **Auth › Roles and permissions**. When you take out a role that people hold, or that new sign-ups get, say which one they get instead: `floor roles set sac admin guard --move resident=guard`. Without that, nothing changes and Floor says how many people hold it. A user holds one role in the project, or none.
+`roles set` replaces the whole list. The console has the same list in **Auth › Roles and permissions**. When you take out a role that people hold, or that new sign-ups get, say which one they get instead: `floor roles set sac admin guard --move resident=guard`. Without that, nothing changes and Floor says how many people hold it. (`--move` comes with version 0.7 of the CLI, which isn't released yet; until then, use the console.) A user holds one role in the project, or none.
 
 ## 2. Turn on the ways people sign in
 
@@ -133,7 +133,7 @@ floor::permissions! {
 }
 ```
 
-From then on a deploy to production gives organization roles what the file says, and its log shows who gets and loses what: `organization role guard loses gates:open, 8 people`. The console shows those permissions but doesn't change them; you still make, rename and remove roles there. A rollback brings the earlier permissions back. If you had set permissions in the console that differ from the code, they stay until you choose the code. Update the `floor` command line first: it reads the file when it builds.
+From then on a deploy to production gives organization roles what the file says, and its log shows who gets and loses what: `organization role guard loses gates:open, 8 people`. The console shows those permissions but doesn't change them; you still make, rename and remove roles there. A rollback brings the earlier permissions back. If you had set permissions in the console that differ from the code, they stay until you choose the code. This needs version 0.7 of the `floor` command line and of the `usefloor` crate, which isn't released yet. [Functions](/docs/build/functions) in TypeScript write it the same way in `permissions.ts`: `'gates:open': ['admin', 'org:guard']`.
 
 From the app:
 
