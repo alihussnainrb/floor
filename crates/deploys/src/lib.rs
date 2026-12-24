@@ -22,6 +22,7 @@ pub mod github;
 pub mod http;
 pub mod idle;
 pub mod oidc;
+mod permissions;
 mod ports;
 pub mod quotas;
 pub mod repos;

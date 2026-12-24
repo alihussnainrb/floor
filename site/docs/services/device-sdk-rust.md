@@ -101,9 +101,32 @@ Outbox::new()
 
 `health` and `publish` aren't kept. While the connection is down they fail with `Error::NotConnected`. `Config::no_outbox` does the same for telemetry.
 
+### Only the newest, on a slow link
+
+`publish` returns once the message is in the queue of what's to be sent, not when it has left. On slow internet, a camera that publishes every picture fills that queue, and the pictures arrive later and later. **`publish_and_wait`** returns once Floor has the message, so send one, wait, and then send the newest:
+
+```rust
+let p = conn.publisher();
+tokio::spawn(async move {
+    loop {
+        let picture = camera.newest().await;          // skips the ones taken meanwhile
+        match tokio::time::timeout(Duration::from_secs(30), p.publish_and_wait("app/preview", picture, false)).await {
+            Ok(Ok(())) => {}                          // Floor has it
+            _ => tokio::time::sleep(Duration::from_secs(1)).await,   // offline, or too slow
+        }
+    }
+});
+```
+
+- **It sends at QoS 1,** and fails with `Error::NotConnected` when the connection is down or drops on the way. It doesn't send the message again.
+- **Call it in a task of its own,** not in the one that reads `conn.next()`: the answer comes in with the events.
+- **A message is at most 256 KiB,** topic included.
+
+It's new in 0.4, which isn't released yet.
+
 ## 4. Commands, settings and updates
 
-- **`Event::Command(cmd)`** has `cmd.name` and `cmd.args` (JSON). Answer with `cmd.ack(result)` or `cmd.fail(reason)` within the command's timeout (30 seconds by default). Commands past their `expires_at` are dropped before you see them.
+- **`Event::Command(cmd)`** has `cmd.name` and `cmd.args` (JSON). Answer with `cmd.ack(result)` or `cmd.fail(reason)` within the command's timeout (30 seconds by default). Commands past their `expires_at` are dropped before you see them, with a warning in the log.
 - **`Event::Config(desired)`** has `desired.version` and `desired.config` (a JSON object). Apply what you can, then call `desired.report_applied()`, or `desired.report(&running)` with only what you applied. The settings are retained, so they come again on every connect; the connection hands each version over once.
 - **`Event::Ota(Some(offer))`** is a firmware or model release. `Event::Ota(None)` means it was withdrawn.
 
@@ -121,6 +144,8 @@ Event::Ota(Some(offer)) => {
     offer.report(OtaState::Installed(offer.version.clone())).await?;
 }
 ```
+
+**A message the SDK can't read is dropped with a warning** that says its topic and what's wrong, such as a command whose `id` is a number. The SDK logs with `tracing`: set up a subscriber (`tracing_subscriber::fmt().init()`) to see it. [Moving a device that has its own MQTT code](/docs/services/move-a-device) has the formats.
 
 `download_file` streams the image to disk and goes on where it stopped after a broken link, a restart or a power cut. `download_to` streams into anything you can write to, such as a partition, and `download` keeps a small file in memory. Report `OtaState::Failed` or `OtaState::RolledBack` when it doesn't take. [Releases](https://github.com/alihussnainrb/floor/blob/main/docs/releases.md) has the rollout side.
 
@@ -197,7 +222,7 @@ A device added without a claim code waits for approval, sending `Event::Waiting`
 | `Refused(reason)` | The project rejected this key or certificate (claim 403) |
 | `Conflict(reason)` | The hardware ID is registered with another key (claim 409) |
 | `Unauthorized` | The assertion was refused: check the clock and the URL |
-| `NotConnected` | `health` or `publish` while the connection is down |
+| `NotConnected` | `health` or `publish` while the connection is down, or it dropped during `publish_and_wait` |
 | `Reading(reason)` | A reading that isn't a JSON object, or is over 64 KiB |
 | `Api { status, code, message }` | Any other answer from Floor |
 

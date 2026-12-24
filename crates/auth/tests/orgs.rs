@@ -920,7 +920,7 @@ async fn a_change_to_what_a_role_may_do_can_be_undone(db: PgPool) {
     assert_eq!(c.len(), 1);
     assert_eq!(
         c[0]["roles"],
-        json!([{ "role": "guard", "gained": ["visits:read"], "lost": ["gates:open"], "people": 1 }])
+        json!([{ "role": "guard", "gained": ["visits:read"], "lost": ["gates:open"], "people": 1, "orgs": 1 }])
     );
     assert!(!c[0]["actor"].as_str().unwrap().is_empty());
 

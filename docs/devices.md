@@ -162,6 +162,10 @@ Answer on `<project>/<device>/cmd/ack` with the same `id`:
 { "id": "01a1…", "ok": false, "error": "switch 3 not answering" }
 ```
 
+`id` is always text. The SDKs drop a command, settings or an offer that isn't in this format and
+say so in the device's log, so a backend that publishes on `cmd` itself has to keep to it;
+`cx.command` does.
+
 Ignore commands past `expires_at` (Floor has already marked them timed out). Products send them
 with `POST /v1/projects/<project>/devices/<device>/commands {"name", "args", "timeout_secs"}`;
 the device must be online. `floor devices simulate --stay 60` answers commands (and fails on
@@ -385,6 +389,9 @@ SAC, STS and street-lights already use P-256 device keys with claim codes and JW
 for EMQX, and Floor's broker takes the same tokens and ACL format, so the change on the device is
 small: point the claim and token calls at Floor, use
 `<project>/<hardware_id>/` topics, and drop the product's own JWKS endpoint and ACL files.
+
+Moving a device's own MQTT code to a device SDK, step by step (its key, topics, message formats
+and the rollout): [Move an existing device to the SDK](../site/docs/services/move-a-device.md).
 
 ## Device SDKs
 

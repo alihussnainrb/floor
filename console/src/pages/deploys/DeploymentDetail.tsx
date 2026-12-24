@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CopyButton } from '@/components/CopyButton'
+import { DeployRoles, DeployRolesRail, RollBackRoles } from '@/components/deploys/DeployRoles'
 import { EnginePanel } from '@/components/deploys/EnginePanel'
 import { artifactText, envLabel, hostOf, kindLabel, prUrl, shortSha, StatusBadge } from '@/components/deploys/shared'
 import { deploySteps, type DeployStep } from '@/components/deploys/steps'
@@ -39,7 +40,13 @@ function StepMark({ state }: { state: DeployStep['state'] }) {
         </span>
       )
     case 'now':
-      return <LoaderCircleIcon className="size-[18px] shrink-0 animate-spin text-heading motion-reduce:animate-none" strokeWidth={2} aria-label="Running" />
+      return (
+        <LoaderCircleIcon
+          className="size-[18px] shrink-0 animate-spin text-heading motion-reduce:animate-none"
+          strokeWidth={2}
+          aria-label="Running"
+        />
+      )
     default:
       return <CircleIcon className="size-[18px] shrink-0 text-faint" strokeWidth={1.75} aria-label="Not reached" />
   }
@@ -67,7 +74,13 @@ function Steps({ d, live }: { d: Detail; live?: Deployment }) {
             <span className="mt-px flex">
               <StepMark state={s.state} />
             </span>
-            <span className={cn('min-w-0 flex-1 [overflow-wrap:anywhere]', s.state === 'next' ? 'text-faint' : 'text-heading', s.state === 'now' && 'font-medium')}>
+            <span
+              className={cn(
+                'min-w-0 flex-1 [overflow-wrap:anywhere]',
+                s.state === 'next' ? 'text-faint' : 'text-heading',
+                s.state === 'now' && 'font-medium',
+              )}
+            >
               {s.text}
               {s.code ? (
                 <>
@@ -94,7 +107,10 @@ function DeployLog({ d }: { d: Detail }) {
   return (
     <Card aria-labelledby="dd-log" className="gap-0 overflow-hidden p-0">
       <div className="flex items-center gap-2.5 border-b border-divider py-1.5 pr-2 pl-4">
-        <span aria-hidden="true" className={cn('size-2 rounded-full', running(d) ? 'animate-pulse bg-success motion-reduce:animate-none' : 'bg-faint')} />
+        <span
+          aria-hidden="true"
+          className={cn('size-2 rounded-full', running(d) ? 'animate-pulse bg-success motion-reduce:animate-none' : 'bg-faint')}
+        />
         <h2 id="dd-log" className="m-0 text-[14px] font-medium text-heading">
           Deploy log
         </h2>
@@ -111,7 +127,13 @@ function DeployLog({ d }: { d: Detail }) {
               <span
                 className={cn(
                   'min-w-0 [overflow-wrap:anywhere] whitespace-pre-wrap',
-                  e.level === 'error' ? 'text-destructive' : e.level === 'warn' ? 'text-warning' : e.message === 'Ready' ? 'text-success' : 'text-foreground',
+                  e.level === 'error'
+                    ? 'text-destructive'
+                    : e.level === 'warn'
+                      ? 'text-warning'
+                      : e.message === 'Ready'
+                        ? 'text-success'
+                        : 'text-foreground',
                 )}
               >
                 {e.message}
@@ -126,7 +148,8 @@ function DeployLog({ d }: { d: Detail }) {
 }
 
 export function DeploymentDetail() {
-  const environment = useScopedProject().project?.environment ?? 'production'
+  const { project } = useScopedProject()
+  const environment = project?.environment ?? 'production'
   const { slug = '', id = '' } = useParams()
   const detail = useDeployment(slug, id)
   const d = detail.data
@@ -238,6 +261,7 @@ export function DeploymentDetail() {
 
         {act.error ? <Alert tone="danger">{errorMessage(act.error)}</Alert> : null}
 
+        {project ? <DeployRoles d={d} project={project} /> : null}
         <Steps d={d} live={live} />
         <DeployLog d={d} />
         {d.kind === 'app' && d.active && d.environment === 'production' ? <EnginePanel slug={d.project} /> : null}
@@ -297,7 +321,10 @@ export function DeploymentDetail() {
         </RailSection>
 
         {history.length > 0 ? (
-          <RailSection title={`${d.target} in ${env.toLowerCase()}`} link={history.length > 6 ? { to: paths.deploys(slug), label: 'All deploys' } : undefined}>
+          <RailSection
+            title={`${d.target} in ${env.toLowerCase()}`}
+            link={history.length > 6 ? { to: paths.deploys(slug), label: 'All deploys' } : undefined}
+          >
             <ul className="m-0 list-none p-0">
               {history.slice(0, 6).map((x) => (
                 <li key={x.id} className="flex min-h-9 items-center gap-3">
@@ -305,7 +332,10 @@ export function DeploymentDetail() {
                     to={paths.deploy(x.project, x.id)}
                     aria-current={x.id === d.id ? 'page' : undefined}
                     title={x.message}
-                    className={cn('w-[104px] shrink-0 font-mono text-[13px] no-underline hover:text-ink', x.id === d.id ? 'text-heading' : 'text-muted-foreground')}
+                    className={cn(
+                      'w-[104px] shrink-0 font-mono text-[13px] no-underline hover:text-ink',
+                      x.id === d.id ? 'text-heading' : 'text-muted-foreground',
+                    )}
                   >
                     {shortSha(x.commit) || x.id.slice(0, 8)}
                   </Link>
@@ -324,12 +354,14 @@ export function DeploymentDetail() {
                 ? `If ${sha || 'this one'} goes wrong, serve ${shortSha(again.commit) || 'the one before'} again in one click.`
                 : `It ran fine before it was replaced${live ? ` by ${shortSha(live.commit)}` : ''}, and can serve again as it was.`}
             </p>
+            {d.active ? <RollBackRoles d={d} to={again} /> : null}
             <Button variant="secondary" size="sm" className="w-full" onClick={() => serveAgain(again)}>
               <Undo2Icon className="size-3.5" aria-hidden="true" />
               Serve {shortSha(again.commit) || 'the previous one'} again
             </Button>
           </RailSection>
         ) : null}
+        {project ? <DeployRolesRail d={d} project={project} /> : null}
       </aside>
 
       <ConfirmDialog

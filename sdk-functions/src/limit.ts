@@ -21,6 +21,8 @@ export interface Grants {
   roles: string[]
   /** By role: only on records inside one of these limits. */
   limited: Map<string, string[]>
+  /** Organization roles (`'org:technician'`). Floor gives it to them when this goes live. */
+  orgRoles: string[]
 }
 
 /** Who or what a record belongs to, by limit: `{ own: vehicle.owner_id, group: vehicle.group_id }`. */

@@ -253,6 +253,22 @@ Apps get their environment's variables as environment variables, plus:
   predates that unit, and releases from before it, migrate as the backend starts:
   `FLOOR_MIGRATE=1`.)
 
+<a id="who-may-do-what"></a>
+**Who may do what.** Going live, a release that says who may do what is held against the one it
+replaces, and its log and page (`permissions` in `GET …/deployments/{id}`) show the difference:
+
+```
+Permissions: guard loses gates:open, 8 people
+Permissions: organization role technician gets gates:open, 196 people
+The code names the role "gaurd", which the project doesn't have. Did you mean "guard"?
+```
+
+Functions say it in their manifest. For a Rust backend `floor build` asks the binary it built
+(`--describe`) and writes `.floor/permissions.json`; when it can't run it, for another machine say,
+it tells you, and the deploy shows nothing. A deploy to an environment such as staging also shows
+what the release would change in production. None of this stops a deploy. It is also how
+organization roles get their permissions from code ([auth.md](auth.md#organizations)).
+
 **The sandbox** (`deploy/server/systemd/floor-app@.service`): a throwaway user of its own
 (`app-<deployment>`), so an app can't read another's variables, files or memory, or stop it; the
 system read-only, the app's files read-only at `/app`, a private `/tmp` in memory (counted in

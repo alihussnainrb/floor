@@ -165,6 +165,28 @@ pub async fn install(s: &DeploysState, id: Uuid, part: &Path) -> Result<()> {
     .map_err(|e| Error::invalid(format!("unpacking the app failed: {e:#}")))
 }
 
+/// `path` in a release's folder, if it's there and there's no link on the way. A link is fine
+/// in the sandbox, where it leads nowhere else; floord would follow it to a file of its own.
+pub(crate) fn inside(dir: &Path, path: &str) -> std::io::Result<PathBuf> {
+    let mut at = dir.to_path_buf();
+    for part in path.split('/') {
+        at.push(part);
+        if std::fs::symlink_metadata(&at)?.is_symlink() {
+            return Err(std::io::Error::other("it's a link"));
+        }
+    }
+    Ok(at)
+}
+
+/// A file of a release, of at most `most` bytes.
+pub(crate) fn read(dir: &Path, path: &str, most: u64) -> std::io::Result<Vec<u8>> {
+    let file = inside(dir, path)?;
+    if std::fs::metadata(&file)?.len() > most {
+        return Err(std::io::Error::other(format!("it's over {most} bytes")));
+    }
+    std::fs::read(file)
+}
+
 /// Unpack a `.tar.gz` into the folder `to`. Links in it are kept, wherever they point: the app
 /// follows them inside its sandbox, and floord never writes through one.
 fn unpack(gz: impl std::io::Read, to: &Path) -> anyhow::Result<()> {

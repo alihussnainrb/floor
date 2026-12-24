@@ -32,6 +32,7 @@ use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions as _, Connection as _, PgConnection};
 use uuid::Uuid;
 
+use crate::apps::{inside, read};
 use crate::deployments::event;
 use crate::{DeploysState, FunctionsConfig, apps, quotas, variables};
 
@@ -228,27 +229,6 @@ pub(crate) async fn manifest(
     })
     .await
     .map_err(internal)?
-}
-
-/// `path` in a release's folder, if it's there and there's no link on the way. A link is fine
-/// in the sandbox, where it leads nowhere else; floord would follow it to a file of its own.
-fn inside(dir: &Path, path: &str) -> io::Result<PathBuf> {
-    let mut at = dir.to_path_buf();
-    for part in path.split('/') {
-        at.push(part);
-        if std::fs::symlink_metadata(&at)?.is_symlink() {
-            return Err(io::Error::other("it's a link"));
-        }
-    }
-    Ok(at)
-}
-
-fn read(dir: &Path, path: &str, most: u64) -> io::Result<Vec<u8>> {
-    let file = inside(dir, path)?;
-    if std::fs::metadata(&file)?.len() > most {
-        return Err(io::Error::other(format!("it's over {most} bytes")));
-    }
-    std::fs::read(file)
 }
 
 impl Functions {

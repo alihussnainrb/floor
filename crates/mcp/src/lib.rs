@@ -59,7 +59,7 @@ changes things exactly like the console would, and is recorded in Floor's audit 
 name of the person who connected you. Prefer the specific tools. For anything else, list_api finds the endpoint in Floor's /v1 API and \
 call_api calls it. database_tables and run_sql read a project's own database. get_functions says how a project's \
 functions do: which are live, their events, the latest failures and what they printed. \
-search_docs says how something works and how to write code for Floor. On a Linux device that answers Floor Connect, \
+search_docs says how something works and how to write code for Floor. list_roles says who may do what in a project. On a Linux device that answers Floor Connect, \
 device_logs and device_diagnostics read its system's logs and a health check. device_screenshot \
 shows you its screen, and device_exec, device_read_file, device_write_file and the device_shell \
 tools control it, once an owner of the team has turned on \"AI tools can control devices\" for the project; when they answer that it's \
@@ -185,6 +185,36 @@ fn functions_path(project: &str) -> String {
 pub(crate) fn functions_answer(reply: &Reply, lines: Option<u32>, max: usize) -> Answer {
     let lines = lines.unwrap_or(100).min(1000) as usize;
     reply.read(max, |status| answer::functions(status, lines, max))
+}
+
+/// What [`roles_answer`] reads: the project's roles, its Auth settings, and its organizations'
+/// roles.
+fn roles_paths(project: &str) -> [String; 3] {
+    ["roles", "auth/settings", "auth/roles"]
+        .map(|what| format!("/v1/projects/{}/{what}", enc(project)))
+}
+
+/// Who may do what in a project, from the answers to [`roles_paths`]. Organization roles are left
+/// out while organizations are off: they'd mean nothing.
+pub(crate) fn roles_answer(read: &[Reply], max: usize) -> Answer {
+    if let Some(failed) = read.iter().find(|r| !r.status.is_success()) {
+        return failed.answer(max);
+    }
+    let [project, settings, orgs] = read else {
+        unreachable!("roles_paths has three")
+    };
+    let value = |r: &Reply| serde_json::from_slice::<Value>(&r.body).unwrap_or_default();
+    let settings = &value(settings)["orgs"];
+    let on = settings["on"] == true;
+    let mut all = serde_json::json!({ "project_roles": value(project), "organizations": on });
+    if on {
+        all["permissions_from"] = match &settings["permissions_from"] {
+            Value::Null => "console".into(),
+            from => from.clone(),
+        };
+        all["organization_roles"] = value(orgs);
+    }
+    orgs.with_text(answer::json(&all, max))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -803,7 +833,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "One deployment with its events and build log: why it failed, what it serves.",
+        description = "One deployment with its events and build log: why it failed, what it serves, and `permissions`: what its code gives each role and takes from it, with how many people, and roles it names that the project doesn't have. For staging, also what it would change in production.",
         annotations(
             title = "Get a deployment",
             read_only_hint = true,
@@ -821,6 +851,25 @@ impl FloorMcp {
             enc(&p.id)
         );
         self.get("get_deployment", &parts, &path).await
+    }
+
+    #[tool(
+        description = "Who may do what in a project: `project_roles` (one per person, across the app; what each may do is in the code, permissions.rs or permissions.ts) and, when organizations are on, `organization_roles` with their permissions, who sets them (`permissions_from`: the app's code or the console), what the code says (`code`) and the routes that check each permission (`checks`). To change them, see list_api \"roles\"; permissions the code decides change in the code, with a deploy.",
+        annotations(title = "List roles", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_roles(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<ProjectParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut read = Vec::new();
+        for path in roles_paths(&p.project) {
+            read.push(
+                self.send("list_roles", &parts, Method::GET, &path, None)
+                    .await?,
+            );
+        }
+        Ok(result(roles_answer(&read, MAX_ANSWER)))
     }
 
     #[tool(
@@ -1014,7 +1063,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "One device: its state, firmware, last seen, health and labels, its configuration (what Floor wants and what the device last reported), and `connect`: whether its program answers Floor Connect, for the device_ tools, whether it shows its screen, and whether AI tools may control it. Commands it was sent: call_api GET /v1/projects/{slug}/devices/{hardware id}/commands.",
+        description = "One device: its state, firmware, last seen, health and labels, whether it sends too fast (slowed_at: made to wait, nothing lost; dropped_at and dropped_messages: QoS 0 messages Floor dropped), its configuration (what Floor wants and what the device last reported), and `connect`: whether its program answers Floor Connect, for the device_ tools, whether it shows its screen, and whether AI tools may control it. Commands it was sent: call_api GET /v1/projects/{slug}/devices/{hardware id}/commands.",
         annotations(title = "Get a device", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_device(

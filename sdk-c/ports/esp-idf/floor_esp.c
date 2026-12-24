@@ -340,7 +340,10 @@ void floor_esp_poll(floor_esp_t *esp, floor_device_t *dev, int wait_ms)
         floor_tick(dev);
     while (xQueueReceive(esp->inbox, &in, wait) == pdTRUE) {
         if (in.topic) {
-            floor_handle_message(dev, in.topic, in.payload, in.len);
+            int rc = floor_handle_message(dev, in.topic, in.payload, in.len);
+            if (rc != FLOOR_OK)
+                ESP_LOGW(TAG, "dropped a message on %s that isn't in Floor's format: %s", in.topic,
+                         floor_strerror(rc));
             free(in.topic);
             free(in.payload);
             all = 0;

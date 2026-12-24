@@ -31,6 +31,7 @@
 
 pub mod admin;
 pub mod backend;
+pub mod code;
 pub mod flows;
 pub mod http;
 mod limits;

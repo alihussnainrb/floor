@@ -1,4 +1,5 @@
-import type { AuthOrgNoun, AuthOrgSettings, AuthPermission, AuthRole, AuthRoleChange, AuthRoleDiff } from '@/lib/api'
+import type { AuthOrgNoun, AuthOrgSettings, AuthPermission, AuthRole, AuthRoleChange, AuthRoleDiff, AuthRoles, AuthRolesRelease } from '@/lib/api'
+import { shortSha } from '@/components/deploys/shared'
 import { formatTime, formatWhen, plural } from '@/lib/utils'
 
 /** What the project calls an organization, in the forms a page needs. */
@@ -41,6 +42,7 @@ export function diffOf(role: AuthRole, draft: string[]): AuthRoleDiff {
     gained: draft.filter((p) => !role.permissions.includes(p)).sort(),
     lost: role.permissions.filter((p) => !draft.includes(p)).sort(),
     people: role.members,
+    orgs: role.orgs,
   }
 }
 
@@ -98,12 +100,26 @@ export function changedAt(iso: string) {
 
 /** A change in a few words: `Technician and Contractor changed`. */
 export function changeTitle(c: AuthRoleChange, nameOf: (key: string) => string) {
+  if (c.roles.length === 0 && c.release) return 'Permissions are set in code'
   if (c.permission) return `${c.undo_of ? 'Brought back' : 'Deleted'} ${c.permission}`
   return `${listed(c.roles.map((r) => nameOf(r.role)))} changed`
 }
 
 /** How many people a change reached. */
 export const reached = (diffs: AuthRoleDiff[]) => diffs.reduce((n, d) => n + d.people, 0)
+
+/** What names a release: its commit, or the release when it came with none. */
+export const releaseName = (r: AuthRolesRelease) => shortSha(r.commit) || r.release || r.deployment.slice(0, 8)
+
+/** Who says what organization roles may do, and the release that said it last. */
+export function sourceOf(roles: AuthRoles | undefined) {
+  const code = roles?.code
+  const last = code?.releases.reduce<AuthRolesRelease | undefined>((a, b) => (a && a.at > b.at ? a : b), undefined)
+  return { code, last, decides: !!code?.decides, file: last?.file ?? 'permissions.rs' }
+}
+
+/** Floor's own permission, which code never says. */
+export const isSystem = (key: string) => key.startsWith('sys:')
 
 /** `Billing admin` → `billing-admin`. */
 export function keyOf(name: string) {

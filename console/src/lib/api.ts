@@ -702,6 +702,12 @@ export interface Device {
   address?: string | null
   /** The hostname it last connected to MQTT at. */
   mqtt_host?: string | null
+  /** When it last sent faster than Floor takes messages, and was made to wait. */
+  slowed_at?: string | null
+  /** When Floor last dropped a QoS 0 message of its for that reason. */
+  dropped_at?: string | null
+  /** How many it has dropped in all. */
+  dropped_messages?: number
 }
 
 // --- device types and telemetry ---
@@ -3222,6 +3228,28 @@ export interface DeployEvent {
 
 export interface DeploymentDetail extends Deployment {
   events: DeployEvent[]
+  /** What it changed in who may do what; absent until it's live, or when its code doesn't say. */
+  permissions?: DeployPermissions
+}
+
+export interface DeployPermissions {
+  /** Project roles. A permission with a limit says so: `vehicles:edit (own)`. */
+  roles: AuthRoleDiff[]
+  org_roles: AuthRoleDiff[]
+  unknown_roles: UnknownRole[]
+  unknown_org_roles: UnknownRole[]
+  /** The console decides, so organization roles stayed as they were: `org_roles` is what the code would change. */
+  console: boolean
+  /** In an environment such as staging: what this would change in production. */
+  production?: DeployPermissions
+}
+
+/** A role the code names and the project doesn't have. */
+export interface UnknownRole {
+  role: string
+  permissions: string[]
+  /** A role the project has with nearly the same name. */
+  meant?: string | null
 }
 
 export interface LinkedRepo {
@@ -3398,6 +3426,8 @@ export interface AuthOrgSettings {
   default_role: string
   required: boolean
   domains: boolean
+  /** Who says what organization roles may do; absent until a deploy's code first names one. */
+  permissions_from?: 'code' | 'console' | null
 }
 
 export interface AuthOrg {
@@ -3503,6 +3533,27 @@ export interface AuthRoleDiff {
   gained: string[]
   lost: string[]
   people: number
+  orgs?: number
+}
+
+/** A release whose code says what organization roles may do. */
+export interface AuthRolesRelease {
+  deployment: string
+  target: string
+  release: string
+  commit: string
+  /** `permissions.rs` or `permissions.ts`. */
+  file: string
+  at: string
+}
+
+/** What the app's code in production says about organization roles. */
+export interface AuthRolesCode {
+  /** It decides; otherwise the console does. */
+  decides: boolean
+  permissions: string[]
+  unknown: UnknownRole[]
+  releases: AuthRolesRelease[]
 }
 
 export interface AuthRoleChange {
@@ -3514,6 +3565,8 @@ export interface AuthRoleChange {
   permission: string | null
   undo_of: string | null
   undone: boolean
+  /** The release whose code made it. */
+  release?: AuthRolesRelease
 }
 
 export interface AuthPermission {
@@ -3528,6 +3581,10 @@ export interface AuthRoles {
   permissions: AuthPermission[]
   creator_role: string
   default_role: string
+  /** Absent when the live code names no organization role. */
+  code?: AuthRolesCode
+  /** Routes and channels by the permission they ask for; absent when no live app says. */
+  checks?: Record<string, string[]>
 }
 
 export interface CreateAuthOrg {
@@ -3717,6 +3774,8 @@ export const authApi = {
   updateRole: (slug: string, key: string, body: SaveAuthRole) =>
     request<AuthRole>('PATCH', `${authBase(slug)}/roles/${enc(key)}`, body),
   roleChanges: (slug: string) => request<AuthRoleChange[]>('GET', `${authBase(slug)}/role-changes`),
+  /** What the live code would change if it decided. */
+  roleChangesFromCode: (slug: string) => request<AuthRoleDiff[]>('GET', `${authBase(slug)}/role-changes/from-code`),
   undoRoleChange: (slug: string, id: string) => request<AuthRoles>('POST', `${authBase(slug)}/role-changes/${enc(id)}/undo`),
   /** `moveTo`: the role its members and open invitations get. */
   deleteRole: (slug: string, key: string, moveTo?: string) =>

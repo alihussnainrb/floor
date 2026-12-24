@@ -124,6 +124,8 @@ export default permissions({
 
 `{ user: 'own' }` gives the `user` role the permission on its own records only. The route's handler then takes a third argument, `limit`, and checks each record with it. The build fails if it doesn't take it.
 
+`'org:guard'` is the role `guard` inside a customer's organization, for apps with [organizations](/docs/services/sign-in#organizations-roles-and-permissions): `'gates:open': ['admin', 'org:guard']`. A production deploy then gives organization roles what the file says. They can't have limits.
+
 ```ts
 // api/vehicles/[id].ts
 import { notFound, route } from '@usefloor/functions'

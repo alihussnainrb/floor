@@ -33,7 +33,7 @@ The library is three files in `src/` and two headers in `include/floor/`.
 | `mqtt_send(ctx, topic, payload, len)` | Optional: hand over a QoS 1 publish and return its ID, without waiting |
 | `mqtt_acked(ctx, id)` | Optional: 1 once the broker acknowledged that ID, 0 while it hasn't, -1 when your client gave up on it |
 
-Your MQTT client's receive callback hands every message to `floor_handle_message`.
+Your MQTT client's receive callback hands every message to `floor_handle_message`. Log what it returns when that isn't `FLOOR_OK`: the message wasn't in Floor's format (`FLOOR_ERR_PROTOCOL`) or didn't fit (`FLOOR_ERR_TOO_BIG`), and was dropped. [Moving a device that has its own MQTT code](/docs/services/move-a-device) has the formats.
 
 **The key** is the device's P-256 key, made on first boot and kept. A signer gives the SDK its public key and signs a SHA-256 digest:
 
