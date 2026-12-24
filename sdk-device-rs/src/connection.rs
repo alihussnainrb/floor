@@ -1189,7 +1189,7 @@ fn readable<T>(p: &Publish, parsed: serde_json::Result<T>) -> Option<T> {
                 topic = %p.topic,
                 bytes = p.payload.len(),
                 error = %e,
-                "dropped a message that isn't in Floor's format (docs/devices.md)"
+                "dropped a message that isn't in Floor's format; see https://usefloor.dev/docs/services/move-a-device"
             );
         })
         .ok()
