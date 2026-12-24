@@ -512,7 +512,7 @@ fn cargo_build(
         }
     }
     let exe = format!("{bin}{}", std::env::consts::EXE_SUFFIX);
-    Ok(release_dir(dir).join(exe))
+    Ok(release_dir(dir)?.join(exe))
 }
 
 /// Whether `[functions]` are a crate on the Rust framework, and not a JavaScript package.
@@ -556,19 +556,18 @@ async fn write_rust_manifest(
     Ok(())
 }
 
-/// Where cargo puts release binaries: `CARGO_TARGET_DIR`, else the workspace's `target/`.
-fn release_dir(dir: &Path) -> PathBuf {
+/// Where cargo, run in `dir`, puts release binaries: `CARGO_TARGET_DIR`, else the workspace's
+/// `target/`. Absolute, as `dir` is usually `.`, which has no parents to look in.
+fn release_dir(dir: &Path) -> anyhow::Result<PathBuf> {
+    let dir = std::path::absolute(dir).with_context(|| format!("finding {}", dir.display()))?;
     if let Some(t) = env("CARGO_TARGET_DIR") {
-        return PathBuf::from(t).join("release");
+        return Ok(dir.join(t).join("release"));
     }
-    let mut d = Some(dir);
-    while let Some(here) = d {
-        if here.join("target/release").is_dir() {
-            return here.join("target/release");
-        }
-        d = here.parent();
-    }
-    dir.join("target/release")
+    Ok(dir
+        .ancestors()
+        .map(|here| here.join("target/release"))
+        .find(|built| built.is_dir())
+        .unwrap_or_else(|| dir.join("target/release")))
 }
 
 /// Build what floor.toml describes and pack it as one `.floor` file in `out`.
@@ -1337,6 +1336,24 @@ mod tests {
         let own = r#"mount = "gate.example.com/v2""#;
         assert_eq!(at(own).as_deref(), Some("gate.example.com/v2"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_workspaces_binaries_are_found_from_its_crate() {
+        let at = release_dir(Path::new(".")).unwrap();
+        assert!(
+            at.is_absolute() && at.ends_with("release"),
+            "{}",
+            at.display()
+        );
+        let top = std::env::temp_dir().join(format!("floor-ws-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(top.join("target/release")).unwrap();
+        std::fs::create_dir_all(top.join("apps/gate")).unwrap();
+        if env("CARGO_TARGET_DIR").is_none() {
+            let found = release_dir(&top.join("apps/gate")).unwrap();
+            assert_eq!(found, top.join("target/release"));
+        }
+        std::fs::remove_dir_all(top).unwrap();
     }
 
     #[cfg(unix)]
