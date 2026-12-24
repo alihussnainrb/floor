@@ -22,7 +22,7 @@ use floor::api::{CreateDatabase, CreateProject};
 use floor_core::{MIGRATOR, SecretBox};
 use floor_data::{DataConfig, DataState};
 use floor_engine::functions::manifest::Manifest;
-use floor_engine::functions::{Upstream, Version};
+use floor_engine::functions::{Instance as Running, Upstream, Version};
 use floor_engine::services::BoxFut;
 use floor_engine::{EngineConfig, EngineState, FloorServices};
 use floor_functions::{Config, Gvisor, Pool, Release, Releases, Runner, Times};
@@ -330,6 +330,22 @@ impl Floor {
             .unwrap();
     }
 
+    /// An instance of `tests/probe`. As it starts it makes a file beside its socket and takes it
+    /// away again, which Floor refuses when it looks just then: that's a start to try again.
+    async fn probe(&self, v: &Arc<Version>) -> Running {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            match self.pool.get(v).await {
+                Ok(i) => return i,
+                // (The pool answers with the same for a moment, before it starts another.)
+                Err(e) if e.contains("fn.sock.x") && Instant::now() < until => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(e) => panic!("{e}\n{}", self.story()),
+            }
+        }
+    }
+
     /// Why it isn't going well, for a failing test.
     fn story(&self) -> String {
         let lines: Vec<String> = self
@@ -621,11 +637,7 @@ async fn a_sandbox_keeps_its_function_in(db: PgPool) {
     f.engine
         .activate_functions(f.version("v1", m.to_string().as_bytes()));
     let v = f.engine.functions().live(&f.project).unwrap();
-    let i = f
-        .pool
-        .get(&v)
-        .await
-        .unwrap_or_else(|e| panic!("{e}\n{}", f.story()));
+    let i = f.probe(&v).await;
     let ask = async |path, arg: &str| ask(&i.at, path, arg).await;
 
     // The server's files aren't there, and its own can't be changed.
@@ -718,11 +730,7 @@ async fn a_unit_keeps_to_its_limits(db: PgPool) {
     f.engine
         .activate_functions(f.version("v1", m.to_string().as_bytes()));
     let v = f.engine.functions().live(&f.project).unwrap();
-    let i = f
-        .pool
-        .get(&v)
-        .await
-        .unwrap_or_else(|e| panic!("{e}\n{}", f.story()));
+    let i = f.probe(&v).await;
 
     // It knows the hosts it may reach, by the addresses it may reach, and no others: not by
     // asking a name server either, which could take a secret along.
@@ -748,11 +756,7 @@ async fn a_unit_keeps_to_its_limits(db: PgPool) {
     // that's its own, not the other instances'.
     drop(i);
     for (n, path) in ["/eat", "/fill"].into_iter().enumerate() {
-        let i = f
-            .pool
-            .get(&v)
-            .await
-            .unwrap_or_else(|e| panic!("{e}\n{}", f.story()));
+        let i = f.probe(&v).await;
         let took = tokio::time::timeout(Duration::from_secs(20), try_ask(&i.at, path, "600")).await;
         assert!(
             matches!(&took, Ok(Err(_))) || matches!(&took, Ok(Ok(a)) if a.is_empty()),
@@ -766,11 +770,7 @@ async fn a_unit_keeps_to_its_limits(db: PgPool) {
         })
         .await;
     }
-    let i = f
-        .pool
-        .get(&v)
-        .await
-        .unwrap_or_else(|e| panic!("{e}\n{}", f.story()));
+    let i = f.probe(&v).await;
     assert_eq!(ask(&i.at, "/list", "/run").await, "ok floor");
     drop(i);
     f.end().await;
