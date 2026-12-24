@@ -16,7 +16,7 @@ use x11rb::protocol::shm::ConnectionExt as _;
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{
     BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _, ImageFormat, ImageOrder,
-    KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyButMask, MOTION_NOTIFY_EVENT,
+    KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyButMask, MOTION_NOTIFY_EVENT, ScreenSaver,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::{DefaultStream, RustConnection};
@@ -159,6 +159,9 @@ impl X11 {
         if xwayland {
             return Err("this X server is only for old programs on a Wayland desktop".into());
         }
+
+        // Xorg's own screen saver can cover the picture with black.
+        let _ = conn.force_screen_saver(ScreenSaver::RESET);
 
         // Without these the picture is asked for more often, and comes slower.
         let can_share = has("MIT-SHM")

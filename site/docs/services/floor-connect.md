@@ -100,7 +100,7 @@ This needs floor-agent 0.4 or later on the device and version 0.7.1 or later of 
 
 - **The desktop has to be that of the `[connect]` user.** The sign-in screen before it belongs to another user, so a device you want to see after a restart should sign in by itself.
 - **Several monitors** come as one picture, laid out as they are on the device.
-- **A screen that turned itself off** is turned on when you open it, if the desktop allows that.
+- **A screen that turned itself off** can still be shown. It's turned on first if the desktop needs that.
 - **It carries pictures, the mouse and the keyboard.** Sound, copy and paste between the two computers, and sending files aren't in it.
 - **A slow link gets fewer pictures a second**, not a picture that falls further and further behind.
 
