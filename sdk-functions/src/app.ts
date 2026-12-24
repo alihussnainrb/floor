@@ -330,7 +330,7 @@ export class FloorApp {
     try {
       return await this.deliverInner(c)
     } catch (e) {
-      // 4xx: Floor doesn't retry. Anything else (500, 502 from a failed call): it does.
+      // 4xx: Floor doesn't retry. Anything else (500, 502 from a call that may work later): it does.
       return eventErrorResponse(e, c.req.param('name') ?? '')
     }
   }
@@ -487,6 +487,10 @@ function errorResponse(err: unknown, where: string): Response {
  */
 function eventErrorResponse(err: unknown, name: string): Response {
   const answer = errorResponse(err, `event ${name}`)
+  // Floor says the call itself is wrong: the next try would make the same one.
+  if (err instanceof FloorCallError && err.code === 'invalid') {
+    return Response.json({ error: { code: err.code, message: err.message.slice(0, 500) } }, { status: 400 })
+  }
   if (answer.status < 500 || err instanceof HttpError) return answer
   const code = err instanceof FloorCallError ? err.code : 'internal'
   const message = (err instanceof Error ? err.message : String(err)).slice(0, 500)

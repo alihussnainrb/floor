@@ -21,7 +21,7 @@ pub mod kv;
 mod sql;
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -55,7 +55,11 @@ pub struct DataState {
     cache_writes: Arc<tokio::sync::Mutex<()>>,
     /// The SQL editor's writes waiting for a commit.
     pub(crate) editor: Arc<editor::Editor>,
+    database_changed: Arc<OnceLock<DatabaseChanged>>,
 }
+
+/// Called with the project's slug once its database is made, has a new password, or is gone.
+pub type DatabaseChanged = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub struct DataConfig<'a> {
     /// A role with CREATEDB and CREATEROLE; installing extensions needs a superuser.
@@ -118,7 +122,20 @@ impl DataState {
             cache_keys: Arc::default(),
             cache_writes: Arc::default(),
             editor: Arc::default(),
+            database_changed: Arc::default(),
         })
+    }
+
+    /// Who's told when a project's connection isn't what it was: what runs with it needs the new
+    /// one. Only the first call counts.
+    pub fn on_database_change(&self, f: DatabaseChanged) {
+        let _ = self.database_changed.set(f);
+    }
+
+    pub(crate) fn database_changed(&self, project: &str) {
+        if let Some(f) = self.database_changed.get() {
+            f(project);
+        }
     }
 
     /// Start the background work: cache users, expired KV entries, blob usage and lifecycle,

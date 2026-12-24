@@ -203,7 +203,8 @@ impl Default for Config {
             max_retained_bytes_per_project: 24 * 1024 * 1024,
             max_retained_per_client: 100,
             session_expiry: Duration::from_secs(2 * 3600),
-            connect_timeout: Duration::from_secs(10),
+            // A 2G or satellite link takes many seconds for what a data center does in one.
+            connect_timeout: Duration::from_secs(30),
         }
     }
 }
@@ -423,6 +424,7 @@ pub(crate) struct Inner {
     pub next_conn: AtomicU64,
     pub db: Option<PgPool>,
     pub flapping: Flapping,
+    pub comebacks: Comebacks,
     /// Retained changes to keep, in the order they happened (queued under the state lock).
     pub persist: mpsc::UnboundedSender<RetainedChange>,
     pub persist_rx: Mutex<Option<mpsc::UnboundedReceiver<RetainedChange>>>,
@@ -430,8 +432,67 @@ pub(crate) struct Inner {
     pub persist_pending: Arc<AtomicUsize>,
 }
 
-/// Events per key in the last minute (a signed-in client's connects, an address's failed
-/// sign-ins): past the limit, the key is refused for five minutes.
+/// How often signed-in clients connect. Past 15 in a row a client gets a connection every four
+/// seconds: enough to spare floord, and never long enough to look offline. (It used to be refused
+/// for five minutes, so a device with a bad link was gone long after its link was fine again.)
+#[derive(Default)]
+pub(crate) struct Comebacks(Mutex<ComebackState>);
+
+#[derive(Default)]
+pub(crate) struct ComebackState {
+    /// Until when each client's connects are paid for, at [`Comebacks::EVERY`] apiece.
+    paid: HashMap<String, Instant>,
+    pruned: Option<Instant>,
+}
+
+/// What to do with a client that connects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Comeback {
+    /// Let it in after `wait`. It has connected about `again` times just before.
+    In { wait: Duration, again: u32 },
+    /// It has others waiting already.
+    Refused,
+}
+
+impl Comebacks {
+    const EVERY: Duration = Duration::from_secs(4);
+    const IN_A_ROW: u32 = 15;
+    /// The longest a connection waits: well within what clients give one to be answered.
+    const LONGEST: Duration = Duration::from_secs(10);
+    /// This many times in a row, with a token that ends this soon: it isn't the link.
+    pub const CIRCLES: u32 = 3;
+    pub const ENDS_SOON: Duration = Duration::from_secs(15 * 60);
+
+    pub fn next(&self, key: &str) -> Comeback {
+        self.next_at(key, Instant::now())
+    }
+
+    fn next_at(&self, key: &str, now: Instant) -> Comeback {
+        let mut m = self.0.lock().expect("comebacks lock");
+        // Forget who's been quiet now and then, not on every connect.
+        if m.paid.len() > 10_000
+            && m.pruned
+                .is_none_or(|t| now.duration_since(t) > Duration::from_secs(10))
+        {
+            m.paid.retain(|_, paid| *paid > now);
+            m.pruned = Some(now);
+        }
+        let owed = m
+            .paid
+            .get(key)
+            .map_or(Duration::ZERO, |t| t.saturating_duration_since(now));
+        let wait = (owed + Self::EVERY).saturating_sub(Self::EVERY * Self::IN_A_ROW);
+        if wait > Self::LONGEST {
+            return Comeback::Refused;
+        }
+        m.paid.insert(key.to_owned(), now + owed + Self::EVERY);
+        let again = owed.as_millis().div_ceil(Self::EVERY.as_millis()) as u32;
+        Comeback::In { wait, again }
+    }
+}
+
+/// Failed sign-ins per key in the last minute (a username from an address, or the address): past
+/// the limit, the key is refused for five minutes.
 #[derive(Default)]
 pub(crate) struct Flapping(Mutex<FlapState>);
 
@@ -445,10 +506,10 @@ pub(crate) struct FlapState {
 type Window = (Instant, u32, Option<Instant>);
 
 impl Flapping {
-    /// Connects a minute per signed-in client.
-    pub const CONNECTS: u32 = 15;
-    /// Failed sign-ins a minute per address.
+    /// Failed sign-ins a minute, per username and address.
     pub const FAILURES: u32 = 30;
+    /// Failed sign-ins a minute per address, whoever as: a site's devices share one.
+    pub const ADDRESS_FAILURES: u32 = 600;
     const BAN: Duration = Duration::from_secs(300);
 
     /// Whether `key` is refused now (without counting anything).
@@ -484,7 +545,7 @@ impl Flapping {
         e.1 += 1;
         if e.1 > per_minute {
             e.2 = Some(now + Self::BAN);
-            tracing::warn!(%key, "MQTT: too many connects or failed sign-ins; refused for 5 minutes");
+            tracing::warn!(%key, "MQTT: too many failed sign-ins; refused for 5 minutes");
             return false;
         }
         true
@@ -542,6 +603,7 @@ impl Broker {
                 next_conn: AtomicU64::new(1),
                 db,
                 flapping: Flapping::default(),
+                comebacks: Comebacks::default(),
                 persist,
                 persist_rx: Mutex::new(Some(persist_rx)),
                 persist_pending: Arc::default(),

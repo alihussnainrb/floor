@@ -113,7 +113,7 @@ impl Services for NoServices {
     }
 }
 
-/// Every version is the stand-in, with these variables.
+/// Every version is the stand-in, with these variables. `late` has them a while before it starts.
 struct StandIns {
     app: PathBuf,
     env: Mutex<HashMap<String, String>>,
@@ -126,6 +126,9 @@ impl Releases for StandIns {
                 return Err("its files are gone".into());
             }
             let env = self.env.lock().unwrap().clone().into_iter().collect();
+            if v.project == "late" {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
             Ok(Release {
                 dir: self.app.clone(),
                 env,
@@ -551,6 +554,35 @@ async fn a_restart_or_a_deploy_lets_the_old_one_finish() {
     within(Duration::from_secs(2), || w.states("gate").len() == 1).await;
     assert_eq!(w.pool.status("gate")[0].deployment, "v2");
     drop(newest);
+}
+
+#[tokio::test]
+async fn a_restart_counts_for_one_that_is_starting() {
+    let w = world(1024, quick()).await;
+    w.set("GREETING", "old");
+    let get = |v: Arc<Version>| {
+        let pool = w.pool.clone();
+        tokio::spawn(async move { pool.get(&v).await })
+    };
+    let asked = get(w.live("late", "v1", 60));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(w.states("late"), ["starting"]);
+    w.set("GREETING", "new");
+    w.pool.restart("late");
+    let i = asked.await.unwrap().unwrap();
+    assert_eq!(ask(&i, "/env/GREETING").await.unwrap(), "new");
+    within(Duration::from_secs(2), || w.states("late") == ["running"]).await;
+
+    // What it had then may be why it didn't start: the next one doesn't wait.
+    w.mode("exits");
+    let v = w.live("late", "v2", 60);
+    let asked = get(v.clone());
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    w.mode("");
+    w.pool.restart("late");
+    let e = asked.await.unwrap().err().unwrap();
+    assert!(e.contains("it exited with code 3"), "{e}");
+    w.pool.get(&v).await.unwrap();
 }
 
 #[tokio::test]

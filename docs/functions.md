@@ -251,6 +251,9 @@ is `c5609865e695abb940b1e010f2cc5a19e97ba4cc98a4b79acb83c7bfcb616816`.
 | 429, 5xx, a timeout, a dropped connection | retries with backoff. Jobs and cron runs follow their queue's retry policy; other events get 3 tries over about 30 s, then are dropped and counted |
 | any other answer | doesn't retry: logs the body's first 1 KB and counts the event as rejected. A job fails for good (it can be retried by hand) |
 
+The frameworks answer 400 when a call to Floor is refused as `invalid` and the handler lets that
+through: the next try would make the same call. After any other refusal they answer 5xx.
+
 A handler has 60 s for an event, and 280 s for a job or a cron run.
 
 Metrics: `floor_functions_events_total{project, type, outcome}` with `outcome` = `ok`,

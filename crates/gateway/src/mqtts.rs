@@ -16,6 +16,9 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::GatewayState;
 
+/// For TLS. On a 2G or satellite link it takes several slow round trips, with some lost.
+const HANDSHAKE: Duration = Duration::from_secs(30);
+
 pub(crate) async fn serve(
     state: GatewayState,
     listener: TcpListener,
@@ -61,7 +64,7 @@ async fn connection(
     mut stop: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     let local = tcp.local_addr()?;
-    let mut tls = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await??;
+    let mut tls = tokio::time::timeout(HANDSHAKE, acceptor.accept(tcp)).await??;
     let host = tls
         .get_ref()
         .1

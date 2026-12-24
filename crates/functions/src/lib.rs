@@ -24,7 +24,7 @@ mod runner;
 mod sandbox;
 mod sockets;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -141,6 +141,8 @@ struct State {
     /// Who has which place and what memory, by the number of its folder and unit.
     places: BTreeMap<u32, Held>,
     trouble: HashMap<Key, Trouble>,
+    /// What was starting at a [`Pool::restart`]: it may have the variables from before.
+    outdated: HashSet<Key>,
     closed: bool,
 }
 
@@ -426,6 +428,7 @@ impl Pool {
                 tracing::warn!(project = %v.project, deployment = %v.deployment, why, "a function didn't start");
                 let mut st = self.state();
                 st.slots.remove(&key);
+                let outdated = st.outdated.remove(&key);
                 match e {
                     Not::Room(why) => {
                         outcome("no_room");
@@ -433,7 +436,10 @@ impl Pool {
                     }
                     Not::Started(why) => {
                         outcome("failed");
-                        trouble(&mut st, key, &why);
+                        // What changed meanwhile may have fixed it.
+                        if !outdated {
+                            trouble(&mut st, key, &why);
+                        }
                         return Err(why);
                     }
                 }
@@ -448,7 +454,13 @@ impl Pool {
                 return Err("Floor is restarting".into());
             }
             st.up.insert(running.number.n, running.clone());
-            st.slots.insert(key, Slot::Up(running.clone()));
+            if st.outdated.remove(&key) {
+                // Whoever waited for it finds it closed, and starts another.
+                running.close(Why::Restarted);
+                st.slots.remove(&key);
+            } else {
+                st.slots.insert(key, Slot::Up(running.clone()));
+            }
         }
         outcome("ok");
         metrics::histogram!("floor_functions_start_seconds", "project" => v.project.clone())
@@ -510,10 +522,17 @@ impl Pool {
     }
 
     /// Has the project's next events and requests go to a new instance, one with the variables
-    /// as they are now. Running ones finish what they have.
+    /// and the database as they are now. Running ones finish what they have.
     pub fn restart(&self, project: &str) {
         let mut st = self.state();
         st.trouble.retain(|(p, _), _| p != project);
+        let starting: Vec<Key> = st
+            .slots
+            .iter()
+            .filter(|((p, _), slot)| p == project && matches!(slot, Slot::Starting(..)))
+            .map(|(key, _)| key.clone())
+            .collect();
+        st.outdated.extend(starting);
         for r in st.up.values().filter(|r| r.project == project) {
             r.close(Why::Restarted);
         }

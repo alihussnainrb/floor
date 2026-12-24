@@ -117,6 +117,7 @@ struct Floord {
 
 struct World {
     db: PgPool,
+    data: DataState,
     dir: PathBuf,
     project: String,
 }
@@ -125,6 +126,23 @@ impl Drop for World {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+fn data(db: PgPool) -> DataState {
+    let server = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+    DataState::new(
+        db,
+        SecretBox::from_base64(KEY).unwrap(),
+        DataConfig {
+            postgres_url: &server,
+            postgres_host: None,
+            valkey_url: None,
+            valkey_host: None,
+            blob: None,
+            backup_repository: None,
+        },
+    )
+    .unwrap()
 }
 
 impl World {
@@ -143,7 +161,13 @@ impl World {
         .unwrap();
         let dir = std::env::temp_dir().join(format!("floor-{project}"));
         std::fs::create_dir_all(&dir).unwrap();
-        Self { db, dir, project }
+        let data = data(db.clone());
+        Self {
+            db,
+            data,
+            dir,
+            project,
+        }
     }
 
     async fn create_database(&self, project: &str) {
@@ -151,26 +175,9 @@ impl World {
             extensions: vec![],
             connection_limit: None,
         };
-        floor_data::databases::create(&self.data(), project, input, "test")
+        floor_data::databases::create(&self.data, project, input, "test")
             .await
             .unwrap();
-    }
-
-    fn data(&self) -> DataState {
-        let server = std::env::var("DATABASE_URL").expect("DATABASE_URL");
-        DataState::new(
-            self.db.clone(),
-            SecretBox::from_base64(KEY).unwrap(),
-            DataConfig {
-                postgres_url: &server,
-                postgres_host: None,
-                valkey_url: None,
-                valkey_host: None,
-                blob: None,
-                backup_repository: None,
-            },
-        )
-        .unwrap()
     }
 
     /// floord starts, with whatever the database says serves.
@@ -185,7 +192,7 @@ impl World {
             db: db.clone(),
             secrets: secrets.clone(),
             realtime: floor_realtime::RealtimeState::new(identity.clone()),
-            data: Some(self.data()),
+            data: Some(self.data.clone()),
             jobs: Some(floor_jobs::JobsState::new(db.clone())),
             notify: None,
             ai: None,
@@ -218,7 +225,7 @@ impl World {
                 ..DeploysConfig::default()
             },
             identity.clone(),
-            self.data(),
+            self.data.clone(),
             gateway.clone(),
         )
         .unwrap()
@@ -595,6 +602,17 @@ async fn an_app_becomes_functions_and_goes_back(db: PgPool) {
     assert!(f.get("/api/env/FLOOR_JWKS").await.1.contains("\"keys\""));
     assert_eq!(set("south").await.0, StatusCode::OK);
     assert_eq!(f.get("/api/env/LANE").await.1, "south");
+    // And a new password for its database, whose old one is no good any more.
+    let old = f.get("/api/env/DATABASE_URL").await.1;
+    floor_data::databases::rotate_password(&w.data, &w.project, "test")
+        .await
+        .unwrap();
+    let new = f.get("/api/env/DATABASE_URL").await.1;
+    assert!(new.starts_with("postgres://") && new != old);
+    assert_eq!(
+        f.get("/api/visits").await,
+        (200, r#"["LEA-1 by v1"]"#.into())
+    );
 
     // What's no good says so, and the version before serves on.
     let mut bad = functions("bad");
@@ -706,7 +724,7 @@ async fn an_app_becomes_functions_and_goes_back(db: PgPool) {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert_eq!(instances(), 1);
-    floor_data::databases::delete(&w.data(), &w.project, "test")
+    floor_data::databases::delete(&w.data, &w.project, "test")
         .await
         .unwrap();
     floor_core::projects::delete(&w.db, &w.project)
@@ -1055,7 +1073,7 @@ async fn a_deploy_gives_roles_what_its_code_says_and_shows_it(db: PgPool) {
         json!(["gates:open", "gates:read"])
     );
     for project in [&w.project, &staging] {
-        floor_data::databases::delete(&w.data(), project, "test")
+        floor_data::databases::delete(&w.data, project, "test")
             .await
             .unwrap();
     }

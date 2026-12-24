@@ -4,7 +4,8 @@
 //! - `GET /team/usage`: this period's usage, its bill, and per day (everyone in the team);
 //! - `GET /team/billing`: the plan, card, receipts and what checkout needs (owners);
 //! - `PUT /team/billing/spend-limit`: `{ "limit_cents": 5000 }`, or `null` for none (owners);
-//! - `POST /team/billing/checkout`: a Paddle transaction to go Paid with (owners);
+//! - `POST /team/billing/checkout`: a Paddle transaction to go Paid with, or for a team Floor
+//!   gave Paid to add a card with (owners);
 //! - `POST /team/billing/card`: a Paddle transaction to change the card with (owners);
 //! - `GET /team/billing/receipts/{id}`: a link to a receipt's PDF (owners);
 //! - `POST /team/billing/move-to-free` and `/keep-paid` (owners).
@@ -239,7 +240,8 @@ struct TeamBilling {
     /// Whether a Paddle subscription pays for the plan. A Paid team without one was given Paid by
     /// Floor: no card, no bill, nothing to cancel.
     billed: bool,
-    /// Set when Paddle is: how to open checkout (for Free) or change the card (for Paid).
+    /// Set when Paddle is: how to open checkout (for Free, or Paid that Floor gave) or change the
+    /// card (for Paid with a subscription).
     checkout: Option<Checkout>,
     owners: Vec<String>,
     /// The prices: Free's caps and every Paid line, for the plan table.
@@ -360,7 +362,7 @@ async fn subscription(s: &BillingState, c: &Caller) -> Result<(Paddle, String)> 
     match (a.paid(), a.subscription()) {
         (true, Some(sub)) => Ok((paddle, sub.to_owned())),
         (true, None) => Err(Error::conflict(
-            "Floor gave your team Paid: there's no subscription to change",
+            "Floor gave your team Paid: there's no subscription to change until you add a card",
         )),
         _ => Err(Error::conflict(
             "your team is on Free: there's no subscription to change",
@@ -368,7 +370,8 @@ async fn subscription(s: &BillingState, c: &Caller) -> Result<(Paddle, String)> 
     }
 }
 
-/// The transaction Paddle.js opens for a Free team to go Paid. Made here, not in the browser, so
+/// The transaction Paddle.js opens for a Free team to go Paid, or for a team Floor gave Paid to
+/// put a card on it and pay from then on. Made here, not in the browser, so
 /// that it is for this team and this price, and the same one until it's paid: two tabs, or two
 /// owners, can't pay for the team twice.
 async fn checkout(
@@ -388,15 +391,16 @@ async fn checkout(
     .bind(i32::try_from(s.prices.default_limit_cents()).unwrap_or(i32::MAX))
     .execute(&mut *tx)
     .await?;
-    let (plan, status, open): (String, Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT plan, subscription_status, checkout_transaction_id
+    let (status, open): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT subscription_status, checkout_transaction_id
            FROM billing.accounts WHERE org_id = $1 FOR UPDATE",
     )
     .bind(c.org_id)
     .fetch_one(&mut *tx)
     .await?;
-    if plan == "paid" || status.is_some_and(|s| s != "canceled") {
-        return Err(Error::conflict("your team is on Paid already"));
+    // On Paid without a subscription, Floor gave it: they may start paying for it.
+    if status.is_some_and(|s| s != "canceled") {
+        return Err(Error::conflict("your team pays for Paid already"));
     }
     let state = match &open {
         Some(txn) => paddle.checkout_state(txn).await?,
@@ -411,11 +415,16 @@ async fn checkout(
         }
         _ => {
             let txn = paddle.checkout(c.org_id).await?;
+            // A team Floor gave Paid has no limit, as it has no bill. It starts paying with the
+            // usual one, whether or not its browser is there to set another after the payment.
             sqlx::query(
-                "UPDATE billing.accounts SET checkout_transaction_id = $2 WHERE org_id = $1",
+                "UPDATE billing.accounts SET checkout_transaction_id = $2,
+                        spend_limit_cents = CASE WHEN plan = 'paid' THEN $3 ELSE spend_limit_cents END
+                  WHERE org_id = $1",
             )
             .bind(c.org_id)
             .bind(&txn)
+            .bind(i32::try_from(s.prices.default_limit_cents()).unwrap_or(i32::MAX))
             .execute(&mut *tx)
             .await?;
             txn
