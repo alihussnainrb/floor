@@ -388,7 +388,8 @@ Rules floord checks, the same as the link's today:
 - `permissions`: the `roles` that have each one on every record, and in `limited` the roles that
   have it only inside the limits named (`own`, or one of the app's). The function applies them; a
   channel can't use a permission with a limited role, because everyone who may listen hears
-  every message.
+  every message. `org_roles` are organization roles: Floor gives them the permission when the
+  release goes live in production ([auth.md](auth.md#organizations)).
 - `limits`: `memory_mb` 64 to 8192 (default 256), `concurrency` up to 1,000 events at once
   (default 32), `idle` 10 s to 24 h (default 60 s).
 - Up to 1,000 routes, 64 event handlers and 500 permissions; the file up to 4 MB.

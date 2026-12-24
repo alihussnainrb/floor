@@ -119,7 +119,7 @@ if body.remark.is_some() {
 pub async fn limit(&self, permission: &str) -> Result<Limit>
 ```
 
-Which records the caller may use `permission` on, for a role with a limit (`user(own)`). A 403 when none. A route with `can` takes a `Limit` argument instead; this is for a WebSocket, a `signed_in` route or a second permission.
+From version 0.7 of the crate. Which records the caller may use `permission` on, for a role with a limit (`user(own)`). A 403 when none. A route with `can` takes a `Limit` argument instead; this is for a WebSocket, a `signed_in` route or a second permission.
 
 | `Limit` | |
 |---|---|

@@ -216,6 +216,30 @@ fn an_app_that_forgets_the_limit_doesnt_start() {
 }
 
 #[test]
+fn an_organization_role_is_named_in_the_manifest() {
+    floor::permissions! {
+        gates: { open: [admin, "org:guard"], read: ["org:guard", "org:visitor"] },
+    }
+    let mut a = App::new("gates", "0.1.0");
+    a.permissions(permissions());
+    assert_eq!(a.check(), Ok(()));
+    assert_eq!(
+        a.describe()["permissions"],
+        serde_json::json!([
+            { "permission": "gates:open", "roles": ["admin"], "org_roles": ["guard"] },
+            { "permission": "gates:read", "roles": [], "org_roles": ["guard", "visitor"] },
+        ])
+    );
+
+    // Floor gives them their permissions, and it knows no limits.
+    let mut a = App::new("gates", "0.1.0");
+    let mut p = floor::Permissions::default();
+    p.allow("gates:open", "org:guard", &["own"]);
+    a.permissions(p);
+    assert!(a.check().unwrap_err().contains("\"org:guard\""));
+}
+
+#[test]
 fn the_client_and_the_manifest_know_the_limits() {
     let a = app();
     let v = a.describe();

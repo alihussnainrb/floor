@@ -70,6 +70,21 @@ fn others() -> Router {
         .route("/projects/{slug}/releases", of("releases"))
         .route("/projects/{slug}/deployments", of("deployments"))
         .route(
+            "/projects/{slug}/auth/settings",
+            get(|Path(slug): Path<String>| async move {
+                Json(json!({ "orgs": { "on": slug == "sl", "permissions_from": "code" } }))
+            }),
+        )
+        .route(
+            "/projects/{slug}/auth/roles",
+            get(|| async {
+                Json(json!({
+                    "roles": [{ "key": "guard", "permissions": ["gates:open"], "members": 8 }],
+                    "checks": { "gates:open": ["POST /api/gates/{lane}/open"] }
+                }))
+            }),
+        )
+        .route(
             "/projects/{slug}/functions",
             get(|Path(slug): Path<String>| async move {
                 if slug == "quiet" {
@@ -563,6 +578,31 @@ async fn without_a_token_it_says_where_to_sign_in(db: PgPool) {
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     let sign_in = res.headers()[header::WWW_AUTHENTICATE].to_str().unwrap();
     assert!(sign_in.contains("http://floor.test/.well-known/oauth-protected-resource/mcp"));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn it_says_who_may_do_what(db: PgPool) {
+    let app = app(db.clone());
+    let token = seed(&app, &db).await;
+    let mut c = Client::connect(&app, &token).await;
+    let roles = c.ok("list_roles", json!({ "project": "sl" })).await;
+    let roles: Value = serde_json::from_str(&roles).unwrap();
+    assert!(roles["project_roles"].is_array(), "{roles}");
+    assert_eq!(roles["permissions_from"], "code");
+    let orgs = &roles["organization_roles"];
+    assert_eq!(orgs["roles"][0]["permissions"], json!(["gates:open"]));
+    assert_eq!(
+        orgs["checks"]["gates:open"][0],
+        "POST /api/gates/{lane}/open"
+    );
+    // Without organizations, their roles mean nothing: they'd only mislead.
+    let roles = c.ok("list_roles", json!({ "project": "quiet" })).await;
+    let roles: Value = serde_json::from_str(&roles).unwrap();
+    assert_eq!(roles["organizations"], false);
+    assert!(roles.get("organization_roles").is_none(), "{roles}");
+    // Somebody else's project isn't there.
+    let (text, failed) = c.call("list_roles", json!({ "project": "other" })).await;
+    assert!(failed && text.contains("404"), "{text}");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

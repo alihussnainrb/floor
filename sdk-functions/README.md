@@ -51,6 +51,8 @@ export default mqtt('+/events', async (m, cx) => {
   `{ roles }`, `{ can: 'visits:read' }` (from `permissions.ts`, or the caller's organization
   role) or `{ device: true }`. The build fails otherwise. Limits per route:
   `route({ role: 'admin', body: '20mb', timeout: '2m' }, …)` (default 1 MiB and 60 s).
+- **Organization roles** are marked: `'gates:open': ['admin', 'org:guard']`. A deploy to production
+  gives them what the file says, and shows who gets and loses what.
 - **A role can have a permission on some records only**, such as its own:
 
   ```ts

@@ -97,7 +97,7 @@ export interface Manifest {
   routes: { method: string; path: string; access: Access; body_bytes: number; timeout_ms: number }[]
   events: Record<string, unknown>[]
   channels: { name: string; roles: string[]; permission?: string; org: boolean }[]
-  permissions: Record<string, { roles: string[]; limited?: Record<string, string[]> }>
+  permissions: Record<string, { roles: string[]; limited?: Record<string, string[]>; org_roles?: string[] }>
   limits: { memory_mb?: number; concurrency?: number; idle?: string }
 }
 
@@ -421,7 +421,11 @@ export class FloorApp {
       permissions: Object.fromEntries(
         [...this.permissions.grants].map(([perm, g]) => [
           perm,
-          g.limited.size ? { roles: g.roles, limited: Object.fromEntries(g.limited) } : { roles: g.roles },
+          {
+            roles: g.roles,
+            ...(g.limited.size ? { limited: Object.fromEntries(g.limited) } : {}),
+            ...(g.orgRoles.length ? { org_roles: g.orgRoles } : {}),
+          },
         ]),
       ),
       limits: { memory_mb: l.memoryMb, concurrency: l.concurrency, idle: l.idle },

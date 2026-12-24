@@ -1,6 +1,6 @@
 //! A project's Auth settings: the methods it turned on, who may sign up, sessions.
 
-use floor::api::{AuthMethods, AuthOrgSettings, AuthSettings, SignupMode};
+use floor::api::{AuthMethods, AuthOrgSettings, AuthPermissionsFrom, AuthSettings, SignupMode};
 use floor_core::{Error, Result};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -118,6 +118,10 @@ pub async fn put(
         .filter(|d| !d.is_empty())
         .collect();
     check(&s)?;
+    if s.orgs.permissions_from.is_none() {
+        // Left out by a client that doesn't know it.
+        s.orgs.permissions_from = get(db, project).await?.orgs.permissions_from;
+    }
     // Phone codes go by SMS, through the project's own provider.
     if s.methods.phone_code.on {
         let sms: bool = sqlx::query_scalar(
@@ -170,6 +174,10 @@ pub async fn put(
     .execute(db)
     .await?;
     tracing::info!(%project, %actor, "auth settings saved");
+    if s.orgs.permissions_from == Some(AuthPermissionsFrom::Code) {
+        // Back from the console, say: the roles get what the code says again.
+        crate::code::apply(db, project, &s.orgs, actor, None).await?;
+    }
     get(db, project).await
 }
 
