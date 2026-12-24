@@ -113,7 +113,7 @@ enum Command {
     Devices(DevicesCmd),
     /// Open a shell on a Linux device through Floor (Floor Connect), e.g. `floor connect gates/GW-0141`,
     /// or run one command there: `floor connect gates/GW-0141 -- uptime`. Ctrl-] leaves a shell.
-    /// A command ends with its own exit code.
+    /// A command ends with its own exit code. With --screenshot or --screen, see its screen.
     Connect {
         /// The device as project/hardware-id.
         target: String,
@@ -123,6 +123,20 @@ enum Command {
         /// Stop the command after this many seconds (at most 300).
         #[arg(long, default_value_t = 30, requires = "command")]
         timeout: u64,
+        /// Save a picture of its screen, a JPEG: --screenshot=desk.jpg, or `-` for the output.
+        /// Named after the device and the time without.
+        #[arg(
+            long,
+            value_name = "FILE",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "",
+            conflicts_with_all = ["command", "screen"]
+        )]
+        screenshot: Option<String>,
+        /// Open its screen in the browser: live, with the mouse and the keyboard.
+        #[arg(long, conflicts_with = "command")]
+        screen: bool,
     },
     /// Manage claim codes printed on device labels.
     #[command(subcommand, name = "claim-codes", alias = "claim-code")]
@@ -389,12 +403,23 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Clients(cmd) => clients::clients(&client, &endpoint, cmd, cli.json).await,
         Command::Devices(cmd) => devices::devices(&client, &endpoint, cmd, cli.json).await,
         Command::Connect {
+            target,
+            screenshot: Some(file),
+            ..
+        } => connect::screenshot(&client, &target, &file, cli.json).await,
+        Command::Connect {
+            target,
+            screen: true,
+            ..
+        } => connect::screen(&client, &endpoint, &target).await,
+        Command::Connect {
             target, command, ..
         } if command.is_empty() => connect::open(&client, &endpoint, &target).await,
         Command::Connect {
             target,
             command,
             timeout,
+            ..
         } => connect::run(&client, &target, &command.join(" "), timeout, cli.json).await,
         Command::ClaimCodes(cmd) => devices::codes(&client, cmd, cli.json).await,
         Command::Db(cmd) => data::db(&client, cmd, cli.json).await,

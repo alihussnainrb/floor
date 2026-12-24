@@ -6,10 +6,10 @@ name: device-sdk-release
 # SHA256SUMS to the tag's release.
 #
 # Release: set the version in sdk-device-rs/Cargo.toml (and Cargo.lock), sdk-c/idf_component.yml,
-# sdk-c/CMakeLists.txt and sdk-arduino/library.properties, write the release's notes in
-# docs/releases/device-sdk-<version>.md, merge, wait for the deploy (devices may
+# sdk-c/CMakeLists.txt, sdk-c/include/floor/floor.h and sdk-arduino/library.properties, write the
+# release's notes in docs/releases/device-sdk-<version>.md, merge, wait for the deploy (devices may
 # use what the new floord takes), then
-#   git tag device-sdk-v0.3.0 && git push origin device-sdk-v0.3.0
+#   git tag device-sdk-v0.4.0 && git push origin device-sdk-v0.4.0
 # By hand (Actions › device-sdk-release › Run workflow): give the tag. If it doesn't exist yet,
 # it's made on the commit the run was started from.
 
@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, e.g. device-sdk-v0.3.0 (must match the SDKs' version)
+        description: Release tag, e.g. device-sdk-v0.4.0 (must match the SDKs' version)
         required: true
         type: string
 

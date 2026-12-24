@@ -113,8 +113,25 @@ fn others() -> Router {
         .route(
             "/projects/{slug}/devices/{hw}/connect",
             get(|| async {
-                Json(json!({ "online": true, "answers": true, "ai_tools": false, "open": 0 }))
+                Json(json!({ "online": true, "answers": true, "screen": true, "ai_tools": false, "open": 0 }))
             }),
+        )
+        .route(
+            "/projects/{slug}/devices/{hw}/connect/screenshot",
+            post(
+                |Extension(_): Extension<ThroughMcp>, Json(body): Json<Value>| async move {
+                    if body["max_side"] == 100 {
+                        let why = json!({ "error": "SL-GW-0007 doesn't show its screen" });
+                        return (StatusCode::CONFLICT, Json(why));
+                    }
+                    assert_eq!(body["max_side"], 1568);
+                    let picture = json!({
+                        "session": SHELL, "media_type": "image/jpeg", "width": 1568,
+                        "height": 882, "size": 3, "data": "/9j/"
+                    });
+                    (StatusCode::OK, Json(picture))
+                },
+            ),
         )
         .route(
             "/projects/{slug}/devices/{hw}/connect/logs",
@@ -644,6 +661,24 @@ async fn it_works_on_a_device(db: PgPool) {
         c.ok("device_diagnostics", on(json!({}))).await,
         "== system ==\n[exit code 0 after 0.8 s]"
     );
+    // A picture comes as one, with a line about it.
+    let r = c
+        .request(
+            "tools/call",
+            json!({ "name": "device_screenshot", "arguments": on(json!({})) }),
+        )
+        .await;
+    assert_eq!(
+        r["result"]["content"],
+        json!([
+            { "type": "text", "text": "SL-GW-0007's screen, 1568 by 882 pixels here." },
+            { "type": "image", "data": "/9j/", "mimeType": "image/jpeg" }
+        ])
+    );
+    let (text, failed) = c
+        .call("device_screenshot", on(json!({ "max_side": 100 })))
+        .await;
+    assert!(failed && text.contains("doesn't show its screen"), "{text}");
     // A command that fails is still an answer.
     let run = on(json!({ "command": "ls /nope", "timeout_secs": 5 }));
     assert_eq!(
