@@ -956,10 +956,17 @@ mod tests {
         assert_eq!(reason, "the command ran longer than 1 seconds");
         assert_eq!(out.lines().count(), 2, "{out}");
         for pid in out.lines() {
-            // Gone, or a zombie until init gets to it.
-            let gone = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .map_or(true, |s| s.contains(") Z "));
-            assert!(gone, "{pid} still runs");
+            // Gone, or a zombie until init gets to it. A killed process still has to get a turn on
+            // the processor to end, so it may take a moment.
+            let gone = || {
+                std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    .map_or(true, |s| s.contains(") Z "))
+            };
+            let t = std::time::Instant::now();
+            while !gone() {
+                assert!(t.elapsed() < Duration::from_secs(5), "{pid} still runs");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         }
     }
 
