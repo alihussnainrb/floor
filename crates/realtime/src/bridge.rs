@@ -5,7 +5,7 @@
 //! messages on the realtime hub. It publishes desired config (retained) and commands to devices
 //! through the broker. Devices sign in with their Floor device token ([`DeviceAuth`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -34,6 +34,11 @@ const TAKING_BYTES: usize = 256 * 1024 * 1024;
 /// How long a batch's readings wait for a project's backend that has no room for them.
 const WAIT_FOR_BACKEND: Duration = Duration::from_secs(30);
 const RECONCILE_EVERY: Duration = Duration::from_secs(60);
+/// A device that's back within this time never went offline: a new token, a cell tower's
+/// handover, a link that stutters. Device SDKs come back within 5 seconds and a handshake.
+const COMES_BACK: Duration = Duration::from_secs(15);
+/// After floord starts, devices have this long to come back before those that didn't are offline.
+const ALL_COME_BACK: Duration = Duration::from_secs(90);
 
 /// Devices sign in to the broker with their Floor device token as the password: signed by
 /// Floor, unexpired, for devices (`token_use`), and naming the username it signs in with
@@ -163,6 +168,8 @@ pub struct BridgeStatus {
     taking: Arc<tokio::sync::Semaphore>,
     /// Projects whose backend has no room, and since when.
     backend_full: Mutex<HashMap<String, Instant>>,
+    /// Who a connection ended of in the last [`COMES_BACK`]: when, as which username.
+    left: Mutex<VecDeque<(OffsetDateTime, String)>>,
 }
 
 impl Default for BridgeStatus {
@@ -181,6 +188,7 @@ impl Default for BridgeStatus {
             batch_rejected: AtomicU64::default(),
             taking: Arc::new(tokio::sync::Semaphore::new(TAKING_BYTES)),
             backend_full: Mutex::default(),
+            left: Mutex::default(),
         }
     }
 }
@@ -284,23 +292,36 @@ fn payload_value(bytes: &[u8]) -> Value {
     }
 }
 
-/// A client connected or disconnected: device presence.
-async fn client_event(
-    s: &RealtimeState,
-    connected: bool,
-    username: &str,
-    ip: Option<String>,
-) -> Result<()> {
-    let db = &s.identity.db;
-    let at = OffsetDateTime::now_utc();
-    let change = if connected {
-        presence::connected(db, username, at, ip.as_deref()).await?
-    } else {
-        presence::disconnected(db, username, at, None).await?
-    };
+fn changed(s: &RealtimeState, change: Option<Change>) {
     if let Some(c) = change {
         tracing::info!(device = %c.hardware_id, project = %c.project, online = c.online, "device presence");
         announce(s, &[c]);
+    }
+}
+
+/// Those who left [`COMES_BACK`] ago and have no connection now are offline, since they left. A
+/// device may have several connections (its own program beside `floor-agent`, say): it's online
+/// while it has one.
+async fn note_gone(s: &RealtimeState) -> Result<()> {
+    let until = OffsetDateTime::now_utc() - COMES_BACK;
+    let due: Vec<(OffsetDateTime, String)> = {
+        let left = s.bridge.left.lock().expect("left lock");
+        left.iter()
+            .take_while(|(at, _)| *at <= until)
+            .cloned()
+            .collect()
+    };
+    let Some(broker) = s.bridge.broker().filter(|_| !due.is_empty()) else {
+        return Ok(());
+    };
+    let here: HashSet<String> = broker.connected_usernames().into_iter().collect();
+    for (at, username) in due {
+        if !here.contains(&username) {
+            let gone = presence::disconnected(&s.identity.db, &username, at, None).await?;
+            changed(s, gone);
+        }
+        // Kept until it's done: what fails is tried again.
+        s.bridge.left.lock().expect("left lock").pop_front();
     }
     Ok(())
 }
@@ -308,19 +329,22 @@ async fn client_event(
 /// What floord hears from the broker.
 pub fn hooks(s: &RealtimeState) -> Hooks {
     let on_msg = s.clone();
-    // Connects and disconnects are handled one at a time, in the order they happened: a quick
-    // reconnect can't leave a device showing offline.
-    let (events, mut rx) = tokio::sync::mpsc::unbounded_channel::<(bool, String, Option<String>)>();
+    // Connects are handled one at a time, in the order they happened. (Disconnects: `note_gone`.)
+    let (events, mut rx) =
+        tokio::sync::mpsc::unbounded_channel::<(OffsetDateTime, String, Option<String>)>();
     {
         let s = s.clone();
         tokio::spawn(async move {
-            while let Some((connected, username, ip)) = rx.recv().await {
-                if let Err(e) = client_event(&s, connected, &username, ip).await {
-                    tracing::warn!(error = %e, "handling a client event failed");
+            while let Some((at, username, ip)) = rx.recv().await {
+                let db = &s.identity.db;
+                match presence::connected(db, &username, at, ip.as_deref()).await {
+                    Ok(change) => changed(&s, change),
+                    Err(e) => tracing::warn!(error = %e, "noting a device's connect failed"),
                 }
             }
         });
     }
+    let bridge = s.bridge.clone();
     // At most one every 5 seconds from a connection, so a queue without a bound stays short.
     let (fast, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, TooFast)>();
     {
@@ -335,19 +359,19 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
         });
     }
     let on_take = s.clone();
-    let event = |connected: bool| {
-        let events = events.clone();
-        move |_client: &str, username: &str, addr: Option<std::net::SocketAddr>| {
-            let ip = addr.map(|a| a.ip().to_string());
-            let _ = events.send((connected, username.to_owned(), ip));
-        }
-    };
     Hooks {
         // Live messages: not retained replays (the broker only replays to subscribers).
         message: Some(Arc::new(move |m: &Message| on_message(&on_msg, m, false))),
         take: Some(Arc::new(move |m: &Message| take(&on_take, m))),
-        connected: Some(Arc::new(event(true))),
-        disconnected: Some(Arc::new(event(false))),
+        connected: Some(Arc::new(move |_client, username, addr| {
+            let ip = addr.map(|a| a.ip().to_string());
+            let _ = events.send((OffsetDateTime::now_utc(), username.to_owned(), ip));
+        })),
+        disconnected: Some(Arc::new(move |_client, username, _addr| {
+            // In the order of their times, which `note_gone` counts on.
+            let mut left = bridge.left.lock().expect("left lock");
+            left.push_back((OffsetDateTime::now_utc(), username.to_owned()));
+        })),
         too_fast: Some(Arc::new(move |username: &str, n: TooFast| {
             let _ = fast.send((username.to_owned(), n));
         })),
@@ -621,7 +645,12 @@ async fn republish_config(s: &RealtimeState) -> Result<usize> {
 async fn reconcile(s: &RealtimeState, broker: &Broker) -> Result<Option<String>> {
     let as_of = OffsetDateTime::now_utc();
     let names: HashSet<String> = broker.connected_usernames().into_iter().collect();
-    let changes = presence::reconcile(&s.identity.db, &names, as_of).await?;
+    // Who just left may be back in a moment: that's for `note_gone` to say.
+    let left: HashSet<String> = {
+        let left = s.bridge.left.lock().expect("left lock");
+        left.iter().map(|(_, username)| username.clone()).collect()
+    };
+    let changes = presence::reconcile(&s.identity.db, &names, &left, as_of).await?;
     announce(s, &changes);
     let devices = names
         .iter()
@@ -661,9 +690,23 @@ pub fn spawn(s: RealtimeState, broker: Broker) {
         }
     });
 
+    let gone = s.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if let Err(e) = note_gone(&gone).await {
+                tracing::warn!(error = %e, "noting who went offline failed; trying again");
+            }
+        }
+    });
+
     let (reconciler, rbroker) = (s.clone(), broker.clone());
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(RECONCILE_EVERY);
+        // Not at once: floord itself was away, and its devices are on their way back.
+        let first = tokio::time::Instant::now() + ALL_COME_BACK;
+        let mut tick = tokio::time::interval_at(first, RECONCILE_EVERY);
         loop {
             tick.tick().await;
             floor_jobs::platform::run(

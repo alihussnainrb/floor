@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::clock::{floor_now, floor_said};
 use crate::connection::{self, Connection, Sink};
 use crate::{Config, DeviceKey, Error, Result};
 
@@ -203,8 +204,21 @@ impl Device {
     /// Get a device token, good for an hour. [`Error::Pending`] means it's waiting for
     /// approval; [`Error::Revoked`] that it must claim again.
     pub async fn token(&self) -> Result<Token> {
+        let signed_at = floor_now();
+        let answer = self.ask_token(signed_at).await;
+        // Refused, and by Floor's clock it was signed at the wrong time: once more, at the right
+        // one.
+        let now = floor_now();
+        if matches!(answer, Err(Error::Unauthorized)) && (now - signed_at).abs() > 60 {
+            tracing::warn!("this device's clock is wrong; going by Floor's");
+            return self.ask_token(now).await;
+        }
+        answer
+    }
+
+    async fn ask_token(&self, now: i64) -> Result<Token> {
         let c = &self.inner.config;
-        let now = unix_now();
+        let asked_at = unix_now();
         let assertion = self.inner.key.assertion(
             &format!("{}/{}", c.project, c.hardware_id),
             &c.token_url(),
@@ -218,10 +232,13 @@ impl Device {
             .json(&json!({ "assertion": assertion, "firmware_version": c.firmware_version }))
             .send()
             .await?;
+        if let Some(date) = res.headers().get("date").and_then(|d| d.to_str().ok()) {
+            floor_said(date);
+        }
         let status = res.status().as_u16();
         if res.status().is_success() {
             let mut token: Token = res.json().await?;
-            token.issued_at = now;
+            token.issued_at = asked_at;
             return Ok(token);
         }
         let (code, message) = error_body(res).await;

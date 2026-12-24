@@ -33,7 +33,7 @@ use super::{
 use crate::RealtimeState;
 
 /// How long an online device has to open its side after the ring.
-const ANSWER_IN: Duration = Duration::from_secs(20);
+const ANSWER_IN: Duration = Duration::from_secs(45);
 /// Past a command's own time, how long the device has to stop it and say so.
 const STOP_IN: Duration = Duration::from_secs(15);
 const DEFAULT_SECS: u64 = 30;

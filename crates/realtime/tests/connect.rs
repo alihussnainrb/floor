@@ -127,11 +127,26 @@ impl World {
 
     /// The device signs in to the broker, and answers Floor Connect if its program does.
     async fn comes_online(&self, answers: bool) {
-        self.listens_to(if answers { &["connect/ring"] } else { &["cmd"] })
-            .await;
+        self.comes(answers, true).await;
     }
 
     async fn listens_to(&self, topics: &[&str]) {
+        self.comes_as("gw-1", topics, true).await;
+    }
+
+    /// The same, in a task to stop when it goes. Not `hearing`, what Floor sends it is lost, as on
+    /// a connection that's dead without either side knowing.
+    async fn comes(&self, answers: bool, hearing: bool) -> tokio::task::JoinHandle<()> {
+        let topics = if answers { &["connect/ring"] } else { &["cmd"] };
+        self.comes_as("gw-1", topics, hearing).await
+    }
+
+    async fn comes_as(
+        &self,
+        client_id: &str,
+        topics: &[&str],
+        hearing: bool,
+    ) -> tokio::task::JoinHandle<()> {
         use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 
         let key = keys::active(&self.db, &self.ident.secrets).await.unwrap();
@@ -145,7 +160,7 @@ impl World {
             }),
         )
         .unwrap();
-        let mut o = MqttOptions::new("gw-1", "127.0.0.1", self.mqtt_port);
+        let mut o = MqttOptions::new(client_id, "127.0.0.1", self.mqtt_port);
         o.set_credentials("sl:GW-1", token);
         let (gw, mut el) = AsyncClient::new(o, 16);
         for t in topics {
@@ -155,7 +170,7 @@ impl World {
         let mut unheard = topics.len();
         let base = self.base.clone();
         let (ready, subscribed) = tokio::sync::oneshot::channel();
-        tokio::spawn(async move {
+        let device = tokio::spawn(async move {
             let _gw = gw;
             let mut ready = Some(ready);
             while let Ok(e) = el.poll().await {
@@ -167,7 +182,7 @@ impl World {
                         }
                     }
                     Event::Incoming(Packet::Publish(p))
-                        if p.topic.starts_with("sl/GW-1/connect/") =>
+                        if hearing && p.topic.starts_with("sl/GW-1/connect/") =>
                     {
                         let ring: Value = serde_json::from_slice(&p.payload).unwrap();
                         let for_screen = p.topic.ends_with("/screen");
@@ -187,7 +202,7 @@ impl World {
                     .await
                     .unwrap();
             if online {
-                return;
+                return device;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -628,6 +643,69 @@ async fn files_are_read_and_written(db: PgPool) {
         assert!(said.to_string().contains(why), "{path}: {said}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A device that's between two connections, or whose connection died without anyone knowing, is
+/// reached all the same once it's back.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_short_drop_doesnt_fail_a_command(db: PgPool) {
+    let w = World::new(db.clone()).await;
+    let who = Who::with_token(&db, w.owner, "write").await;
+    let echo = json!({ "command": "echo here" });
+
+    let device = w.comes(true, true).await;
+    device.abort();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (ran, _) = tokio::join!(w.post(RUN, &who, echo.clone()), async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        w.comes(true, true).await;
+    });
+    assert_eq!(
+        (ran.0, &ran.1["stdout"]),
+        (StatusCode::OK, &json!("here\n"))
+    );
+
+    // The ring goes into a dead connection; the device notices, and connects again.
+    w.comes(true, false).await;
+    let (ran, _) = tokio::join!(w.post(RUN, &who, echo), async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        w.comes(true, true).await;
+    });
+    assert_eq!(
+        (ran.0, &ran.1["stdout"]),
+        (StatusCode::OK, &json!("here\n"))
+    );
+}
+
+/// Offline means no connection for a while: not one of two that ended, and not a reconnect.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_device_is_offline_once_its_gone_a_while(db: PgPool) {
+    let w = World::new(db.clone()).await;
+    let state = async || -> (bool, i64) {
+        sqlx::query_as(
+            "SELECT online, (SELECT count(*) FROM devices.presence_events WHERE NOT online)
+               FROM devices.devices WHERE id = $1",
+        )
+        .bind(w.device)
+        .fetch_one(&w.db)
+        .await
+        .unwrap()
+    };
+    // Its own program, and another with a client id of its own.
+    let own = w.comes(true, true).await;
+    let other = w.comes_as("other", &["connect/ring"], true).await;
+    other.abort();
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    own.abort();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let own = w.comes(true, true).await;
+    tokio::time::sleep(Duration::from_secs(17)).await;
+    assert_eq!(state().await, (true, 0));
+    own.abort();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(state().await, (true, 0));
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert_eq!(state().await, (false, 1));
 }
 
 /// A device that shows its screen gives a picture of it, and one that doesn't is said so at once.

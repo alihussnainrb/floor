@@ -162,6 +162,7 @@ async fn presence_follows_broker_events(db: PgPool) {
     let changes = presence::reconcile(
         &db,
         &HashSet::from(["sl:SL-GW-1".to_owned()]),
+        &HashSet::new(),
         time::OffsetDateTime::now_utc(),
     )
     .await
@@ -171,15 +172,21 @@ async fn presence_follows_broker_events(db: PgPool) {
         presence::reconcile(
             &db,
             &HashSet::from(["sl:SL-GW-1".to_owned()]),
+            &HashSet::new(),
             time::OffsetDateTime::now_utc()
         )
         .await
         .unwrap()
         .is_empty()
     );
+    // One whose connection ended just now may be back: not for this to say.
+    let left = HashSet::from(["sl:SL-GW-1".to_owned()]);
+    let later = time::OffsetDateTime::now_utc() + time::Duration::minutes(1);
+    let changes = presence::reconcile(&db, &HashSet::new(), &left, later).await;
+    assert!(changes.unwrap().is_empty());
     // A broker list taken before the latest event doesn't undo it.
     assert!(
-        presence::reconcile(&db, &HashSet::new(), t(0))
+        presence::reconcile(&db, &HashSet::new(), &HashSet::new(), t(0))
             .await
             .unwrap()
             .is_empty()

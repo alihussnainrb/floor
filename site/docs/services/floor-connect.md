@@ -56,7 +56,7 @@ To update it, download a newer one and run `sudo ./floor-agent install` with no 
 
 ### In your own program
 
-With the Rust SDK, give the device a `ConnectPolicy` ([how](/docs/services/device-sdk-rust#a-shell-from-floor)). Use version 0.3 or later: older ones answer shells only, not commands, logs or files. For the screen, [say how it's shown](/docs/services/device-sdk-rust#the-screen); that needs 0.4. The C SDK hands your code each request ([how](/docs/services/device-sdk-c#a-shell-from-floor)).
+With the Rust SDK, give the device a `ConnectPolicy` ([how](/docs/services/device-sdk-rust#a-shell-from-floor)). Use version 0.4 or later: older ones answer shells only, not commands, logs or files, and can lose their connection for some minutes every hour. For the screen, [say how it's shown](/docs/services/device-sdk-rust#the-screen). The C SDK hands your code each request ([how](/docs/services/device-sdk-c#a-shell-from-floor)).
 
 ## 2. Use it from the terminal or the console
 
@@ -66,6 +66,8 @@ floor connect sl/SL-GW-0142 -- df -h /           # one command
 floor connect sl/SL-GW-0142 -- 'journalctl -u my-app -n 50 | grep -i error'
 floor connect --timeout 120 sl/SL-GW-0142 -- ./selftest.sh
 ```
+
+**A device that just dropped** gets up to 20 seconds to come back before Floor calls it offline, and Floor asks it again when it does. A shell that's open ends when the device's connection to it breaks, so run long jobs in `tmux` or as a service.
 
 One command prints what it prints on the device and ends with its exit code, so it works in scripts. It's stopped after 30 seconds unless `--timeout` says otherwise (up to 300). `--json` gives the output, the errors and the exit code apart. Quote a command with pipes or `$`, or your own shell takes them first.
 
@@ -173,10 +175,11 @@ Floor Connect doesn't forward ports or copy large files yet. A text file up to 1
 | What you see | What to do |
 |---|---|
 | "its own program doesn't answer Floor Connect" | The device is online, but Floor Connect is off in its program. With floor-agent, check `[connect]` in `/etc/floor/agent.toml` |
-| "didn't answer within 20 seconds" | The device's program heard the request and didn't take it. Look at `journalctl -u floor-agent` on the device. A program built with an SDK older than 0.3 answers only shells |
+| "didn't answer within 45 seconds" | Its connection may have just died, or be very slow: try again in a minute. Otherwise the device's program heard the request and didn't take it. Look at `journalctl -u floor-agent` on the device. A program built with an SDK older than 0.3 answers only shells |
 | "doesn't show its screen" | Its floor-agent is older than 0.4, or its config says `screen = false` |
 | "the desktop open on this device isn't …'s" | Set `user` under `[connect]` to the user who is signed in at the screen |
-| "is offline" | The device has no connection to Floor now. The device's page says when it dropped |
+| "is offline" | The device has had no connection to Floor for at least 15 seconds. Its page says when it dropped. floor-agent keeps trying, at least once a minute, so check the device's power and network, then `journalctl -u floor-agent` on it |
+| The device drops at the same time every hour | Its floor-agent or SDK is older than 0.4 and stumbles when it renews its sign-in. Update it |
 | Logs come back empty, or with a hint about permissions | The user may not read the system's journal. Add it to the group that may: `sudo usermod -aG systemd-journal pi` |
 | "AI tools can read … not control its devices" | An owner hasn't turned on **AI tools can control devices** in this project |
 | "this access token is read-only" | The AI tool was connected with **Look only**. Connect it again with **Look and change** |

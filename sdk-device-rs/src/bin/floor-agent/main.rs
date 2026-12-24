@@ -29,7 +29,7 @@ const PROGRAM: &str = "/usr/local/bin/floor-agent";
 const UNIT: &str = "/etc/systemd/system/floor-agent.service";
 const HEALTH_EVERY: Duration = Duration::from_secs(60);
 /// Between tries when Floor can't be reached or refuses the device.
-const RETRY: (Duration, Duration) = (Duration::from_secs(5), Duration::from_secs(300));
+const RETRY: (Duration, Duration) = (Duration::from_secs(5), Duration::from_secs(60));
 
 /// As systemd runs it. It restarts whatever happens, and what someone opened through Floor
 /// Connect ends with it.
@@ -44,6 +44,8 @@ After=network-online.target
 ExecStart=/usr/local/bin/floor-agent run
 Restart=always
 RestartSec=5
+# It says it's alive every 30 seconds; if it ever hangs, systemd starts it again.
+WatchdogSec=180
 
 [Install]
 WantedBy=multi-user.target
@@ -210,6 +212,7 @@ async fn run(path: &Path) -> Result<(), Failed> {
     let settings: Settings =
         toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let device = device(&settings)?;
+    tokio::spawn(say_alive());
     let mut stop = signal(SignalKind::terminate())?;
     let mut wait = RETRY.0;
     loop {
@@ -232,6 +235,32 @@ async fn run(path: &Path) -> Result<(), Failed> {
             () = asked_to_stop(&mut stop) => return Ok(()),
         }
         wait = (wait * 2).min(RETRY.1);
+    }
+}
+
+/// Tell systemd this program still runs, for the service's `WatchdogSec`.
+async fn say_alive() {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::net::{SocketAddr, UnixDatagram};
+
+    let Some(path) = std::env::var_os("NOTIFY_SOCKET") else {
+        return;
+    };
+    let to = match path.as_bytes().strip_prefix(b"@") {
+        Some(name) => SocketAddr::from_abstract_name(name),
+        None => SocketAddr::from_pathname(&path),
+    };
+    let (Ok(to), Ok(socket)) = (to, UnixDatagram::unbound()) else {
+        return;
+    };
+    let _ = socket.set_nonblocking(true);
+    let mut tick = tokio::time::interval(Duration::from_secs(30));
+    loop {
+        tick.tick().await;
+        if let Err(e) = socket.send_to_addr(b"WATCHDOG=1", &to) {
+            tracing::debug!("telling systemd: {e}");
+        }
     }
 }
 

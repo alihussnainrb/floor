@@ -263,6 +263,7 @@ pub(crate) struct Session {
 /// One connected client.
 pub(crate) struct Online {
     pub conn: u64,
+    pub since: Instant,
     pub username: String,
     pub tx: mpsc::Sender<Delivery>,
     /// Bytes on their way to it (sent to `tx`, not yet written to the socket).
@@ -894,15 +895,33 @@ impl Broker {
             .collect()
     }
 
+    /// How long the newest connection signed in as `username` has been up, if there is one.
+    pub fn connected_for(&self, username: &str) -> Option<Duration> {
+        let st = self.inner.state.lock().expect("broker lock");
+        st.online
+            .values()
+            .filter(|o| o.username == username)
+            .map(|o| o.since.elapsed())
+            .min()
+    }
+
+    /// The connections signed in as `username` and subscribed to `topic`: whom a message there
+    /// would reach now. A client that connects again is another connection.
+    pub fn listeners(&self, username: &str, topic: &str) -> Vec<u64> {
+        let st = self.inner.state.lock().expect("broker lock");
+        st.subs
+            .matching(topic)
+            .keys()
+            .filter_map(|client| st.online.get(client))
+            .filter(|o| o.username == username)
+            .map(|o| o.conn)
+            .collect()
+    }
+
     /// Whether a client signed in as `username` is connected and subscribed to `topic`: whether
     /// a message there would reach it now.
     pub fn hears(&self, username: &str, topic: &str) -> bool {
-        let st = self.inner.state.lock().expect("broker lock");
-        st.subs.matching(topic).iter().any(|(client, _)| {
-            st.online
-                .get(client)
-                .is_some_and(|o| o.username == username)
-        })
+        !self.listeners(username, topic).is_empty()
     }
 
     pub fn stats(&self) -> &Stats {
