@@ -727,6 +727,32 @@ async fn a_sandbox_keeps_its_function_in(db: PgPool) {
     f.end().await;
 }
 
+/// A start that Floor gives up on is gone for good: the next instance gets its number.
+#[sqlx::test(migrator = "MIGRATOR")]
+#[ignore = "needs Bun: see the top of this file"]
+async fn a_start_given_up_isnt_in_the_way(db: PgPool) {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/probe");
+    let f = Floor::start(db, &app, false, None).await;
+    let manifest = |entry: &str| {
+        json!({ "protocol": 1, "runtime": "bun", "entry": entry })
+            .to_string()
+            .into_bytes()
+    };
+    let crowded = Arc::new(f.version("v1", &manifest("crowded.js")));
+    let Err(why) = f.pool.get(&crowded).await else {
+        panic!("it started with a file beside its socket");
+    };
+    assert!(why.contains("fn.sock.x"), "{why}");
+
+    let i = f
+        .probe(&Arc::new(f.version("v2", &manifest("server.js"))))
+        .await;
+    assert!(ask(&i.at, "/env", "").await.contains("FLOOR_LISTEN"));
+
+    drop(i);
+    f.end().await;
+}
+
 /// What systemd holds an instance to: memory, and the hosts its release says it needs.
 #[sqlx::test(migrator = "MIGRATOR")]
 #[ignore = "needs systemd: see the top of this file"]
