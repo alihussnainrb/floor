@@ -20,8 +20,14 @@ use crate::client::Client;
 pub struct NewArgs {
     #[command(subcommand)]
     what: Option<NewCmd>,
-    /// The backend's name: a folder of that name is made here.
+    /// Its name: a folder of that name is made here.
     name: Option<String>,
+    /// Functions in TypeScript, which Floor starts on demand, in place of a Rust backend.
+    #[arg(long)]
+    ts: bool,
+    /// Rust functions, which Floor starts on demand, in place of a backend that stays up.
+    #[arg(long, conflicts_with = "ts")]
+    functions: bool,
     /// The project it serves (default: its name).
     #[arg(long)]
     project: Option<String>,
@@ -44,43 +50,43 @@ pub enum NewCmd {
 #[derive(Args)]
 pub struct NewRoute {
     /// Its path under api/: `visits`, `visits/[id]`, `gates/[lane]/open`.
-    path: String,
+    pub(crate) path: String,
     /// get, post, put, patch or delete.
     #[arg(long, default_value = "get")]
     method: String,
     /// Anyone may call it.
     #[arg(long, conflicts_with_all = ["role", "can"])]
-    public: bool,
+    pub(crate) public: bool,
     /// Callers with this role (or several: "admin, guard").
     #[arg(long, conflicts_with = "can")]
-    role: Option<String>,
+    pub(crate) role: Option<String>,
     /// Callers whose roles permissions.rs allows `resource:action`.
     #[arg(long)]
-    can: Option<String>,
+    pub(crate) can: Option<String>,
 }
 
 #[derive(Args)]
 pub struct NewJob {
-    name: String,
+    pub(crate) name: String,
     /// A tick: 500ms, 30s, 5m, 1h.
     #[arg(long, conflicts_with_all = ["queue", "cron"], required_unless_present_any = ["queue", "cron"])]
     every: Option<String>,
     /// Jobs from this queue.
     #[arg(long, conflicts_with = "cron")]
-    queue: Option<String>,
+    pub(crate) queue: Option<String>,
     /// A schedule in the project's time zone: "0 2 * * *", @hourly, @daily.
     #[arg(long)]
-    cron: Option<String>,
+    pub(crate) cron: Option<String>,
     #[arg(long, default_value_t = 1)]
-    concurrency: u16,
+    pub(crate) concurrency: u16,
 }
 
 #[derive(Args)]
 pub struct NewMqtt {
-    name: String,
+    pub(crate) name: String,
     /// Inside the project's prefix: `+/events` is `<project>/+/events`.
     #[arg(long, default_value = "+/events")]
-    filter: String,
+    pub(crate) filter: String,
 }
 
 #[derive(Args)]
@@ -130,7 +136,7 @@ pub struct DevArgs {
 
 // ---------------------------------------------------------------- floor new
 
-fn write_new(path: &Path, body: &str) -> anyhow::Result<()> {
+pub(crate) fn write_new(path: &Path, body: &str) -> anyhow::Result<()> {
     if path.exists() {
         bail!("{} is there already", path.display());
     }
@@ -161,38 +167,56 @@ pub fn new(args: NewArgs) -> anyhow::Result<()> {
         Some(NewCmd::Mqtt(m)) => new_mqtt(m),
         None => {
             let name = args.name.context(
-                "floor new <name> makes a backend; floor new route|job|mqtt adds to one",
+                "floor new <name> makes a backend, or functions with --ts; floor new route|job|mqtt adds to one",
             )?;
-            new_backend(
-                &name,
-                args.project.as_deref().unwrap_or(&name),
-                args.floor_path.as_deref(),
-            )
+            let project = args.project.as_deref().unwrap_or(&name);
+            let floor_path = args.floor_path.as_deref();
+            check_name(&name)?;
+            if args.ts {
+                return crate::new_ts::project(&name, project, floor_path);
+            }
+            new_backend(&name, project, floor_path, args.functions)
         }
     }
 }
 
-fn new_backend(name: &str, project: &str, floor_path: Option<&Path>) -> anyhow::Result<()> {
+/// The root of a checkout of Floor, as a manifest's path.
+pub(crate) fn checkout(p: &Path) -> String {
+    let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let p = p.display().to_string().replace('\\', "/");
+    p.trim_start_matches("//?/").to_owned()
+}
+
+fn check_name(name: &str) -> anyhow::Result<()> {
     if name.is_empty()
         || !name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     {
-        bail!("a backend's name is lowercase letters, digits and dashes");
+        bail!("its name is lowercase letters, digits and dashes");
     }
-    let root = PathBuf::from(name);
-    if root.exists() {
+    if Path::new(name).exists() {
         bail!("{name} is there already");
     }
+    Ok(())
+}
+
+fn new_backend(
+    name: &str,
+    project: &str,
+    floor_path: Option<&Path>,
+    functions: bool,
+) -> anyhow::Result<()> {
+    let root = PathBuf::from(name);
     let krate = rust_ident(name);
     // One crate, usefloor (its library is `floor`): the framework, and its build step for
     // build.rs. From crates.io, or a checkout of Floor.
     let source = match floor_path {
         Some(p) => {
-            let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-            let p = p.display().to_string().replace('\\', "/");
-            let p = p.trim_start_matches("//?/").to_owned();
-            format!("package = \"usefloor\", path = \"{p}/crates/floor\"")
+            format!(
+                "package = \"usefloor\", path = \"{}/crates/floor\"",
+                checkout(p)
+            )
         }
         // This CLI's own version, as `0.4`: the crate it was built with.
         None => {
@@ -229,12 +253,16 @@ floor = {{ {source}, default-features = false, features = ["build"] }}
 "#
         ),
     )?;
-    write_new(
-        &root.join("floor.toml"),
-        &format!(
+    let floor_toml = if functions {
+        format!(
+            "project = \"{project}\"\n\n# `floor deploy` ships this crate as the project's functions: Floor starts them when a request\n# or an event comes, and stops them when they're quiet (docs/functions.md).\n[functions]\nmemory_mb = 64\n"
+        )
+    } else {
+        format!(
             "project = \"{project}\"\n\n# `floor deploy` ships this crate as the project's backend (docs/deploys.md).\n[backend]\n# The path it serves under, on the project's own address. With several hostnames, name one:\n# mount = \"{project}.example.com/api\"\nmount = \"/api\"\nhealth = \"/api/health\"\n# The most it may use: a backend rarely needs a whole core.\nmemory_mb = 128\ncpu = 0.5\n"
-        ),
-    )?;
+        )
+    };
+    write_new(&root.join("floor.toml"), &floor_toml)?;
     write_new(
         &root.join("build.rs"),
         "fn main() {\n    floor::build::generate();\n}\n",
@@ -280,6 +308,12 @@ floor = {{ {source}, default-features = false, features = ["build"] }}
     Ok(())
 }
 
+/// The folder this is run in, when it's functions in TypeScript.
+fn in_ts() -> anyhow::Result<Option<PathBuf>> {
+    let root = std::env::current_dir()?;
+    Ok(crate::new_ts::is_ts(&root).then_some(root))
+}
+
 /// The backend this is run in: its folder and package name.
 fn here() -> anyhow::Result<(PathBuf, String)> {
     let root = std::env::current_dir()?;
@@ -301,11 +335,14 @@ fn here() -> anyhow::Result<(PathBuf, String)> {
 }
 
 fn new_route(r: NewRoute) -> anyhow::Result<()> {
-    let (root, _) = here()?;
     let method = r.method.to_ascii_lowercase();
     if !["get", "post", "put", "patch", "delete"].contains(&method.as_str()) {
         bail!("--method is get, post, put, patch or delete");
     }
+    if let Some(root) = in_ts()? {
+        return crate::new_ts::route(&root, &r, &method);
+    }
+    let (root, _) = here()?;
     let rel = r
         .path
         .trim_start_matches('/')
@@ -393,7 +430,7 @@ fn new_route(r: NewRoute) -> anyhow::Result<()> {
 }
 
 /// `visits/[id]` → `/api/visits/{id}`, as the build step reads the file's path.
-fn route_url(rel: &str) -> String {
+pub(crate) fn route_url(rel: &str) -> String {
     let mut url = String::from("/api");
     for s in rel.split('/').filter(|s| !s.is_empty() && *s != "index") {
         let param = s.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
@@ -470,6 +507,9 @@ fn with_permission(src: &str, resource: &str, action: &str) -> Permission {
 }
 
 fn new_job(j: NewJob) -> anyhow::Result<()> {
+    if let Some(root) = in_ts()? {
+        return crate::new_ts::job(&root, &j);
+    }
     let (root, _) = here()?;
     let f = rust_ident(&j.name);
     let body = match (&j.every, &j.queue) {
@@ -498,6 +538,9 @@ pub async fn {f}(cx: Cx) -> Result<()> {{
 }
 
 fn new_mqtt(m: NewMqtt) -> anyhow::Result<()> {
+    if let Some(root) = in_ts()? {
+        return crate::new_ts::mqtt(&root, &m);
+    }
     let (root, _) = here()?;
     let f = rust_ident(&m.name);
     write_new(

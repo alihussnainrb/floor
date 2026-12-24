@@ -194,6 +194,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the Rust gate
         run: examples/functions/gate-rust/build.sh
+      - name: A project from `floor new --ts`
+        run: |
+          cargo build -p usefloor --features cli --locked
+          examples/functions/new-ts.sh
       - name: Build the test
         run: |
           cargo test -p floor-functions --test real --no-run --locked --message-format=json |

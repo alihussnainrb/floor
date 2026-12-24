@@ -14,6 +14,7 @@ mod jobs;
 mod logs;
 mod media;
 mod messaging;
+mod new_ts;
 mod providers;
 mod push;
 mod realtime;

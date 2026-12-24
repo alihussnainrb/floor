@@ -1,0 +1,98 @@
+name: functions-release
+
+# @usefloor/functions (sdk-functions) to npmjs, and a GitHub release for it. On a functions-v* tag
+# (or by hand): check the tag against sdk-functions/package.json, test, build, publish, then make
+# the release. The same steps as sdk-release.yml, in a file of its own because npm's trusted
+# publishing names one workflow for each package.
+#
+# npm's trusted publishing signs this workflow in with GitHub's OIDC token, so no secret is
+# kept. The very first publish (before the package exists on npmjs to set that up) takes the
+# NPM_TOKEN secret instead; delete it after.
+#
+# Release: set the version in sdk-functions/package.json, and FUNCTIONS in
+# crates/floor/src/bin/floor/new_ts.rs (what `floor new --ts` asks for), merge, then
+#   git tag functions-v0.1.0 && git push origin functions-v0.1.0
+
+on:
+  push:
+    tags: ["functions-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. functions-v0.1.0 (must match sdk-functions/package.json)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: functions-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # npm's trusted publishing and provenance
+    defaults:
+      run:
+        working-directory: sdk-functions
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      # Trusted publishing needs npm 11.5.1+ and Node 22.14+.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+        working-directory: .
+      - name: Check the tag against package.json
+        id: check
+        run: |
+          version=$(jq -r .version package.json)
+          if [ "${TAG#functions-v}" != "$version" ]; then
+            echo "::error::$TAG says ${TAG#functions-v}, but sdk-functions/package.json is $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run build
+      - name: Publish to npmjs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # Provenance needs a public repository.
+          NPM_CONFIG_PROVENANCE: ${{ !github.event.repository.private }}
+        run: |
+          version=${{ steps.check.outputs.version }}
+          if [ "$(npm view "@usefloor/functions@$version" version 2>/dev/null)" = "$version" ]; then
+            echo "::notice::npmjs already has @usefloor/functions $version; it stays as it was"
+          else
+            pre=()
+            case "$version" in *-*) pre=(--tag next) ;; esac
+            # A trusted publisher allowed only to stage leaves the version for a maintainer to
+            # approve on npmjs.com (Staged Packages) or with `npm stage approve`.
+            if ! npm publish --access public "${pre[@]}"; then
+              echo "::warning::npm publish was refused; staging $version for approval instead"
+              npm stage publish --access public "${pre[@]}"
+            fi
+          fi
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=${{ steps.check.outputs.version }}
+          if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
+          pre=()
+          case "$version" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$TAG" "${pre[@]}" --target "$GITHUB_SHA" --latest=false \
+            --title "@usefloor/functions $version" \
+            --notes "Functions in TypeScript, $version: \`floor new <name> --ts\`, or \`bun add @usefloor/functions hono\`."
