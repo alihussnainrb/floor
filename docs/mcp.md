@@ -29,7 +29,8 @@ agents can work with Floor: read deployments, functions, logs, alerts, devices, 
     Floor Connect;
   - `search_docs`, `read_doc`.
 - **Tools that control a Linux device:** `device_exec`, `device_read_file`, `device_write_file`,
-  and `device_shell_open`, `device_shell`, `device_shell_close`. They need a token that may write
+  `device_shell_open`, `device_shell`, `device_shell_close`, and `device_screenshot`, which answers
+  with an image. They need a token that may write
   and the project's switch, which an owner turns on in the console ([Floor
   Connect](devices.md#ai-tools)). Calls through `/mcp` carry `floor_identity::ai_tools::ThroughMcp`
   to the API, so a personal access token counts as an AI tool there too.

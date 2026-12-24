@@ -40,6 +40,7 @@ Tools that control a Linux device, through [Floor Connect](/docs/services/floor-
 | `device_exec` | runs one command, and answers its output, errors and exit code |
 | `device_read_file`, `device_write_file` | read or replace a text file |
 | `device_shell_open`, `device_shell`, `device_shell_close` | open a shell, type into it and read it, close it |
+| `device_screenshot` | takes a picture of the device's screen and looks at it |
 
 These need two things: a connection that may **Look and change**, and an owner's yes. A team owner gives it for each project in the console, under **Settings › Sign-in and access › AI tools can control devices**. It's off until then, and only a person signed in to the console can turn it on: a token can't. Everything done on a device is listed on its page, with the AI tool and the person it acted for.
 

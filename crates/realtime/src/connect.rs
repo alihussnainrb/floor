@@ -1,7 +1,7 @@
 //! Floor Connect: a shell on a Linux device, from the console, the CLI or a script, without
 //! opening a port on the device. And, for the CLI and AI tools, one command at a time, the
 //! device's logs, a health check and its files (`connect/run.rs`), and a shell Floor holds
-//! between requests (`connect/shells.rs`).
+//! between requests (`connect/shells.rs`). And the device's screen, live or as a picture.
 //!
 //! 1. A person asks for a session: `POST /v1/projects/{slug}/devices/{hw}/connect`. Floor keeps
 //!    two single-use tickets for a minute (one for the device, one for the person) and rings
@@ -16,7 +16,11 @@
 //!    person), and from Floor `{"type":"status","state":"waiting"|"connected"}` and
 //!    `{"type":"error","message"}`.
 //!
-//! For anything but that shell, Floor is the person's side itself: the device's WebSocket goes
+//! The screen (`"kind": "screen"`) goes the same way with VNC's bytes in the binary frames, and
+//! `{"type":"error","message"}` from a device that can't show it. Its ring is on
+//! `<project>/<device>/connect/screen`, which only a device that shows its screen listens to.
+//!
+//! For anything but those two, Floor is the person's side itself: the device's WebSocket goes
 //! to whichever request rang it ([`Slot::taker`]).
 //!
 //! AI tools may read a device's logs and its health check. The rest waits for an owner of the
@@ -92,10 +96,9 @@ struct Slot {
     paired: bool,
 }
 
-/// Where Floor rings a device for a session.
-fn ring_topic(slug: &str, hw: &str) -> String {
-    format!("{slug}/{hw}/connect/ring")
-}
+/// Where Floor rings a device, below its own topic: for its screen, and for the rest.
+const RING: &str = "connect/ring";
+const SCREEN_RING: &str = "connect/screen";
 
 /// Whether `topic` is a device's ring. It carries the ticket that lets the device in, so it's
 /// between Floor and the device alone: nobody listening to the project hears it, and only
@@ -104,7 +107,7 @@ pub fn is_ring(topic: &str) -> bool {
     topic
         .splitn(3, '/')
         .nth(2)
-        .is_some_and(|rest| rest == "connect/ring")
+        .is_some_and(|rest| rest == RING || rest == SCREEN_RING)
 }
 
 /// Sessions not over yet, by id.
@@ -250,6 +253,8 @@ enum Kind {
     Check,
     Read,
     Write,
+    Screen,
+    Screenshot,
 }
 
 impl Kind {
@@ -261,6 +266,8 @@ impl Kind {
             Self::Check => "check",
             Self::Read => "read",
             Self::Write => "write",
+            Self::Screen => "screen",
+            Self::Screenshot => "screenshot",
         }
     }
 
@@ -269,11 +276,24 @@ impl Kind {
         matches!(self, Self::Logs | Self::Check)
     }
 
-    /// What the device is asked for: a terminal, or a command without one.
+    /// Shows what's on the screen, which the device's owner can turn off by itself.
+    fn sees(self) -> bool {
+        matches!(self, Self::Screen | Self::Screenshot)
+    }
+
+    /// What the device is asked for: a terminal, its screen, or a command without either.
     fn asked(self) -> &'static str {
         match self {
             Self::Shell => "shell",
+            Self::Screen => "screen",
             _ => "command",
+        }
+    }
+
+    fn ring(self) -> &'static str {
+        match self {
+            Self::Screen => SCREEN_RING,
+            _ => RING,
         }
     }
 }
@@ -305,7 +325,8 @@ async fn ring(s: &RealtimeState, slug: &str, hw: &str, who: &Caller, ask: Ask<'_
     } = ask;
     if who.ai_tool.is_some() && !kind.looks() && !ai_tools_allowed(&s.identity.db, slug).await? {
         return Err(Error::forbidden(format!(
-            "AI tools can read {slug}'s device logs and health check, not control its devices. \
+            "AI tools can read {slug}'s device logs and health check, not control its devices or see \
+             their screens. \
              An owner of the team can allow it in the project's settings in Floor's console"
         )));
     }
@@ -328,10 +349,16 @@ async fn ring(s: &RealtimeState, slug: &str, hw: &str, who: &Caller, ask: Ask<'_
             "{hw} is offline; it can answer once it's connected"
         )));
     }
-    if !answers(s, slug, hw) {
+    if !answers(s, slug, hw, RING) {
         return Err(Error::conflict(format!(
             "{hw} is online, but its own program doesn't answer Floor Connect. It's turned on in \
              that program: https://usefloor.dev/docs/services/floor-connect"
+        )));
+    }
+    if kind.sees() && !answers(s, slug, hw, SCREEN_RING) {
+        return Err(Error::conflict(format!(
+            "{hw} doesn't show its screen. floor-agent does from version 0.4, unless its config \
+             says screen = false: https://usefloor.dev/docs/services/floor-connect#the-screen"
         )));
     }
     if s.connect.count(slug, Some(hw)) >= PER_DEVICE {
@@ -397,7 +424,11 @@ async fn ring(s: &RealtimeState, slug: &str, hw: &str, who: &Caller, ask: Ask<'_
         "rows": rows,
         "expires_at": expires_at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default(),
     });
-    if let Err(e) = s.bridge.publish(&ring_topic(slug, hw), &ring, false).await {
+    if let Err(e) = s
+        .bridge
+        .publish(&format!("{slug}/{hw}/{}", kind.ring()), &ring, false)
+        .await
+    {
         s.connect.open.lock().expect("connect lock").remove(&id);
         end(
             s,
@@ -422,11 +453,11 @@ async fn ring(s: &RealtimeState, slug: &str, hw: &str, who: &Caller, ask: Ask<'_
     })
 }
 
-/// Whether the device's own program listens for rings.
-fn answers(s: &RealtimeState, slug: &str, hw: &str) -> bool {
+/// Whether the device's own program listens for this ring.
+fn answers(s: &RealtimeState, slug: &str, hw: &str, ring: &str) -> bool {
     s.bridge
         .broker()
-        .is_some_and(|b| b.hears(&format!("{slug}:{hw}"), &ring_topic(slug, hw)))
+        .is_some_and(|b| b.hears(&format!("{slug}:{hw}"), &format!("{slug}/{hw}/{ring}")))
 }
 
 async fn start(
@@ -441,14 +472,17 @@ async fn start(
     if who.ai_tool.is_some() {
         // Its tickets are for a program that opens a WebSocket.
         return Err(Error::forbidden(format!(
-            "an AI tool opens its shell with POST /v1/projects/{slug}/devices/{hw}/connect/shell"
+            "an AI tool opens its shell with POST /v1/projects/{slug}/devices/{hw}/connect/shell, \
+             and sees the screen with POST /v1/projects/{slug}/devices/{hw}/connect/screenshot"
         )));
     }
-    if body.kind != "shell" {
-        return Err(Error::invalid("a session's kind is shell"));
-    }
+    let kind = match body.kind.as_str() {
+        "shell" => Kind::Shell,
+        "screen" => Kind::Screen,
+        _ => return Err(Error::invalid("a session's kind is shell or screen")),
+    };
     let ask = Ask {
-        kind: Kind::Shell,
+        kind,
         what: None,
         size: (body.cols.clamp(20, 500), body.rows.clamp(5, 200)),
         taker: None,
@@ -468,6 +502,7 @@ async fn start(
         if let Some(mut slot) = unpaired {
             let reason = match slot.waiting.as_ref().map(|w| w.0) {
                 Some(Side::Person) | None => "the device didn't answer",
+                Some(Side::Device) if kind == Kind::Screen => "nobody opened the screen",
                 Some(Side::Device) => "nobody opened the terminal",
             };
             if let Some((_, ws)) = slot.waiting.take() {
@@ -646,7 +681,7 @@ async fn arrive(s: RealtimeState, id: Uuid, side: Side, mut socket: WebSocket) {
     connected(&s, id).await;
     let (reason, to_device, from_device) = pipe(&s, &terms, device, person).await;
     s.connect.open.lock().expect("connect lock").remove(&id);
-    end(&s, id, reason, None, to_device, from_device).await;
+    end(&s, id, &reason, None, to_device, from_device).await;
 }
 
 async fn connected(s: &RealtimeState, id: Uuid) {
@@ -722,14 +757,14 @@ async fn over(s: &RealtimeState, t: &Terms) -> Option<&'static str> {
     }
 }
 
-/// Pipe the two sockets until one closes, the shell exits, time runs out, or the device or the
+/// Pipe the two sockets until one closes, the shell exits, the screen fails, time runs out, or the device or the
 /// person loses access. Answers why it ended and the bytes each way.
 async fn pipe(
     s: &RealtimeState,
     terms: &Terms,
     device: WebSocket,
     person: WebSocket,
-) -> (&'static str, i64, i64) {
+) -> (String, i64, i64) {
     let (mut dev_tx, mut dev_rx) = device.split();
     let (mut per_tx, mut per_rx) = person.split();
     let (mut to_device, mut from_device) = (0i64, 0i64);
@@ -740,6 +775,7 @@ async fn pipe(
     recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Something typed or printed; a ping isn't.
     let mut active = tokio::time::Instant::now();
+    let mut failed = None;
     let reason = loop {
         tokio::select! {
             () = &mut deadline => break "it reached 8 hours",
@@ -756,36 +792,41 @@ async fn pipe(
                 Some(Ok(Message::Text(t))) => {
                     if dev_tx.send(Message::Text(t)).await.is_err() { break "the device went away"; }
                 }
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break "the terminal was closed",
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break CLOSED,
                 Some(Ok(_)) => {}
             },
             m = dev_rx.next() => match m {
                 Some(Ok(Message::Binary(b))) => {
                     active = tokio::time::Instant::now();
                     from_device += i64::try_from(b.len()).unwrap_or(0);
-                    if per_tx.send(Message::Binary(b)).await.is_err() { break "the terminal was closed"; }
+                    if per_tx.send(Message::Binary(b)).await.is_err() { break CLOSED; }
                 }
                 Some(Ok(Message::Text(t))) => {
-                    let exit = serde_json::from_str::<serde_json::Value>(&t)
-                        .is_ok_and(|v| v["type"] == "exit");
+                    let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
                     let _ = per_tx.send(Message::Text(t)).await;
-                    if exit { break "the shell exited"; }
+                    if v["type"] == "exit" { break "the shell exited"; }
+                    if v["type"] == "error" {
+                        failed = v["message"].as_str().map(|m| m.chars().take(300).collect());
+                        break "the device couldn't show it";
+                    }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break "the device went away",
                 Some(Ok(_)) => {}
             },
         }
     };
-    let frame = |r: &str| {
-        Message::Close(Some(CloseFrame {
-            code: 1000,
-            reason: r.to_owned().into(),
-        }))
-    };
-    let _ = per_tx.send(frame(reason)).await;
-    let _ = dev_tx.send(frame(reason)).await;
+    let frame = Message::Close(Some(CloseFrame {
+        code: 1000,
+        reason: reason.into(),
+    }));
+    let _ = per_tx.send(frame.clone()).await;
+    let _ = dev_tx.send(frame).await;
+    let reason = failed.unwrap_or_else(|| reason.to_owned());
     (reason, to_device, from_device)
 }
+
+/// Why a session ended that its person left.
+const CLOSED: &str = "the person closed it";
 
 async fn close(mut ws: WebSocket, reason: &str) {
     let _ = ws
@@ -859,7 +900,8 @@ struct ListQuery {
 struct SessionRow {
     id: Uuid,
     hardware_id: String,
-    /// `shell`, `command`, `logs`, `check` (the health check), `read` or `write` (a file).
+    /// `shell`, `command`, `logs`, `check` (the health check), `read` or `write` (a file),
+    /// `screen` or `screenshot`.
     kind: String,
     /// The command, or the file's path.
     what: Option<String>,

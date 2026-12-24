@@ -57,6 +57,7 @@ export const paths = {
   project: (slug: string) => p(slug),
   devices: (slug: string) => `${p(slug)}/fleet/devices`,
   device: (slug: string, id: string) => `${p(slug)}/fleet/devices/${e(id)}`,
+  deviceScreen: (slug: string, id: string) => `${p(slug)}/fleet/devices/${e(id)}/screen`,
   deviceConnect: (slug: string, id: string) => `${p(slug)}/fleet/devices/${e(id)}/connect`,
   map: (slug: string) => `${p(slug)}/fleet/map`,
   releases: (slug: string) => `${p(slug)}/fleet/releases`,

@@ -64,6 +64,8 @@ while let Some(event) = conn.next().await {
 - **Floor Connect** (feature `connect`): answer shells and single commands with a
   `ConnectPolicy`. Off unless the device sets one. They get a clean environment, not the
   agent's variables, and a command that runs out of time ends with everything it started.
+  `ConnectPolicy::screen` names the command that shows the device's screen, such as
+  `floor-agent screen`.
 
 The protocol is in [docs/devices.md](../docs/devices.md). [tests/links.rs](tests/links.rs) runs
 the SDK over links that go silent, crawl, or cut in the middle of a message. End-to-end tests

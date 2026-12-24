@@ -196,6 +196,8 @@ with another audience than Floor's URL. See [Deploy](/docs/ship/deploy) and
 | `floor devices simulate <project> --hardware-id <id> [--allow-shell]` | Act as a device: make a key, claim, wait for approval, get a token, connect to MQTT. With `--allow-shell` it answers Floor Connect too, as you, on this computer. |
 | `floor connect <project>/<device>` | Open a shell on a Linux device. Ctrl-] leaves it. |
 | `floor connect [--timeout <seconds>] <project>/<device> -- <command>` | Run one command there, print what it prints and end with its exit code (255 when it was stopped). It gets 30 seconds, or up to 300 with `--timeout`. `--json` gives output, errors and exit code apart. |
+| `floor connect <project>/<device> --screenshot[=<file>]` | Save a picture of its screen as a JPEG: in this folder with the device's ID and the time as its name, or as `<file>`. `-` writes it to the output. From version 0.7.1. |
+| `floor connect <project>/<device> --screen` | Open its live screen in your browser, to look at it or use its mouse and keyboard. From version 0.7.1. |
 | `floor claim-codes list \| create \| delete <project>` | Claim codes to print on device labels (shown once). |
 | `floor media …` | Cameras, viewer leases, snapshots and recordings: `status`, `cameras`, `add`, `set`, `remove`, `watch`, `leases`, `end`, `snapshot`, `recordings`. |
 | `floor releases …` | Signed firmware and edge models, rolled out in rings: `list`, `show`, `upload`, `rollout`, `pause`, `resume`, `abort`, `advance`, `remove`, `keys list \| add \| revoke`. |

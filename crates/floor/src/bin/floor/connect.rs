@@ -1,5 +1,6 @@
 //! `floor connect <project>/<device>`: a shell on a Linux device through Floor (Floor Connect),
-//! or with `-- <command>`, one command. And the device's side: answering a ring
+//! or with `-- <command>`, one command; its screen with `--screenshot` or `--screen`. And the
+//! device's side: answering a ring
 //! (`<project>/<device>/connect/ring`) with a shell or a command, for `floor devices simulate
 //! --allow-shell`. (A real device answers with the device SDK.)
 
@@ -8,7 +9,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use floor::api::ConnectOutput;
+use base64::Engine;
+use floor::api::{ConnectInfo, ConnectOutput, ConnectPicture};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use reqwest::Method;
 use serde::Deserialize;
@@ -73,6 +75,87 @@ pub async fn run(
     }
     // As ssh does; 255 is its own failure, not the command's.
     std::process::exit(ran.exit_code.unwrap_or(255));
+}
+
+/// Save a picture of `target`'s screen in `file`: `-` is the output, and without a name it gets one.
+pub async fn screenshot(
+    client: &Client,
+    target: &str,
+    file: &str,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (project, hw) = parts(target)?;
+    let p: ConnectPicture = client
+        .call_within(
+            Duration::from_secs(90),
+            Method::POST,
+            &format!("/v1/projects/{project}/devices/{hw}/connect/screenshot"),
+            &json!({}),
+        )
+        .await?;
+    let picture = base64::engine::general_purpose::STANDARD
+        .decode(&p.data)
+        .context("Floor sent something that isn't a picture")?;
+    if file == "-" {
+        std::io::stdout().write_all(&picture)?;
+        return Ok(());
+    }
+    let file = if file.is_empty() {
+        let now = time::OffsetDateTime::now_utc();
+        let format = time::macros::format_description!("[year][month][day]-[hour][minute][second]");
+        format!("{hw}-{}.jpg", now.format(format)?)
+    } else {
+        file.to_owned()
+    };
+    std::fs::write(&file, &picture).with_context(|| format!("couldn't write {file}"))?;
+    if json {
+        println!(
+            "{}",
+            json!({ "file": file, "width": p.width, "height": p.height, "size": p.size })
+        );
+    } else {
+        println!(
+            "Saved {file} ({} × {}, {} KB)",
+            p.width,
+            p.height,
+            p.size.div_ceil(1024)
+        );
+    }
+    Ok(())
+}
+
+/// Open `target`'s screen in the console.
+pub async fn screen(client: &Client, endpoint: &str, target: &str) -> anyhow::Result<()> {
+    #[derive(Deserialize)]
+    struct Found {
+        id: uuid::Uuid,
+    }
+    let (project, hw) = parts(target)?;
+    let at = format!("/v1/projects/{project}/devices/{hw}");
+    let device: Found = client.get(&at).await?;
+    // Said here rather than on a page that opens.
+    let info: ConnectInfo = client.get(&format!("{at}/connect")).await?;
+    if !info.screen {
+        bail!(
+            "{hw} {}",
+            if info.online {
+                "doesn't show its screen: https://usefloor.dev/docs/services/floor-connect#the-screen"
+            } else {
+                "is offline; it can answer once it's connected"
+            }
+        );
+    }
+    let page = format!(
+        "{}/p/{project}/fleet/devices/{}/screen",
+        endpoint.trim_end_matches('/'),
+        device.id
+    );
+    if crate::open_browser(&page) {
+        println!("Opened {page}");
+    } else {
+        println!("Open {page}");
+    }
+    Ok(())
 }
 
 /// Open a shell on `target` (`project/device`) in this terminal. Ctrl-] leaves.

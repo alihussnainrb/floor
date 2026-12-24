@@ -126,11 +126,12 @@ POST /v1/projects/{slug}/devices/{hw}/commands  {name, args?, timeout_secs?}; th
 GET /v1/projects/{slug}/devices/{hw}/config
 PATCH /v1/projects/{slug}/devices/{hw}/config  {set: {key: value}, remove: [key]}
 GET /v1/projects/{slug}/devices/{hw}/connect  what Floor Connect can do on it now
-POST /v1/projects/{slug}/devices/{hw}/connect  a terminal for a person; AI tools use connect/shell
+POST /v1/projects/{slug}/devices/{hw}/connect  a terminal, or the screen live, for a person; AI tools use connect/shell and connect/screenshot
 GET /v1/projects/{slug}/devices/{hw}/connect/check  a health check run on the device
 GET /v1/projects/{slug}/devices/{hw}/connect/logs  the system's logs: ?unit&lines&minutes&contains
 POST /v1/projects/{slug}/devices/{hw}/connect/read-file  {path}
 POST /v1/projects/{slug}/devices/{hw}/connect/run  one command: {command, timeout_secs?}
+POST /v1/projects/{slug}/devices/{hw}/connect/screenshot  a picture of its screen in base64: {max_side?}. device_screenshot shows it
 POST /v1/projects/{slug}/devices/{hw}/connect/shell  {cols?, rows?}
 POST /v1/projects/{slug}/devices/{hw}/connect/write-file  {path, content}
 GET /v1/projects/{slug}/devices/{hw}/connection

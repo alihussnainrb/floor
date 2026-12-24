@@ -52,6 +52,7 @@ import { SuperUsers } from '@/pages/admin/SuperUsers'
 
 // MapLibre is large: only the map page loads it.
 const DeviceConnect = lazy(() => import('@/pages/devices/DeviceConnect').then((m) => ({ default: m.DeviceConnect })))
+const DeviceScreen = lazy(() => import('@/pages/devices/DeviceScreen').then((m) => ({ default: m.DeviceScreen })))
 const FleetMap = lazy(() => import('@/pages/devices/FleetMap').then((m) => ({ default: m.FleetMap })))
 import { AuthKeys } from '@/pages/auth/AuthKeys'
 import { AuthOrg } from '@/pages/auth/AuthOrg'
@@ -334,6 +335,14 @@ export function App() {
             element={
               <Suspense fallback={null}>
                 <DeviceConnect />
+              </Suspense>
+            }
+          />
+          <Route
+            path="fleet/devices/:id/screen"
+            element={
+              <Suspense fallback={null}>
+                <DeviceScreen />
               </Suspense>
             }
           />
