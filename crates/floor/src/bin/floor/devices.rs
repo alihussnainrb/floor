@@ -108,7 +108,7 @@ pub enum DevicesCmd {
         /// The device type it claims as (releases target it), e.g. gate-controller.
         #[arg(long, default_value = "Simulator")]
         kind: String,
-        /// While staying, answer Floor Connect rings with a real shell on this machine
+        /// While staying, answer Floor Connect with a real shell and commands on this machine
         /// (`floor connect <project>/<device>`). Only for trying Connect on your own computer.
         #[arg(long)]
         allow_shell: bool,

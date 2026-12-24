@@ -13,7 +13,7 @@ In `Cargo.toml` (`floor new` writes this for you):
 
 ```toml
 [dependencies]
-floor = { package = "usefloor", version = "0.6" }
+floor = { package = "usefloor", version = "0.7" }
 ```
 
 `package = "usefloor"` keeps the name `floor` in your code. Installing needs no token, on a
@@ -167,7 +167,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-floor = { package = "usefloor", version = "0.6" }
+floor = { package = "usefloor", version = "0.7" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "uuid", "time", "json", "migrate", "macros"] }
@@ -176,7 +176,7 @@ sqlx = { version = "0.9", default-features = false, features = ["postgres", "run
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [build-dependencies]
-floor = { package = "usefloor", version = "0.6", default-features = false, features = ["build"] }
+floor = { package = "usefloor", version = "0.7", default-features = false, features = ["build"] }
 ```
 
 ### `build.rs`

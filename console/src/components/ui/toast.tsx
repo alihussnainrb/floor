@@ -2,6 +2,7 @@ import { CheckIcon, CircleAlertIcon, XIcon } from 'lucide-react'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
 
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 type Tone = 'success' | 'error' | 'pending'
@@ -12,6 +13,8 @@ export interface Toast {
   title: string
   body?: string
   link?: { label: string; to: string }
+  /** A button on a success, to take it back while it shows. */
+  action?: { label: string; onClick: () => void }
 }
 
 let toasts: Toast[] = []
@@ -37,11 +40,11 @@ function dismiss(id: number) {
 
 /**
  * Feedback for something the operator did: pending while it runs, then done or failed. Success
- * fades after 4 s; errors stay until closed.
+ * fades after 4 s (10 s with a button on it); errors stay until closed.
  */
 export const toast = {
-  success: (title: string, body?: string, link?: Toast['link']) =>
-    add({ tone: 'success', title, body, link }),
+  success: (title: string, body?: string, link?: Toast['link'], action?: Toast['action']) =>
+    add({ tone: 'success', title, body, link, action }),
   error: (title: string, body?: string) => add({ tone: 'error', title, body }),
   pending: (title: string) => add({ tone: 'pending', title }),
   /** Replace a pending toast with its outcome. */
@@ -66,9 +69,9 @@ function useToasts() {
 function ToastItem({ t }: { t: Toast }) {
   useEffect(() => {
     if (t.tone !== 'success') return
-    const timer = setTimeout(() => dismiss(t.id), 4000)
+    const timer = setTimeout(() => dismiss(t.id), t.action ? 10_000 : 4000)
     return () => clearTimeout(timer)
-  }, [t.id, t.tone])
+  }, [t.id, t.tone, t.action])
 
   return (
     <div
@@ -105,6 +108,19 @@ function ToastItem({ t }: { t: Toast }) {
               </>
             ) : null}
           </div>
+        ) : null}
+        {t.action ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-2"
+            onClick={() => {
+              dismiss(t.id)
+              t.action?.onClick()
+            }}
+          >
+            {t.action.label}
+          </Button>
         ) : null}
       </div>
       {t.tone !== 'pending' ? (

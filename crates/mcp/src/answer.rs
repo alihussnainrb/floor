@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use floor::api::{
-    Alert, AlertSeverity, AlertState, AlertsOverview, Device, DeviceStatus, LogLine, SqlResult,
-    SqlTable,
+    Alert, AlertSeverity, AlertState, AlertsOverview, ConnectOutput, ConnectShell, Device,
+    DeviceStatus, LogLine, SqlResult, SqlTable,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -24,6 +24,67 @@ pub fn cut(mut text: String, max: usize) -> String {
         text.push_str("\n… (cut: ask for less, e.g. with a limit)");
     }
     text
+}
+
+/// `text` in at most about `max` bytes: its start and its end, since a command's last lines tell
+/// as much as its first.
+fn ends(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let (mut head, mut tail) = (max / 2, text.len() - max / 2);
+    while !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!(
+        "{}\n[… {} bytes left out here: ask for less, e.g. with head, tail or grep …]\n{}",
+        &text[..head],
+        tail - head,
+        &text[tail..]
+    )
+}
+
+/// How a command on a device went: its output, its errors, then how it ended.
+pub fn output(r: &ConnectOutput, max: usize) -> String {
+    let mut out = ends(&r.stdout, max / 4 * 3);
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !r.stderr.is_empty() {
+        let _ = writeln!(out, "[errors]\n{}", ends(&r.stderr, max / 4).trim_end());
+    }
+    let secs = r.duration_ms as f64 / 1000.0;
+    let _ = match (&r.stopped, r.exit_code) {
+        (Some(why), _) => write!(out, "[stopped after {secs:.1} s: {why}]"),
+        (None, Some(code)) => write!(out, "[exit code {code} after {secs:.1} s]"),
+        (None, None) => write!(out, "[ended after {secs:.1} s without an exit code]"),
+    };
+    out
+}
+
+/// What a shell on a device printed, and whether it's still open.
+pub fn shell(r: &ConnectShell, max: usize) -> String {
+    let mut out = String::new();
+    if r.left_out > 0 {
+        let _ = writeln!(out, "[… {} older bytes left out …]", r.left_out);
+    }
+    out.push_str(&ends(&r.output, max));
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    let _ = match &r.ended {
+        Some(why) => write!(out, "[shell {} is closed: {why}]", r.session),
+        None if r.output.is_empty() => write!(
+            out,
+            "[shell {} is open; it printed nothing new yet]",
+            r.session
+        ),
+        None => write!(out, "[shell {} is open]", r.session),
+    };
+    out
 }
 
 /// JSON without the spacing. A list that is too long keeps the items that fit whole, so what's
@@ -403,6 +464,24 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
+
+    #[test]
+    fn a_long_output_keeps_its_ends_and_how_it_ended() {
+        let r = ConnectOutput {
+            session: uuid::Uuid::nil(),
+            exit_code: None,
+            stopped: Some("it ran longer than 30 seconds".into()),
+            stdout: format!("first{}last", "é".repeat(5000)),
+            stderr: "x".repeat(5000),
+            cut: false,
+            duration_ms: 30_040,
+        };
+        let text = output(&r, 1000);
+        assert!(text.len() < 1300, "{}", text.len());
+        assert!(text.starts_with("firsté") && text.contains("élast\n[errors]\nxx"));
+        assert!(text.contains("bytes left out here"));
+        assert!(text.ends_with("[stopped after 30.0 s: it ran longer than 30 seconds]"));
+    }
 
     #[test]
     fn a_long_list_is_cut_between_items() {

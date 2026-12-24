@@ -160,7 +160,11 @@ static void on_ota(floor_device_t *d, const floor_ota_offer_t *offer, void *user
 
 ## A shell from Floor
 
-On a device that can run one, set `on_connect_ring`. The SDK calls it when a person on your team asks for a shell (**Connect** on the device's page). The SDK has checked that the ring comes from the device's own Floor and hasn't expired. Your code opens the WebSocket and pipes a terminal through it; [Devices](https://github.com/alihussnainrb/floor/blob/main/docs/devices.md) has the messages. Leave it unset and the device never hears a ring. The [Rust SDK](/docs/services/device-sdk-rust) has the whole agent.
+On a device that can run one, set `on_connect_ring`. The SDK calls it when a person on your team asks for a shell (**Connect** on the device's page). The SDK has checked that the ring comes from the device's own Floor and hasn't expired. Your code opens the WebSocket and pipes a terminal through it; [Devices](https://github.com/alihussnainrb/floor/blob/main/docs/devices.md#floor-connect-a-shell-on-a-linux-device) has the messages.
+
+Look at `ring->kind` first and answer only what your code can do. `shell` is a terminal. `command` runs one command: `floor connect … -- <command>`, and everything AI tools do except shells. Don't answer a kind you don't know: Floor tells whoever asked that the device didn't answer. Leave `on_connect_ring` unset and the device never hears a ring.
+
+The [Rust SDK](/docs/services/device-sdk-rust) has both, and so does the ready program [floor-agent](/docs/services/floor-connect).
 
 ## Errors
 

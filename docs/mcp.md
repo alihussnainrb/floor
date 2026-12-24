@@ -23,7 +23,14 @@ agents can work with Floor: read deployments, logs, alerts, devices, releases an
   - `list_releases`, `queues`;
   - `database_tables`, and `run_sql`: one statement in a read-only transaction. It goes through
     `POST …/sql/run`, so a look-only connection can't use it;
+  - `device_logs`, `device_diagnostics`: a Linux device's own logs and a health check, through
+    Floor Connect;
   - `search_docs`, `read_doc`.
+- **Tools that control a Linux device:** `device_exec`, `device_read_file`, `device_write_file`,
+  and `device_shell_open`, `device_shell`, `device_shell_close`. They need a token that may write
+  and the project's switch, which an owner turns on in the console ([Floor
+  Connect](devices.md#ai-tools)). Calls through `/mcp` carry `floor_identity::ai_tools::ThroughMcp`
+  to the API, so a personal access token counts as an AI tool there too.
 - **`project` can be left out** of `alerts`, `queues`, `list_releases`, `list_deployments` and
   `search_logs`: a customer then gets each of their projects in turn (up to 20), a super user
   all of Floor's.

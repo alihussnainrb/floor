@@ -13,6 +13,7 @@ import {
   type AuthDomainEnrollment,
   type AuthSettings,
   type CreateAuthOrg,
+  type AuthUserFilter,
   type CreateAuthUser,
   type SaveAuthRole,
   type UpdateAuthOrg,
@@ -1488,19 +1489,21 @@ export function usePutAuthSettings(slug: string) {
   return useDataMutation(authKey(slug), (body: AuthSettings) => authApi.putSettings(slug, body))
 }
 
-export function useAuthUsers(slug: string, o: { status?: string; q?: string }) {
+const userFilterKey = (o: AuthUserFilter) => [o.status ?? '', o.q ?? '', o.role ?? '', o.org_role ?? '']
+
+export function useAuthUsers(slug: string, o: AuthUserFilter, enabled = true) {
   return useQuery({
-    queryKey: [...authKey(slug), 'users', o.status ?? '', o.q ?? ''],
+    queryKey: [...authKey(slug), 'users', ...userFilterKey(o)],
     queryFn: () => authApi.users(slug, o),
-    enabled: !!slug,
+    enabled: !!slug && enabled,
     placeholderData: (prev) => prev,
   })
 }
 
 /** The Users page's list: a page of 50 at a time, each asked for when it's wanted. */
-export function useAuthUserPages(slug: string, o: { status?: string; q?: string }) {
+export function useAuthUserPages(slug: string, o: AuthUserFilter) {
   return useInfiniteQuery({
-    queryKey: [...authKey(slug), 'user-pages', o.status ?? '', o.q ?? ''],
+    queryKey: [...authKey(slug), 'user-pages', ...userFilterKey(o)],
     queryFn: ({ pageParam }) => authApi.users(slug, { ...o, before: pageParam || undefined }),
     initialPageParam: '',
     getNextPageParam: (last) => last.next || undefined,
@@ -1667,8 +1670,20 @@ export function useUpdateAuthRole(slug: string) {
   return useDataMutation(authKey(slug), (v: { key: string; body: SaveAuthRole }) => authApi.updateRole(slug, v.key, v.body))
 }
 
+export function useAuthRoleChanges(slug: string) {
+  return useQuery({ queryKey: [...authKey(slug), 'role-changes'], queryFn: () => authApi.roleChanges(slug), enabled: !!slug })
+}
+
+export function useUndoAuthRoleChange(slug: string) {
+  return useDataMutation(authKey(slug), (id: string) => authApi.undoRoleChange(slug, id))
+}
+
 export function useDeleteAuthRole(slug: string) {
-  return useDataMutation(authKey(slug), (key: string) => authApi.deleteRole(slug, key))
+  return useDataMutation(authKey(slug), (v: { key: string; moveTo?: string }) => authApi.deleteRole(slug, v.key, v.moveTo))
+}
+
+export function useSaveAuthRolePermissions(slug: string) {
+  return useDataMutation(authKey(slug), (roles: Record<string, string[]>) => authApi.saveRolePermissions(slug, roles))
 }
 
 export function useCreateAuthPermission(slug: string) {

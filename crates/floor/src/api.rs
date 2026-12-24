@@ -5570,6 +5570,41 @@ pub struct CreateAuthPermission {
     pub description: String,
 }
 
+/// What a change gave one role and took from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthRoleDiff {
+    pub role: String,
+    pub gained: Vec<String>,
+    pub lost: Vec<String>,
+    /// Members who held the role then.
+    pub people: i64,
+}
+
+/// `POST …/auth/role-changes`: what each named role may do from now on, saved as one change.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SaveAuthRolePermissions {
+    pub roles: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// A change to what roles may do (`GET …/auth/role-changes`, newest first), which
+/// `POST …/auth/role-changes/{id}/undo` takes back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthRoleChange {
+    pub id: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub actor: String,
+    pub roles: Vec<AuthRoleDiff>,
+    /// The permission it deleted, or brought back.
+    #[serde(default)]
+    pub permission: Option<String>,
+    /// It undid this earlier change.
+    #[serde(default)]
+    pub undo_of: Option<Uuid>,
+    /// Undone since.
+    pub undone: bool,
+}
+
 /// The roles and permissions, for drawing a role picker (`GET /auth/v1/{project}/roles`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthRoles {
@@ -5703,4 +5738,52 @@ pub struct SqlRunRecord {
     pub error: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
+}
+
+// --- Floor Connect ---------------------------------------------------------------------------
+
+/// What Floor Connect can do on a device now.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectInfo {
+    pub online: bool,
+    /// The device's own program answers Floor Connect.
+    pub answers: bool,
+    /// AI tools may control it, not only read its logs and its health check.
+    pub ai_tools: bool,
+    /// Sessions open on it now.
+    pub open: usize,
+}
+
+/// How a command went on a device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectOutput {
+    pub session: uuid::Uuid,
+    /// None when it was stopped before it finished (`stopped` says why).
+    pub exit_code: Option<i32>,
+    pub stopped: Option<String>,
+    pub stdout: String,
+    pub stderr: String,
+    /// The middle of a long output is left out, and says so.
+    pub cut: bool,
+    pub duration_ms: u64,
+}
+
+/// A text file on a device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectFile {
+    pub session: uuid::Uuid,
+    pub path: String,
+    pub size: u64,
+    pub content: String,
+}
+
+/// What a shell that Floor holds open on a device printed since the last request.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectShell {
+    pub session: uuid::Uuid,
+    pub output: String,
+    /// Bytes from before that nobody read in time.
+    pub left_out: u64,
+    /// Why it's over, once it is.
+    pub ended: Option<String>,
 }

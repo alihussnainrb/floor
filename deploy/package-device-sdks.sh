@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # The device SDKs' release files (.github/workflows/device-sdk-release.yml), made in a folder:
 #
-#   deploy/package-device-sdks.sh dist           # all of them
+#   deploy/package-device-sdks.sh dist           # the SDKs
 #   deploy/package-device-sdks.sh dist c arduino # without the Rust crate (no cargo needed)
+#   deploy/package-device-sdks.sh dist agent     # floor-agent, for this computer's processor
 #
 #   floor-device-c-<version>.zip        floor_device/: the C SDK, also an ESP-IDF component
 #   floor-esp-idf-example-<version>.zip an ESP-IDF project with the SDK in components/
 #   FloorDevice-<version>.zip           the Arduino library
 #   usefloor-device-<version>.crate     the Rust SDK, as crates.io would get it
+#   floor-agent-<version>-linux-<x86_64|aarch64>.tar.gz  the ready program for Linux devices
 #
 # They share one version, and this fails when the files that carry it disagree.
 set -euo pipefail
@@ -58,7 +60,18 @@ for part in "$@"; do
       (cd "$root" && cargo package --locked -p usefloor-device --target-dir "$stage/target")
       cp "$stage/target/package/usefloor-device-$version.crate" "$out/"
       ;;
-    *) echo "unknown part: $part (c, arduino, rust)" >&2; exit 1 ;;
+    agent)
+      # With musl, all in one file: it runs whatever C library the device's Linux has. Needs
+      # musl-tools and `rustup target add <arch>-unknown-linux-musl`.
+      arch=$(uname -m)
+      target="$arch-unknown-linux-musl"
+      built="${CARGO_TARGET_DIR:-$root/target}/$target/release"
+      (cd "$root" && env "CC_${target//-/_}=musl-gcc" cargo build --release --locked -p usefloor-device --features agent \
+        --bin floor-agent --target "$target")
+      [ "$("$built/floor-agent" --version)" = "floor-agent $version" ]
+      tar -czf "$out/floor-agent-$version-linux-$arch.tar.gz" --owner=0 --group=0 -C "$built" floor-agent
+      ;;
+    *) echo "unknown part: $part (c, arduino, rust, agent)" >&2; exit 1 ;;
   esac
 done
 ls -l "$out"

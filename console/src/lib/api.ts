@@ -623,20 +623,44 @@ export interface PutIngestRule {
 
 export type DeviceStatus = 'pending' | 'active' | 'revoked'
 
-/** One Floor Connect session: who opened a shell on which device, and how it ended. */
+/** One thing done on a device through Floor Connect: who did it, and how it ended. */
 export interface ConnectSession {
   id: string
   hardware_id: string
-  kind: 'shell'
+  /** `check` is the health check; `read` and `write` are files. */
+  kind: 'shell' | 'command' | 'logs' | 'check' | 'read' | 'write'
+  /** The command, the file's path, or the service whose logs were read. */
+  what: string | null
   actor: string
+  /** The AI tool that did it for them, by the name it gives. */
+  ai_tool: string | null
   started_at: string
   connected_at: string | null
   ended_at: string | null
   end_reason: string | null
-  /** Bytes typed into the device. */
+  exit_code: number | null
+  /** Bytes sent to the device: typed, or a file's. */
   bytes_in: number
   /** Bytes the device sent back. */
   bytes_out: number
+}
+
+/** Whether a device answers Floor Connect now. */
+export interface ConnectInfo {
+  online: boolean
+  answers: boolean
+  /** The project lets AI tools run commands, change files and open shells. */
+  ai_tools: boolean
+  open: number
+}
+
+/** A project's switch for AI tools on its devices. */
+export interface ConnectSettings {
+  ai_tools: boolean
+  changed_at: string | null
+  /** Their email. */
+  changed_by: string | null
+  can_change: boolean
 }
 
 export interface ConnectStarted {
@@ -2154,8 +2178,12 @@ export const api = {
   cliLoginInfo: (code: string) => request<CliLogin>('POST', '/v1/auth/cli/info', { code }),
   startConnect: (slug: string, hw: string, size: { cols: number; rows: number }) =>
     request<ConnectStarted>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/connect`, { kind: 'shell', ...size }),
-  connectSessions: (slug: string, hw?: string) =>
-    request<ConnectSession[]>('GET', `/v1/projects/${enc(slug)}/connect/sessions${hw ? `?device=${enc(hw)}` : ''}`),
+  connectSessions: (slug: string, hw: string, limit: number) =>
+    request<ConnectSession[]>('GET', `/v1/projects/${enc(slug)}/connect/sessions?device=${enc(hw)}&limit=${limit}`),
+  connectInfo: (slug: string, hw: string) => request<ConnectInfo>('GET', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/connect`),
+  connectSettings: (slug: string) => request<ConnectSettings>('GET', `/v1/projects/${enc(slug)}/connect/settings`),
+  setConnectSettings: (slug: string, body: { ai_tools: boolean }) =>
+    request<ConnectSettings>('PUT', `/v1/projects/${enc(slug)}/connect/settings`, body),
   aiToolRequest: (id: string) => request<AiToolRequest>('GET', `/v1/ai-tools/requests/${enc(id)}`),
   allowAiTool: (id: string, body: { projects: string[] | null; access: 'read' | 'write'; days: number }) =>
     request<{ redirect: string }>('POST', `/v1/ai-tools/requests/${enc(id)}/allow`, body),
@@ -3460,8 +3488,28 @@ export interface AuthRole {
   name: string
   description: string
   permissions: string[]
+  /** People who have it, in any organization. */
   members: number
   orgs: number
+}
+
+/** What a change gave one role and took from it, and how many held it then. */
+export interface AuthRoleDiff {
+  role: string
+  gained: string[]
+  lost: string[]
+  people: number
+}
+
+export interface AuthRoleChange {
+  id: string
+  at: string
+  actor: string
+  roles: AuthRoleDiff[]
+  /** The permission it deleted, or brought back. */
+  permission: string | null
+  undo_of: string | null
+  undone: boolean
 }
 
 export interface AuthPermission {
@@ -3526,6 +3574,16 @@ export interface AuthUser {
   unsafe_metadata?: Record<string, unknown>
   /** In the list of users: the organizations they belong to, with their role in each. */
   orgs?: { id: string; slug: string; name: string; role: string }[]
+}
+
+/** Which users a list has: all of what's set must match. */
+export interface AuthUserFilter {
+  status?: string
+  q?: string
+  /** The project role they have. */
+  role?: string
+  /** A role they have in some organization. */
+  org_role?: string
 }
 
 export interface AuthUsers {
@@ -3607,8 +3665,8 @@ const authBase = (slug: string) => `/v1/projects/${enc(slug)}/auth`
 export const authApi = {
   settings: (slug: string) => request<AuthSettings>('GET', `${authBase(slug)}/settings`),
   putSettings: (slug: string, body: AuthSettings) => request<AuthSettings>('PUT', `${authBase(slug)}/settings`, body),
-  users: (slug: string, o: { status?: string; q?: string; before?: string } = {}) =>
-    request<AuthUsers>('GET', `${authBase(slug)}/users${qs({ status: o.status, q: o.q, before: o.before })}`),
+  users: (slug: string, o: AuthUserFilter & { before?: string } = {}) =>
+    request<AuthUsers>('GET', `${authBase(slug)}/users${qs({ status: o.status, q: o.q, role: o.role, org_role: o.org_role, before: o.before })}`),
   createUser: (slug: string, body: CreateAuthUser) => request<CreatedAuthUser>('POST', `${authBase(slug)}/users`, body),
   updateUser: (slug: string, id: string, body: UpdateAuthUser) =>
     request<AuthUser>('PATCH', `${authBase(slug)}/users/${enc(id)}`, body),
@@ -3654,7 +3712,14 @@ export const authApi = {
   createRole: (slug: string, body: SaveAuthRole) => request<AuthRole>('POST', `${authBase(slug)}/roles`, body),
   updateRole: (slug: string, key: string, body: SaveAuthRole) =>
     request<AuthRole>('PATCH', `${authBase(slug)}/roles/${enc(key)}`, body),
-  deleteRole: (slug: string, key: string) => request<void>('DELETE', `${authBase(slug)}/roles/${enc(key)}`),
+  roleChanges: (slug: string) => request<AuthRoleChange[]>('GET', `${authBase(slug)}/role-changes`),
+  undoRoleChange: (slug: string, id: string) => request<AuthRoles>('POST', `${authBase(slug)}/role-changes/${enc(id)}/undo`),
+  /** `moveTo`: the role its members and open invitations get. */
+  deleteRole: (slug: string, key: string, moveTo?: string) =>
+    request<void>('DELETE', `${authBase(slug)}/roles/${enc(key)}${qs({ move_to: moveTo })}`),
+  /** Saves what several roles may do as one change; null when nothing changed. */
+  saveRolePermissions: (slug: string, roles: Record<string, string[]>) =>
+    request<AuthRoleChange | null>('POST', `${authBase(slug)}/role-changes`, { roles }),
   createPermission: (slug: string, body: { key: string; name?: string; description?: string }) =>
     request<AuthPermission>('POST', `${authBase(slug)}/permissions`, body),
   deletePermission: (slug: string, key: string) => request<void>('DELETE', `${authBase(slug)}/permissions/${enc(key)}`),

@@ -299,16 +299,32 @@ fn taken(e: sqlx::Error) -> Error {
     }
 }
 
+/// Which users a list has: all of what's set must match.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UserFilter<'a> {
+    pub status: Option<&'a str>,
+    pub q: Option<&'a str>,
+    /// The project role they have.
+    pub role: Option<&'a str>,
+    /// A role they have in some organization.
+    pub org_role: Option<&'a str>,
+}
+
 /// A page of users, newest first, filtered by status and a search over name, email, username
 /// and phone. `before` is the last page's `next`.
 pub async fn list(
     db: &PgPool,
     project: Uuid,
-    status: Option<&str>,
-    q: Option<&str>,
+    f: UserFilter<'_>,
     before: Option<&str>,
     limit: i64,
 ) -> Result<AuthUsers> {
+    let UserFilter {
+        status,
+        q,
+        role,
+        org_role,
+    } = f;
     let before: Option<Uuid> = before.and_then(|b| b.parse().ok());
     let like = q.map(str::trim).filter(|q| !q.is_empty()).map(|q| {
         format!(
@@ -321,24 +337,31 @@ pub async fn list(
     let limit = limit.clamp(1, 200);
     const MATCHES: &str = "project_id = $1
             AND ($2::text IS NULL OR status = $2)
-            AND ($3::text IS NULL OR name ILIKE $3 OR email ILIKE $3 OR username ILIKE $3 OR phone ILIKE $3)";
+            AND ($3::text IS NULL OR name ILIKE $3 OR email ILIKE $3 OR username ILIKE $3 OR phone ILIKE $3)
+            AND ($4::text IS NULL OR role = $4)
+            AND ($5::text IS NULL OR id IN (SELECT m.user_id FROM auth.memberships m
+                                             WHERE m.project_id = $1 AND m.role = $5))";
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM auth.users WHERE {MATCHES}"
     )))
     .bind(project)
     .bind(status)
     .bind(&like)
+    .bind(role)
+    .bind(org_role)
     .fetch_one(db)
     .await?;
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM auth.users
           WHERE {MATCHES}
-            AND ($4::uuid IS NULL OR id < $4)
-          ORDER BY id DESC LIMIT $5"
+            AND ($6::uuid IS NULL OR id < $6)
+          ORDER BY id DESC LIMIT $7"
     )))
     .bind(project)
     .bind(status)
     .bind(&like)
+    .bind(role)
+    .bind(org_role)
     .bind(before)
     .bind(limit + 1)
     .fetch_all(db)

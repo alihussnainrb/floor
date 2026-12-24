@@ -151,6 +151,35 @@ pub async fn record_call(
     }
 }
 
+/// On a request Floor's MCP server makes for its caller, in-process: what the caller's program
+/// calls itself. Nobody can send this from outside, or leave it out, so a route can tell an AI
+/// tool from its person also when it signed in with a personal token.
+#[derive(Clone, Debug)]
+pub struct ThroughMcp(pub String);
+
+/// The AI tool that's asking, by name: one that signed in, or whoever calls through the MCP
+/// server. None for a person.
+pub async fn asking(
+    db: &PgPool,
+    secret: Option<&str>,
+    mcp: Option<&ThroughMcp>,
+) -> Result<Option<String>> {
+    let name: Option<String> = match secret {
+        Some(t) => {
+            sqlx::query_scalar(
+                "SELECT c.name FROM identity.access_tokens t
+                   JOIN identity.oidc_clients c ON c.id = t.client_id
+                  WHERE t.token_hash = $1",
+            )
+            .bind(tokens::hash(t))
+            .fetch_optional(db)
+            .await?
+        }
+        None => None,
+    };
+    Ok(name.or_else(|| mcp.map(|m| m.0.clone())))
+}
+
 fn rand_percent() -> u8 {
     let mut b = [0u8; 1];
     let _ = getrandom::fill(&mut b);

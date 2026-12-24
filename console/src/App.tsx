@@ -57,7 +57,10 @@ import { AuthKeys } from '@/pages/auth/AuthKeys'
 import { AuthOrg } from '@/pages/auth/AuthOrg'
 import { AuthOrgSettings } from '@/pages/auth/AuthOrgSettings'
 import { AuthOrgs } from '@/pages/auth/AuthOrgs'
-import { AuthRoles } from '@/pages/auth/AuthRoles'
+import { AuthPermissions } from '@/pages/auth/AuthPermissions'
+import { AuthRole } from '@/pages/auth/AuthRole'
+import { AuthRoleChanges } from '@/pages/auth/AuthRoleChanges'
+import { AuthAppRoles, AuthRoles } from '@/pages/auth/AuthRoles'
 import { AuthMessages } from '@/pages/auth/AuthMessages'
 import { AuthMethods } from '@/pages/auth/AuthMethods'
 import { AuthSignups } from '@/pages/auth/AuthSignups'
@@ -367,6 +370,10 @@ export function App() {
           <Route path="auth/orgs/settings" element={<AuthOrgSettings />} />
           <Route path="auth/orgs/:org" element={<AuthOrg />} />
           <Route path="auth/roles" element={<AuthRoles />} />
+          <Route path="auth/roles/app" element={<AuthAppRoles />} />
+          <Route path="auth/roles/permissions" element={<AuthPermissions />} />
+          <Route path="auth/roles/changes" element={<AuthRoleChanges />} />
+          <Route path="auth/roles/org/:role" element={<AuthRole />} />
           <Route path="messages" element={<ProvidersTab />} />
           <Route path="messages/providers/new" element={<ProviderNew />} />
           <Route path="messages/providers/new/:kind" element={<ProviderForm />} />

@@ -3,7 +3,9 @@ title: "Device SDK for Rust"
 description: "Run Floor's device protocol on Linux devices and gateways: an async Rust crate for the claim, token renewal, MQTT, readings that survive an outage, commands, settings and updates, and for gateways speaking for the devices behind them."
 ---
 
-The Rust SDK is the device side of Floor for Linux: gateways, single-board computers, edge boxes. You give it a key and a few settings. It claims the device, gets the one-hour token, connects to Floor's MQTT broker over TLS, renews the token before it ends and connects again after a drop. Every reading waits in an outbox until Floor has stored it. You get a stream of events: commands, settings and release offers. A **gateway** does the same for several devices at once, such as nodes behind a radio, each with its own identity in Floor.
+The Rust SDK is the device side of Floor for Linux: gateways, single-board computers, edge boxes. For a device that only needs to be on Floor and reachable, with no code of your own, use the ready program [floor-agent](/docs/services/floor-connect) instead.
+
+You give the SDK a key and a few settings. It claims the device, gets the one-hour token, connects to Floor's MQTT broker over TLS, renews the token before it ends and connects again after a drop. Every reading waits in an outbox until Floor has stored it. You get a stream of events: commands, settings and release offers. A **gateway** does the same for several devices at once, such as nodes behind a radio, each with its own identity in Floor.
 
 It runs on tokio. It lives in Floor's repository under [`sdk-device-rs/`](https://github.com/alihussnainrb/floor/tree/main/sdk-device-rs) and isn't on crates.io yet. [Devices and MQTT](/docs/services/devices-and-mqtt) explains the protocol it speaks.
 
@@ -124,7 +126,7 @@ Event::Ota(Some(offer)) => {
 
 ## A shell from Floor
 
-With the crate's `connect` feature, a person on your team can open a shell on the device from Floor: **Connect** on the device's page, or `floor connect sl/SL-GW-0142`. The device dials out, so it needs no open port. It's off unless the device asks for it:
+With the crate's `connect` feature, the device answers [Floor Connect](/docs/services/floor-connect): your team opens a shell on it or runs a command there, and AI tools read its logs and health, or control it once an owner allows that. The device dials out, so it needs no open port. It's off unless the device asks for it:
 
 ```rust
 use floor_device::ConnectPolicy;
@@ -133,7 +135,11 @@ Config::new("https://sl.floor.example", "sl", "SL-GW-0142")
     .connect(ConnectPolicy::shell("/usr/sbin/runuser").args(["-l", "floor"]).max_sessions(2))
 ```
 
-The shell runs as the user you choose and gets a clean environment, so secrets in your program's variables don't reach it. `Event::Connect` tells you when a session starts, ends or is refused.
+Shells and commands run as the user you choose and get a clean environment, so secrets in your program's variables don't reach them. The program you give has to take a shell's `-c <command>`, as `sh`, `bash`, `runuser -l <user>` and `su -l <user>` do. `max_sessions` counts shells and commands together.
+
+`Event::Connect` tells you when a session starts, ends or is refused. A command that runs out of time is ended with everything it started.
+
+Versions before 0.3 answer shells only.
 
 ## Gateways
 

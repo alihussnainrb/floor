@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use floor::api::{GatewayRequest, RouteKind};
+use floor_core::patience::{DEVICE_TIMEOUT, waits_for_a_device};
 use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::{Request, Response, StatusCode, Uri, Version};
 use http_body_util::combinators::UnsyncBoxBody;
@@ -326,6 +327,19 @@ fn is_webrtc_path(path: &str) -> bool {
         .any(|(i, s)| i > 0 && i + 2 >= n && matches!(*s, "whep" | "whip"))
 }
 
+/// How long an upstream has to start answering. Deploy uploads to floord (a .floor release, a
+/// site) send their whole body before the answer, and some requests wait for a device: those get
+/// as long as floord gives them.
+fn time_to_answer(usual: Duration, floord: bool, method: &http::Method, path: &str) -> Duration {
+    if floord && is_deploy_upload(method, path) {
+        usual.max(DEPLOY_UPLOAD_TIMEOUT)
+    } else if floord && waits_for_a_device(path) {
+        usual.max(DEVICE_TIMEOUT)
+    } else {
+        usual
+    }
+}
+
 fn is_deploy_upload(method: &http::Method, path: &str) -> bool {
     (method == http::Method::PUT && path.contains("/deployments/") && path.ends_with("/site"))
         || (method == http::Method::POST && path.ends_with("/bundles"))
@@ -380,14 +394,12 @@ async fn forward(
     *out.version_mut() = Version::HTTP_11;
     *out.headers_mut() = headers;
 
-    // Deploy uploads to floord (a .floor release, a site) send their whole body before
-    // the answer: give them as long as floord does.
-    let limit =
-        if route.kind == RouteKind::Floor && is_deploy_upload(out.method(), out.uri().path()) {
-            state.config.upstream_timeout.max(DEPLOY_UPLOAD_TIMEOUT)
-        } else {
-            state.config.upstream_timeout
-        };
+    let limit = time_to_answer(
+        state.config.upstream_timeout,
+        route.kind == RouteKind::Floor,
+        out.method(),
+        out.uri().path(),
+    );
     let mut resp = match tokio::time::timeout(limit, state.client.request(out)).await {
         Err(_) => {
             return text(
@@ -752,6 +764,19 @@ fn redirect(location: &str) -> Response<ProxyBody> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_floord_is_waited_for_longer() {
+        let usual = Duration::from_secs(60);
+        let (post, get) = (http::Method::POST, http::Method::GET);
+        let run = "/v1/projects/sl/devices/GW-1/connect/run";
+        assert_eq!(time_to_answer(usual, true, &post, run), DEVICE_TIMEOUT);
+        assert_eq!(time_to_answer(usual, true, &post, "/mcp"), DEVICE_TIMEOUT);
+        assert_eq!(time_to_answer(usual, false, &post, run), usual);
+        assert_eq!(time_to_answer(usual, true, &get, "/v1/projects"), usual);
+        let long = Duration::from_secs(1000);
+        assert_eq!(time_to_answer(long, true, &post, run), long);
+    }
 
     #[test]
     fn hop_by_hop_headers_are_dropped() {

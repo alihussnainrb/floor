@@ -10,6 +10,7 @@ pub mod http;
 pub mod meter;
 pub mod mqtt;
 pub mod net;
+pub mod patience;
 pub mod projects;
 pub mod secrets;
 #[cfg(unix)]
