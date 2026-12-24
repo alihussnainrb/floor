@@ -23,6 +23,7 @@
     "./ship/deploy",
     "./ship/environments",
     "./ship/sandbox-and-limits",
+    "./ship/billing",
     "./ship/self-host",
     "---Floor's services---",
     "./services/devices-and-mqtt",

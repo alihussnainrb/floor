@@ -1,6 +1,7 @@
 // A team's Billing (design: "Round 10 · Billing and payments", R10-TeamBilling and
 // R10-TeamGoPaid). Owners only, on Floor's hosted service. Paid: the plan, this period's bill,
-// the card (in Paddle), receipts, the spend limit and moving to Free. Free: Free next to Paid,
+// the card (in Paddle), receipts, the spend limit and moving to Free. Paid that Floor gave: what it
+// used, and a way to add a card and start paying. Free: Free next to Paid,
 // then Go Paid: the order, a spend limit to start with, and Paddle's form in the page, which
 // `floord paddle-setup` gives the console's look. Card details only go into Paddle's own frame:
 // Floor never sees them.
@@ -36,11 +37,37 @@ export function TeamBillingPage() {
   return b.billed ? <PaidBilling b={b} /> : <GivenPaid b={b} />
 }
 
-/** Floor gave the team Paid: there's no card, bill or limit, so only what it used. */
+/**
+ * Floor gave the team Paid: there's no bill or limit, so what it used, and a way to add a card.
+ * Paddle keeps a card only with a subscription, so adding one starts the usual bill (`?go=paid`).
+ */
 function GivenPaid({ b }: { b: TeamBilling }) {
+  const [params, setParams] = useSearchParams()
+  // Paddle's emails link here with a transaction to pay: Paddle.js opens it as it loads.
+  const [linked] = useState(() => params.has('_ptxn'))
+  usePaddle(linked ? b.checkout : null)
+  if (params.get('go') === 'paid') return <GoPaid b={b} given onBack={() => setParams({})} />
   return (
     <>
-      <PageHeader title="Billing" description="Your team is on Paid, on Floor. There's no card, no bill and no spend limit." />
+      <PageHeader title="Billing" description="Floor gave your team Paid. Nothing is charged, and there's no spend limit." />
+      <Panel
+        id="bill-card"
+        title="Card"
+        sub="Kept by Paddle, who charges it. Floor never sees the number."
+        right={
+          b.checkout ? (
+            <Button size="sm" variant="secondary" onClick={() => setParams({ go: 'paid' })}>
+              Add a card
+            </Button>
+          ) : null
+        }
+      >
+        <CardRow title="No card">
+          {b.checkout
+            ? `You don't need one. Adding it starts your bill: ${money(b.base_cents, true)} a month, plus usage past what's included.`
+            : "You don't need one, and this Floor isn't set up to take payments yet."}
+        </CardRow>
+      </Panel>
       <Panel id="bill-now" title="This period's usage" sub={`${periodText(b)}. What it would have cost; nothing is charged.`}>
         <BillLines lines={b.bill.lines} paid />
       </Panel>
@@ -149,8 +176,24 @@ function KeepPaid({ b }: { b: TeamBilling }) {
   )
 }
 
+/** The card, or that there's none, with a line about it. */
+function CardRow({ title, children }: { title: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-3 px-4 py-3.5">
+      <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted">
+        <CreditCardIcon className="size-4 text-muted-foreground" />
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="text-heading">{title}</span>
+        {children ? <span className="text-[12.5px] text-muted-foreground">{children}</span> : null}
+      </span>
+    </div>
+  )
+}
+
 function CardPanel({ b }: { b: TeamBilling }) {
   const change = useChangeCard()
+  const { ask, pending } = useLeavePaid(b)
   const qc = useQueryClient()
   const [setup, setSetup] = useState<PaddleSetup | null>(null)
   const [txn, setTxn] = useState<string | null>(null)
@@ -180,26 +223,41 @@ function CardPanel({ b }: { b: TeamBilling }) {
       title="Card"
       sub="Kept by Paddle, who charges it. Floor never sees the number."
       right={
-        <Button size="sm" variant="secondary" disabled={change.isPending} onClick={open}>
-          {change.isPending ? 'Opening…' : 'Change card'}
-        </Button>
+        <span className="flex flex-wrap gap-2">
+          {b.cancel_at ? null : (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={pending}
+              onClick={() =>
+                ask(
+                  'Remove your card?',
+                  `To pay with another card, use Change card instead. Paid needs a card, so removing it moves your team to Free on ${day(b.period_end)}. This period's usage is charged to it then, for the last time.`,
+                )
+              }
+            >
+              Remove card
+            </Button>
+          )}
+          <Button size="sm" variant="secondary" disabled={change.isPending} onClick={open}>
+            {change.isPending ? 'Opening…' : 'Change card'}
+          </Button>
+        </span>
       }
     >
-      <div className="flex items-center gap-3 px-4 py-3.5">
-        <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-lg border border-border bg-muted">
-          <CreditCardIcon className="size-4 text-muted-foreground" />
-        </span>
-        {b.card ? (
-          <span className="flex flex-col">
-            <span className="text-heading capitalize">
-              {b.card.brand ?? 'Card'} ending {b.card.last4}
-            </span>
-            {b.card.expires ? <span className="text-[12.5px] text-muted-foreground">Expires {b.card.expires}</span> : null}
-          </span>
-        ) : (
-          <span className="text-muted-foreground">Paddle hasn't told Floor which card yet.</span>
-        )}
-      </div>
+      {b.card ? (
+        <CardRow
+          title={
+            <>
+              <span className="capitalize">{b.card.brand ?? 'Card'}</span> ending {b.card.last4}
+            </>
+          }
+        >
+          {[b.card.expires ? `Expires ${b.card.expires}` : null, b.cancel_at ? `Not charged after ${day(b.cancel_at)}` : null].filter(Boolean).join(' · ')}
+        </CardRow>
+      ) : (
+        <CardRow title="Paddle hasn't told Floor which card yet." />
+      )}
     </Panel>
   )
 }
@@ -273,17 +331,24 @@ function Receipts({ b }: { b: TeamBilling }) {
   )
 }
 
-function BillingRail({ b, onLimit }: { b: TeamBilling; onLimit: () => void }) {
+/** Leaving Paid when the period ends: from the Plan section, or by removing the card. */
+function useLeavePaid(b: TeamBilling) {
   const move = useMoveToFree()
   const confirm = useConfirm()
-  const toFree = () =>
+  const ask = (title: string, first: string) =>
     confirm({
-      title: 'Move to Free?',
-      description: `Your team stays on Paid until ${day(b.period_end)}, and this period's usage is billed then. After that, Free's caps apply: if you use more, things stop until the month starts over. Nothing is deleted.`,
+      title,
+      description: `${first} After that, Free's caps apply: if you use more, things stop until the month starts over. Nothing is deleted.`,
       confirmLabel: 'Move to Free',
       destructive: true,
       onConfirm: () => move.mutateAsync(undefined).then(() => toast.success(`Moving to Free on ${day(b.period_end)}`)),
     })
+  return { ask, pending: move.isPending }
+}
+
+function BillingRail({ b, onLimit }: { b: TeamBilling; onLimit: () => void }) {
+  const { ask, pending } = useLeavePaid(b)
+  const toFree = () => ask('Move to Free?', `Your team stays on Paid until ${day(b.period_end)}, and this period's usage is billed then.`)
   return (
     <Rail label="Billing settings">
       <RailSection title="Spend limit">
@@ -308,7 +373,7 @@ function BillingRail({ b, onLimit }: { b: TeamBilling; onLimit: () => void }) {
       {!b.cancel_at ? (
         <RailSection title="Plan">
           <span className="text-[12.5px] text-muted-foreground">Move to Free at the end of this period. You can come back any time.</span>
-          <Button size="sm" variant="danger-outline" className="self-start" disabled={move.isPending} onClick={toFree}>
+          <Button size="sm" variant="danger-outline" className="self-start" disabled={pending} onClick={toFree}>
             Move to Free
           </Button>
         </RailSection>
@@ -387,7 +452,8 @@ function FreeBilling({ b }: { b: TeamBilling }) {
 /** The order as Paddle has it: the tax is only known once it has the country. */
 type Order = Pick<CheckoutEventsData, 'currency_code' | 'totals' | 'recurring_totals'>
 
-function GoPaid({ b, onBack }: { b: TeamBilling; onBack: () => void }) {
+/** Checkout. `given`: the team has Paid from Floor already, and adds a card to start paying. */
+function GoPaid({ b, given, onBack }: { b: TeamBilling; given?: boolean; onBack: () => void }) {
   const theme = useTheme()
   const qc = useQueryClient()
   const [limit, setLimit] = useState('5000')
@@ -436,8 +502,12 @@ function GoPaid({ b, onBack }: { b: TeamBilling; onBack: () => void }) {
   return (
     <>
       <PageHeader
-        title="Go Paid"
-        description="More included every month. Past that you pay only for what you use, up to a limit you set."
+        title={given ? 'Add a card' : 'Go Paid'}
+        description={
+          given
+            ? "Your team starts paying for Paid today. What it used before today isn't charged."
+            : 'More included every month. Past that you pay only for what you use, up to a limit you set.'
+        }
         actions={
           <Button variant="ghost" onClick={onBack}>
             <ArrowLeftIcon />
@@ -451,7 +521,7 @@ function GoPaid({ b, onBack }: { b: TeamBilling; onBack: () => void }) {
             <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-full bg-success-bg text-success">
               <CheckIcon className="size-5" />
             </span>
-            <span className="font-medium text-heading">You're on Paid</span>
+            <span className="font-medium text-heading">{given ? 'Your card is added' : "You're on Paid"}</span>
             <span className="text-[13px] text-muted-foreground">Paddle is telling Floor. This page updates in a few seconds.</span>
           </div>
         ) : (
@@ -470,7 +540,8 @@ function GoPaid({ b, onBack }: { b: TeamBilling; onBack: () => void }) {
                   </div>
                 </dl>
                 <p className="m-0 text-[12.5px] text-muted-foreground">
-                  Then {paid(monthly)} a month, plus any usage past what's included. Move back to Free any time.
+                  Then {paid(monthly)} a month, plus any usage past what's included.{' '}
+                  {given ? "If you leave Paid later, your team moves to Free: the Paid that Floor gave it doesn't come back." : 'Move back to Free any time.'}
                 </p>
               </div>
               <div className="flex flex-col gap-3">

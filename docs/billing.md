@@ -165,8 +165,10 @@ floord doesn't start with a sandbox key in production, or the other way round.
   renewal when a subscription ends. Paddle takes no payment under $0.70, so less than that isn't
   charged, and a declined card isn't asked again. Once it's charged, the team can't take leaving
   back: usage already waiting for the renewal would come back too, and be paid twice.
-- **Card**: "Change card" asks Paddle for an update-payment-method transaction and opens it in
-  Paddle.js.
+- **Card**: a subscription has one card. "Change card" asks Paddle for an
+  update-payment-method transaction and opens it in Paddle.js; the new card replaces the old one.
+  Paddle doesn't let go of a card an active subscription uses, so "Remove card" is Move to Free,
+  said as such.
 - **Move to Free**: schedules the subscription to cancel at the period's end; "Stay on Paid"
   removes the scheduled change.
 - **Webhook**: `POST /v1/billing/paddle`. It checks `Paddle-Signature` (HMAC-SHA256 of
@@ -187,6 +189,12 @@ sudo -u postgres psql floor -c "INSERT INTO billing.accounts (org_id, plan, paid
 Only for a team that has no Paddle subscription. Set `plan` back to `'free'` to end it; the team
 can then go Paid itself.
 
+The team can also start paying without that: "Add a card" on its Billing page is the checkout a Free
+team gets. Paddle keeps a card only with a subscription, so there's no card on file without a bill.
+Once it's paid, the team is billed like any other: the base from that day, usage from that day on,
+and the usual spend limit, set as the checkout is made. If it leaves Paid later, it goes to Free, not
+back to Paid for nothing.
+
 ## API
 
 | Route | Who |
@@ -194,7 +202,7 @@ can then go Paid itself.
 | `GET /v1/team/usage` | Anyone in the team |
 | `GET /v1/team/billing` | Owners (hosted) |
 | `PUT /v1/team/billing/spend-limit` `{ "limit_cents": 5000 }` or `null` | Owners |
-| `POST /v1/team/billing/checkout` | Owners of a Free team: the transaction to go Paid with |
+| `POST /v1/team/billing/checkout` | Owners of a team without a subscription (Free, or given Paid): the transaction to start paying with |
 | `POST /v1/team/billing/card` | Owners |
 | `GET /v1/team/billing/receipts/{id}` | Owners: a link to the PDF |
 | `POST /v1/team/billing/move-to-free`, `/keep-paid` | Owners |

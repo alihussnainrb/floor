@@ -22,7 +22,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc};
 
 use crate::topic::{self, Action};
-use crate::{At, Broker, Delivery, Grant, Message, Online, Refused, TooFast};
+use crate::{At, Broker, Comeback, Delivery, Grant, Message, Online, Refused, TooFast};
 
 fn qos_of(n: u8) -> QoS {
     match n {
@@ -36,6 +36,27 @@ fn level(q: QoS) -> u8 {
     q as u8
 }
 
+/// The next packet, or `None` when a part of it arrived: a big one takes minutes on a slow link,
+/// and its client isn't silent meanwhile.
+async fn read_some<R: AsyncRead + Unpin>(
+    r: &mut R,
+    buf: &mut BytesMut,
+    max: usize,
+) -> anyhow::Result<Option<Packet>> {
+    match Packet::read(buf, max) {
+        Ok(p) => Ok(Some(p)),
+        Err(rumqttc::mqttbytes::Error::InsufficientBytes(n)) => {
+            // Grow as bytes arrive, not by what the header claims is coming.
+            buf.reserve(n.clamp(1024, 64 * 1024));
+            if r.read_buf(buf).await? == 0 {
+                bail!("connection closed");
+            }
+            Ok(None)
+        }
+        Err(e) => bail!("bad packet: {e:?}"),
+    }
+}
+
 /// Read one packet, reading more from `r` as needed.
 async fn read_packet<R: AsyncRead + Unpin>(
     r: &mut R,
@@ -43,16 +64,8 @@ async fn read_packet<R: AsyncRead + Unpin>(
     max: usize,
 ) -> anyhow::Result<Packet> {
     loop {
-        match Packet::read(buf, max) {
-            Ok(p) => return Ok(p),
-            Err(rumqttc::mqttbytes::Error::InsufficientBytes(n)) => {
-                // Grow as bytes arrive, not by what the header claims is coming.
-                buf.reserve(n.clamp(1024, 64 * 1024));
-                if r.read_buf(buf).await? == 0 {
-                    bail!("connection closed");
-                }
-            }
-            Err(e) => bail!("bad packet: {e:?}"),
+        if let Some(p) = read_some(r, buf, max).await? {
+            return Ok(p);
         }
     }
 }
@@ -324,11 +337,21 @@ where
         Some(l) => (Some(l.username.as_str()), Some(l.password.as_bytes())),
         None => (None, None),
     };
-    // An address that keeps failing to sign in is refused for a while (before asking the
-    // authenticator again).
-    let addr_key = peer.map(|p| format!("addr {}", p.ip().to_canonical()));
-    if let Some(k) = &addr_key
-        && inner.flapping.banned(k)
+    // Who keeps failing to sign in is refused for a while (before asking the authenticator
+    // again): one username from one address, so that a device with a bad token doesn't take the
+    // others at its site down with it. The whole address only far past that.
+    let failing = peer.map(|p| {
+        let addr = p.ip().to_canonical();
+        let name = username.filter(|u| u.len() <= 256).unwrap_or_default();
+        [
+            (format!("addr {addr} {name}"), crate::Flapping::FAILURES),
+            (format!("addr {addr}"), crate::Flapping::ADDRESS_FAILURES),
+        ]
+    });
+    if let Some((k, _)) = failing
+        .iter()
+        .flatten()
+        .find(|(k, _)| inner.flapping.banned(k))
     {
         send(&mut wr, &refuse(ConnectReturnCode::ServiceUnavailable)?).await?;
         bail!("{k} failed to sign in too often; refused for a while");
@@ -348,8 +371,8 @@ where
             bail!("the sign-in couldn't be checked now");
         }
         Err(why) => {
-            if let Some(k) = &addr_key {
-                inner.flapping.hit(k, crate::Flapping::FAILURES);
+            for (k, limit) in failing.iter().flatten() {
+                inner.flapping.hit(k, *limit);
             }
             inner.stats.auth_failures.fetch_add(1, Ordering::Relaxed);
             metrics::counter!("floor_mqtt_auth_failures_total").increment(1);
@@ -363,9 +386,30 @@ where
     };
     let key = crate::session_key(&grant.username, &client_id);
     // Counted once signed in, so nobody else can get a device refused by connecting as it.
-    if !inner.flapping.hit(&key, crate::Flapping::CONNECTS) {
-        send(&mut wr, &refuse(ConnectReturnCode::ServiceUnavailable)?).await?;
-        bail!("{client_id} reconnects too often; refused for a while");
+    match inner.comebacks.next(&key) {
+        // Device SDKs before 0.4 go round in circles when it's time to renew their token: they
+        // connect again with the old one, over and over. Told that it's no good any more, they
+        // get a new one, and stay.
+        Comeback::In { again, .. }
+            if again >= crate::Comebacks::CIRCLES
+                && grant.expires_at.is_some_and(|t| {
+                    t.duration_since(SystemTime::now()).unwrap_or_default()
+                        < crate::Comebacks::ENDS_SOON
+                }) =>
+        {
+            send(&mut wr, &refuse(ConnectReturnCode::NotAuthorized)?).await?;
+            bail!(
+                "{client_id} keeps connecting with a token that's about to end; it needs a new one"
+            );
+        }
+        // One that connects too often is slowed down, not locked out: whatever is wrong with its
+        // link, it's back seconds after that's over.
+        Comeback::In { wait, .. } => tokio::time::sleep(wait).await,
+        Comeback::Refused => {
+            metrics::counter!("floor_mqtt_reconnects_refused_total").increment(1);
+            send(&mut wr, &refuse(ConnectReturnCode::ServiceUnavailable)?).await?;
+            bail!("{client_id} has too many connections waiting to sign in");
+        }
     }
     // A will must be one the client could publish itself.
     let will = connect.last_will.clone().filter(|w| {
@@ -687,11 +731,14 @@ where
                 // Nothing was read meanwhile: give it its keep-alive again from now.
                 last_heard = tokio::time::Instant::now();
             }
-            p = read_packet(rd, &mut buf, cfg.max_packet_bytes), if !full && held.is_none() => {
+            p = read_some(rd, &mut buf, cfg.max_packet_bytes), if !full && held.is_none() => {
                 let p = match p {
                     Ok(p) => {
                         last_heard = tokio::time::Instant::now();
-                        p
+                        match p {
+                            Some(p) => p,
+                            None => continue,
+                        }
                     }
                     Err(e) => {
                         save_inflight(broker, key, inflight, waiting);

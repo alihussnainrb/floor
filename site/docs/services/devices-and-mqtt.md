@@ -106,7 +106,9 @@ A `403` means the device is still waiting for approval or was revoked: retry eve
 - MQTT over TLS at `mqtts://sac.floor.example:8883`;
 - or MQTT over WebSocket at `wss://sac.floor.example/mqtt` (subprotocol `mqtt`), for devices that can only reach HTTPS.
 
-The broker closes the connection when the token expires, so fetch a new token a few minutes before `expires_in` runs out and reconnect with it.
+The broker closes the connection when the token expires, so fetch a new token a few minutes before `expires_in` runs out and reconnect with it. When the broker answers "not authorized", get a new token before the next try.
+
+After a drop, wait a second before connecting again and longer after each failure, up to a minute. A device that connects more than 15 times in a row is let in only every 4 seconds until it calms down. The SDKs do all of this.
 
 ## 5. Topics
 
