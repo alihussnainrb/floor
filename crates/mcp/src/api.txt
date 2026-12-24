@@ -134,6 +134,7 @@ DELETE /v1/projects/{slug}/enrollment-groups/{id}
 GET /v1/projects/{slug}/enrollments
 POST /v1/projects/{slug}/environments  a copy of the setup with its own data, at <project>-<name>: {name, hostnames?}
 GET /v1/projects/{slug}/fleet/online  how many were online over time: ?hours=
+GET /v1/projects/{slug}/functions  the live version, its instances, how its events do and what it printed lately
 GET /v1/projects/{slug}/geofences
 POST /v1/projects/{slug}/geofences
 GET /v1/projects/{slug}/geofences/crossings

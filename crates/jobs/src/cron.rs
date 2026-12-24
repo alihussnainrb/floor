@@ -11,6 +11,7 @@ use jiff::tz::TimeZone;
 use sqlx::PgConnection;
 use sqlx::types::Json;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use crate::queues::{self, check_enqueue, check_name};
@@ -26,6 +27,11 @@ pub fn parse(schedule: &str) -> Result<Cron> {
 
 fn zone(name: &str) -> Result<TimeZone> {
     TimeZone::get(name).map_err(|_| validate::unknown_zone(name))
+}
+
+/// Whether `name` is a time zone cron knows (IANA names).
+pub fn check_timezone(name: &str) -> Result<()> {
+    zone(name).map(|_| ())
 }
 
 /// The first scheduled time strictly after `after`.
@@ -120,7 +126,9 @@ pub async fn get(s: &JobsState, slug: &str, name: &str) -> Result<CronEntry> {
         .ok_or_else(|| Error::not_found(format!("no cron entry {name:?} in this project")))
 }
 
-/// Create or replace an entry; its next run is computed from now.
+/// Create or replace an entry; its next run is computed from now. Putting the same schedule again
+/// keeps the run it has coming, even one that's due this moment: a backend puts its entries at
+/// each deploy, and a run that falls during one must still happen.
 pub async fn put(s: &JobsState, slug: &str, name: &str, input: PutCron) -> Result<CronEntry> {
     check_name("cron entry", name)?;
     let cron = parse(&input.schedule)?;
@@ -148,8 +156,15 @@ pub async fn put(s: &JobsState, slug: &str, name: &str, input: PutCron) -> Resul
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (project_id, name) DO UPDATE SET
             schedule = EXCLUDED.schedule, timezone = EXCLUDED.timezone,
-            follows_project = EXCLUDED.follows_project, queue = EXCLUDED.queue, payload = EXCLUDED.payload,
-            enabled = EXCLUDED.enabled, next_run_at = EXCLUDED.next_run_at, updated_at = now()",
+            follows_project = EXCLUDED.follows_project, queue = EXCLUDED.queue,
+            payload = EXCLUDED.payload, enabled = EXCLUDED.enabled,
+            next_run_at = CASE
+                WHEN jobs.cron.schedule = EXCLUDED.schedule
+                 AND jobs.cron.timezone = EXCLUDED.timezone
+                 AND jobs.cron.enabled AND EXCLUDED.enabled
+                THEN coalesce(jobs.cron.next_run_at, EXCLUDED.next_run_at)
+                ELSE EXCLUDED.next_run_at END,
+            updated_at = now()",
     )
     .bind(project.id)
     .bind(name)
@@ -272,9 +287,21 @@ pub async fn run_due(s: &JobsState) -> Result<usize> {
     .await?;
     let now = OffsetDateTime::now_utc();
     for d in &due {
+        let mut payload = d.payload.0.clone();
+        // A backend's own entry (`floor.<name>`): its handler is told which run this is.
+        if d.name.starts_with("floor.")
+            && let Ok(due) = d.next_run_at.format(&Rfc3339)
+        {
+            if payload.is_null() {
+                payload = serde_json::json!({});
+            }
+            if let Some(p) = payload.as_object_mut() {
+                p.insert("scheduled_at".into(), due.into());
+            }
+        }
         // One job per scheduled time, even if two floord instances get here.
         let job = Enqueue {
-            payload: d.payload.0.clone(),
+            payload,
             dedupe_key: Some(format!(
                 "cron:{}:{}",
                 d.name,

@@ -84,6 +84,7 @@ async fn upstream() -> String {
             "real_ip": h("x-real-ip"),
             "request_id": h("x-request-id"),
             "secret": h("x-secret"),
+            "floor_org": h("x-floor-org"),
         }))
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -302,6 +303,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
         .get(https("sl.test", "/hello?x=1"))
         .header("x-forwarded-for", "6.6.6.6")
         .header("x-secret", "kept")
+        .header("x-floor-org", "somebody-elses")
         .send()
         .await
         .unwrap();
@@ -314,8 +316,19 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     assert_eq!(seen["xff"], "127.0.0.1");
     assert_eq!(seen["real_ip"], "127.0.0.1");
     assert_eq!(seen["secret"], "kept");
+    assert_eq!(seen["floor_org"], Value::Null);
     assert_eq!(seen["request_id"], rid.as_str());
     assert!(seen["host"].as_str().unwrap().starts_with("sl.test"));
+
+    // Floor's own side of an app isn't on the internet, however it's asked for; its health is.
+    for (path, status) in [
+        ("/_floor/events/mqtt.events", StatusCode::NOT_FOUND),
+        ("//%5ffloor/events/mqtt.events", StatusCode::NOT_FOUND),
+        ("/_floor/health", StatusCode::OK),
+    ] {
+        let r = c.post(https("sl.test", path)).send().await.unwrap();
+        assert_eq!(r.status(), status, "{path}");
+    }
 
     // Prefix stripped; then the rate limit.
     let seen: Value = c

@@ -130,6 +130,85 @@ jobs:
       - run: bun run lint
       - run: bun run build
 
+  # The TypeScript framework for functions (docs/functions.md): its tests run the built bundle
+  # on a Unix socket against a stand-in for floord's bindings socket.
+  sdk-functions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk-functions
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run build
+
+  # Functions as a server runs them (docs/functions.md): the gate example, built by the framework
+  # above, against a Floor with its own broker and database; and a function that tries to get out.
+  # Three times: as plain processes, in gVisor sandboxes, and as the systemd units of a server.
+  functions:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: timescale/timescaledb-ha:pg17
+        env:
+          POSTGRES_USER: floor
+          POSTGRES_PASSWORD: floor
+          POSTGRES_DB: floor
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U floor -d floor"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+    env:
+      CARGO_TERM_COLOR: always
+      DATABASE_URL: postgres://floor:floor@localhost:5432/floor
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build the framework and the gate example
+        run: |
+          (cd sdk-functions && bun install --frozen-lockfile && bun run build)
+          cd examples/functions/gate
+          bun install --frozen-lockfile && bun run typecheck && bun run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the test
+        run: |
+          cargo test -p floor-functions --test real --no-run --locked --message-format=json |
+            jq -r 'select(.executable != null and .target.name == "real") | .executable' > /tmp/real
+          test -x "$(cat /tmp/real)"
+      # As deploy/server/install.sh does it, on a machine with systemd, cgroup v2 and AppArmor.
+      - name: Set up the server's side
+        run: |
+          sudo useradd --system --home-dir /var/lib/floor --shell /usr/sbin/nologin floor
+          sudo install -d -o floor -g floor /var/lib/floor
+          command -v pkaction >/dev/null || sudo apt-get install -y -q --no-install-recommends polkitd
+          sudo deploy/server/install-functions.sh
+          sudo deploy/server/install-functions.sh
+          systemd-analyze verify /etc/systemd/system/floor-fn@.service
+      - name: As plain processes
+        run: cd crates/functions && FLOOR_TEST_RUNNER=process "$(cat /tmp/real)" --ignored --nocapture
+      - name: In gVisor sandboxes
+        run: cd crates/functions && FLOOR_TEST_RUNNER=gvisor "$(cat /tmp/real)" --ignored --nocapture
+      - name: As a server's systemd units
+        run: |
+          # The floor user reads the test and the example from here.
+          sudo chmod o+x /home/runner
+          cd crates/functions
+          sudo -u floor env DATABASE_URL="$DATABASE_URL" FLOOR_TEST_RUNNER=systemd \
+            FLOOR_TEST_DIR=/var/lib/floor/test "$(cat /tmp/real)" --ignored --nocapture --test-threads=1
+      - name: What the units said
+        if: failure()
+        run: |
+          sudo journalctl -u 'floor-fn@*' -n 200 --no-pager -o short-precise
+          sudo journalctl -k -n 100 --no-pager | grep -iE 'apparmor|oom|seccomp' || true
+
   # Floor's site: the landing page and the docs (Fumadocs, static export on Vercel), with the
   # docs for agents (.md pages, llms.txt, pages.json for floord's docs search).
   docs-site:

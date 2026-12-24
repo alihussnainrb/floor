@@ -29,6 +29,7 @@ const KEEP_FAILED_DAYS: i32 = 30;
 /// Store an event and queue deliveries to the project's matching endpoints (or only to `only`).
 pub(crate) async fn emit(
     s: &WebhooksState,
+    event_id: Uuid,
     project: &str,
     kind: &str,
     data: Value,
@@ -51,7 +52,6 @@ pub(crate) async fn emit(
     if targets.is_empty() {
         return Ok(0);
     }
-    let event_id = Uuid::now_v7();
     let mut tx = s.db.begin().await?;
     sqlx::query("INSERT INTO webhooks.events (id, project_id, type, data) VALUES ($1, $2, $3, $4)")
         .bind(event_id)
@@ -544,6 +544,7 @@ pub async fn test(s: &WebhooksState, slug: &str, endpoint: Uuid, actor: &str) ->
     endpoints::get(s, slug, endpoint).await?;
     let n = emit(
         s,
+        Uuid::now_v7(),
         slug,
         "webhook.test",
         json!({ "message": "A test event from Floor", "sent_by": actor }),

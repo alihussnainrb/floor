@@ -46,6 +46,8 @@ pub struct Config {
     pub packages: PackagesSection,
     #[serde(default)]
     pub deploys: DeploysSection,
+    #[serde(default)]
+    pub functions: FunctionsSection,
     /// How operators sign in to the console besides a password: passkeys, a link by email,
     /// GitHub.
     #[serde(default)]
@@ -258,6 +260,64 @@ pub struct DeploysSection {
     pub team_apps: i64,
     pub team_memory_mb: i64,
     pub team_cpu: f64,
+}
+
+/// Projects' functions (docs/functions.md): what install-functions.sh sets up is the default.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct FunctionsSection {
+    pub enabled: bool,
+    /// Unset: systemd units (`floor-fn@.service`) with a gVisor sandbox in each. `gvisor`: floord
+    /// runs the sandboxes itself, for containers. `process`: no sandbox at all, for development.
+    pub runner: Option<String>,
+    /// Instances' sockets and settings: a folder in memory that's only for them.
+    pub run_dir: PathBuf,
+    pub bun: PathBuf,
+    /// For `runner = "gvisor"`; the units name their own.
+    pub runsc: PathBuf,
+    pub passt: PathBuf,
+    /// The memory all instances may have together (default 60% of the machine's).
+    pub memory_mb: Option<u32>,
+    /// Instances starting at the same time.
+    pub starts: usize,
+}
+
+impl Default for FunctionsSection {
+    fn default() -> Self {
+        let floor_deploys::FunctionsConfig {
+            runner,
+            run_dir,
+            bun,
+            runsc,
+            passt,
+            memory_mb,
+            starts,
+        } = floor_deploys::FunctionsConfig::default();
+        Self {
+            enabled: true,
+            runner,
+            run_dir,
+            bun,
+            runsc,
+            passt,
+            memory_mb,
+            starts,
+        }
+    }
+}
+
+impl From<&FunctionsSection> for floor_deploys::FunctionsConfig {
+    fn from(f: &FunctionsSection) -> Self {
+        Self {
+            runner: f.runner.clone(),
+            run_dir: f.run_dir.clone(),
+            bun: f.bun.clone(),
+            runsc: f.runsc.clone(),
+            passt: f.passt.clone(),
+            memory_mb: f.memory_mb,
+            starts: f.starts,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

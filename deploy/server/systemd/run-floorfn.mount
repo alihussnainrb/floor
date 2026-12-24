@@ -1,0 +1,18 @@
+# /etc/systemd/system/run-floorfn.mount: where floord keeps running functions' settings and
+# sockets, in memory. A function can write in its folder of sockets for a moment, and keep a file
+# there open for good, so nothing here is what stops it: a file's memory counts as that of the
+# instance that wrote it, whose MemoryMax ends it long before. A smaller size, or a number of files,
+# would be shared by all of them, and one could take it from the rest. (Not noexec: gVisor remounts
+# the sandbox's root without it, which the kernel doesn't allow.)
+[Unit]
+Description=Floor functions' sockets and settings
+Before=floord.service
+
+[Mount]
+What=tmpfs
+Where=/run/floorfn
+Type=tmpfs
+Options=size=100%%,nr_inodes=0,mode=0700,uid=floor,gid=floor,nosuid,nodev
+
+[Install]
+WantedBy=multi-user.target

@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::routing::{self, Serve};
-use crate::{DeploysState, apps, github, quotas, sites};
+use crate::routing::{self, Serve, To};
+use crate::{DeploysState, apps, functions, github, quotas, sites};
 
 const SELECT: &str =
     "SELECT d.id, p.slug, t.name, t.kind, d.environment, d.pr, d.branch, d.commit_sha,
@@ -198,7 +198,16 @@ fn check_spec(t: &DeployTargetSpec) -> Result<DeployKind> {
     let kind = t
         .kind
         .ok_or_else(|| Error::invalid(format!("target {}: say its kind (site or app)", t.name)))?;
-    if kind == DeployKind::App && t.run.as_deref().is_none_or(|r| r.trim().is_empty()) {
+    if t.functions && (kind != DeployKind::App || t.run.is_some() || t.migrate.is_some()) {
+        return Err(Error::invalid(format!(
+            "{}: functions are an app whose manifest says what runs: no `run` or `migrate`",
+            t.name
+        )));
+    }
+    if kind == DeployKind::App
+        && !t.functions
+        && t.run.as_deref().is_none_or(|r| r.trim().is_empty())
+    {
         return Err(Error::invalid(format!(
             "app {}: say how to start it (`run`, e.g. ./sac-api); it listens on $PORT",
             t.name
@@ -214,10 +223,13 @@ fn check_spec(t: &DeployTargetSpec) -> Result<DeployKind> {
     {
         return Err(Error::invalid("cpu is 0.05 to 16 cores"));
     }
-    if let Some(i) = t.idle_secs
-        && !(60..=7 * 86_400).contains(&i)
-    {
-        return Err(Error::invalid("idle is 1 minute to 7 days"));
+    if let Some(i) = t.idle_secs {
+        if t.functions && !(10..=86_400).contains(&i) {
+            return Err(Error::invalid("functions' idle is 10 seconds to 24 hours"));
+        }
+        if !t.functions && !(60..=7 * 86_400).contains(&i) {
+            return Err(Error::invalid("idle is 1 minute to 7 days"));
+        }
     }
     if let Some(o) = &t.outbound {
         if o.len() > 32 {
@@ -317,8 +329,9 @@ async fn address(
     })
 }
 
-/// Whether `host` is the project's address on Floor's domain, or on one Floor had before, where what Floor answers itself
-/// comes before the project's apps. On a customer's own hostname it's the other way round.
+/// Whether `host` is the project's address on Floor's domain, or on one Floor had before, where
+/// what Floor answers itself comes before the project's apps. On a customer's own hostname it's the
+/// other way round.
 async fn on_floors_domain(s: &DeploysState, project: &Project, host: &str) -> Result<bool> {
     let domain = s.config.projects_domain.as_ref();
     if domain.is_some_and(|d| d.address(&project.slug) == host) {
@@ -422,6 +435,9 @@ pub async fn create(
     who: &Principal,
 ) -> Result<Deployment> {
     let kind = check_spec(&input.target)?;
+    if input.target.functions {
+        s.functions()?;
+    }
     let env = env_str(input.environment);
     if input.environment == DeployEnvironment::Preview || input.pr.is_some() {
         return Err(Error::invalid(
@@ -448,8 +464,14 @@ pub async fn create(
     }
     let project = projects::get(&s.db, slug).await?;
     let project_id = project.id;
-    let hostname = address(s, &project, &input.target, kind).await?;
-    if kind == DeployKind::App {
+    // Functions may only handle events, and need no address for that.
+    let given = input.target.hostname.as_deref().unwrap_or_default().trim();
+    let hostname = if input.target.functions && given.is_empty() {
+        None
+    } else {
+        Some(address(s, &project, &input.target, kind).await?)
+    };
+    if kind == DeployKind::App && !input.target.functions {
         quotas::check(
             &s.db,
             &s.config.team_limits,
@@ -461,7 +483,7 @@ pub async fn create(
         )
         .await?;
     }
-    let settings = json!({
+    let mut settings = json!({
         "spa": input.target.spa,
         "spa_exclude": input.target.spa_exclude,
         "run": input.target.run,
@@ -472,6 +494,9 @@ pub async fn create(
         "idle_secs": input.target.idle_secs,
         "outbound": input.target.outbound,
     });
+    if input.target.functions {
+        settings["functions"] = json!(true);
+    }
     // Production announces set the target's current settings and hostname; a preview's stay
     // with the preview (a PR's experiment doesn't change what production serves).
     let target: (Uuid, String, Option<String>) = sqlx::query_as(
@@ -550,7 +575,8 @@ pub async fn create(
     )
     .await;
     if kind == DeployKind::App
-        && let Some(kept) = kept_by_floor(&project.slug, &hostname)
+        && let Some(hostname) = &hostname
+        && let Some(kept) = kept_by_floor(&project.slug, hostname)
         && on_floors_domain(s, &project, hostname.split('/').next().unwrap_or_default()).await?
     {
         event(s, id, "info", kept).await;
@@ -617,6 +643,21 @@ async fn plan(s: &DeploysState, slug: &str, id: Uuid) -> Result<Plan> {
         status: r.10,
         artifact: r.11,
     })
+}
+
+impl Plan {
+    /// For functions, with the address they answer at.
+    fn place<'a>(&'a self, hostname: Option<&'a str>) -> functions::Place<'a> {
+        functions::Place {
+            deployment: self.id,
+            project: &self.project,
+            project_id: self.project_id,
+            target: self.target_id,
+            environment: &self.environment,
+            hostname,
+            settings: &self.settings,
+        }
+    }
 }
 
 fn hostname(s: &DeploysState, p: &Plan) -> Result<Option<String>> {
@@ -717,24 +758,26 @@ async fn go_live(s: &DeploysState, p: &Plan) -> Result<()> {
 
 async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<String>) -> Result<()> {
     let host = hostname(s, p)?;
-    let mut upstream = None;
-    let previous_container: Option<String> = match p.kind {
-        DeployKind::App => sqlx::query_scalar(
-            "SELECT d.artifact->>'unit' FROM deploys.active a
-               JOIN deploys.deployments d ON d.id = a.deployment_id
-              WHERE a.target_id = $1 AND a.environment = $2 AND a.pr = $3 AND d.id <> $4",
-        )
-        .bind(p.target_id)
-        .bind(&p.environment)
-        .bind(p.pr)
-        .bind(p.id)
-        .fetch_optional(&s.db)
-        .await?
-        .flatten(),
-        _ => None,
-    };
+    let place = p.place(host.as_deref());
+    // What serves until now, and its container.
+    let previous: Option<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT d.id, d.artifact->>'unit' FROM deploys.active a
+           JOIN deploys.deployments d ON d.id = a.deployment_id
+          WHERE a.target_id = $1 AND a.environment = $2 AND a.pr = $3 AND d.id <> $4",
+    )
+    .bind(p.target_id)
+    .bind(&p.environment)
+    .bind(p.pr)
+    .bind(p.id)
+    .fetch_optional(&s.db)
+    .await?;
+    let mut version = None;
+    let mut to = To::Site;
     match p.kind {
         DeployKind::Site => {}
+        DeployKind::App if functions::is(&p.settings) => {
+            to = To::Functions(version.insert(functions::prepare(s, &place).await?));
+        }
         DeployKind::App => {
             let started = apps::start(
                 s,
@@ -745,7 +788,7 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
                 &p.settings,
             )
             .await?;
-            upstream = Some(started.upstream.clone());
+            to = To::App(started.upstream.clone());
             *new_container = Some(started.unit.clone());
             sqlx::query("UPDATE deploys.deployments SET artifact = artifact || $2 WHERE id = $1")
                 .bind(p.id)
@@ -754,24 +797,25 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
                 .await?;
         }
     }
+    let mut route = None;
     let url = match &host {
         Some(h) => {
-            routing::serve(
+            let id = routing::serve(
                 s,
                 Serve {
                     project: &p.project,
                     project_id: p.project_id,
                     target_id: p.target_id,
                     target: &p.target,
-                    kind: p.kind,
+                    to,
                     environment: &p.environment,
                     pr: p.pr,
                     deployment: p.id,
                     hostname: h,
-                    upstream,
                 },
             )
             .await?;
+            route = Some(id);
             // It serves now: whatever fails after this mustn't stop it.
             *new_container = None;
             event(s, p.id, "info", format!("Serving {h}")).await;
@@ -795,6 +839,13 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
             None
         }
     };
+    // The project's events go where its requests do.
+    if let Some(v) = version {
+        s.functions()?.went_live(&place, route, v);
+    }
+    if let Some((id, _)) = &previous {
+        functions::gone(s, *id);
+    }
     sqlx::query("UPDATE deploys.deployments SET url = $2 WHERE id = $1")
         .bind(p.id)
         .bind(&url)
@@ -803,7 +854,7 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
     set_status(s, p.id, "ready", None).await?;
     event(s, p.id, "info", "Ready").await;
     github::report(s, p.id);
-    if let Some(old) = previous_container {
+    if let Some((_, Some(old))) = previous {
         apps::stop(s, &old).await;
     }
     Ok(())
@@ -923,7 +974,6 @@ pub async fn upload_site(
     get(s, slug, id).await
 }
 
-/// Apps: the image CI pushed. Pulling and starting continue in the background.
 /// Apps: the app's part of a `.floor` release (a `.tar.gz` of its folder). It's unpacked for
 /// this deployment and the answer goes back at once; starting it and going live follow, in the
 /// deployment's log.
@@ -934,34 +984,59 @@ pub async fn deploy_app(
     part: &std::path::Path,
     release: &str,
 ) -> Result<Deployment> {
-    if !s.has_apps() {
+    let p = plan(s, slug, id).await?;
+    let functions = functions::is(&p.settings);
+    if functions {
+        s.functions()?;
+    } else if !s.has_apps() {
         return Err(Error::conflict(
             "apps are off on this Floor (see floord's log)",
         ));
     }
-    let p = plan(s, slug, id).await?;
     claim(s, &p, DeployKind::App).await?;
-    if let Err(e) = apps::install(s, id, part).await {
+    let mut artifact = json!({"release": release});
+    let ready = async {
+        apps::install(s, id, part).await?;
+        if functions {
+            // A manifest that's no good is the uploader's to hear of.
+            let m = functions::manifest(s, id, &p.project, &p.settings).await?;
+            quotas::check_functions(
+                &s.db,
+                &s.config.team_limits,
+                p.project_id,
+                m.limits.memory_mb.into(),
+                p.settings["cpu"].as_f64(),
+            )
+            .await?;
+            artifact["functions"] = json!({
+                "routes": m.routes.len(),
+                "handlers": m.handlers.len(),
+                "memory_mb": m.limits.memory_mb,
+            });
+        }
+        Ok(())
+    };
+    if let Err(e) = ready.await {
         fail(s, id, &e).await;
+        apps::prune(s, p.target_id).await;
         return Err(e);
     }
     sqlx::query("UPDATE deploys.deployments SET artifact = $2 WHERE id = $1")
         .bind(id)
-        .bind(json!({"release": release}))
+        .bind(artifact)
         .execute(&s.db)
         .await?;
     let (s2, slug2) = (s.clone(), slug.to_owned());
     tokio::spawn(async move {
         let r = async {
             let p = plan(&s2, &slug2, id).await?;
-            go_live(&s2, &p).await?;
-            apps::prune(&s2, p.target_id).await;
-            Ok::<_, Error>(())
+            go_live(&s2, &p).await
         }
         .await;
         if let Err(e) = r {
             fail(&s2, id, &e).await;
         }
+        apps::prune(&s2, p.target_id).await;
     });
     get(s, slug, id).await
 }

@@ -398,6 +398,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             media: Some(media.clone()),
             webhooks: Some(webhooks.clone()),
             auth: Some(auth.clone()),
+            orgs: floor_engine::services::OrgNames::default(),
         }),
         floor_engine::EngineConfig::new(
             cfg.engine
@@ -411,71 +412,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             engine.has_mqtt_room(topic, n)
         }));
     }
-    // The MQTT broker, in this process: devices sign in with their Floor tokens.
-    let broker = floor_mqtt::Broker::new(
-        floor_mqtt::Config {
-            max_connections: cfg.mqtt.max_connections,
-            max_packet_bytes: cfg.mqtt.max_packet_bytes,
-            publish_rate: cfg.mqtt.publish_rate,
-            publish_burst: cfg.mqtt.publish_rate.saturating_mul(4),
-            // A PROXY header is believed only when the gateway is set to send one.
-            proxy_protocol: cfg.gateway.as_ref().is_none_or(|g| g.mqtt_proxy_protocol),
-            ..floor_mqtt::Config::default()
-        },
-        std::sync::Arc::new(floor_realtime::DeviceAuth(identity.clone())),
-        engine.wrap_hooks(floor_realtime::hooks(&realtime)),
-        Some(db.clone()),
-    );
-    // Ingest rules first: devices reconnecting after a restart resend at once, and a message
-    // that arrives before the rules are known would not be written.
-    floor_data::ingest::load(&data)
-        .await
-        .context("loading the telemetry ingest rules")?;
-    let ingest = data.clone();
-    broker.start().await.context("starting the MQTT broker")?;
-    if let Some(addr) = cfg.mqtt.listen {
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("MQTT can't listen on {addr}"))?;
-        tracing::info!(%addr, "MQTT listening");
-        let b = broker.clone();
-        tokio::spawn(async move { b.serve(listener).await });
-    }
-    {
-        let b = broker.clone();
-        floor_devices::registry::on_removed(move |username| {
-            let n = b.disconnect_username(username);
-            if n > 0 {
-                tracing::info!(%username, "disconnected a revoked device");
-            }
-        });
-    }
-    realtime.spawn_bridge(broker.clone());
-    floor_realtime::access::spawn_device_orgs(realtime.clone());
-
-    let releases = floor_releases::ReleasesState::new(
-        db.clone(),
-        secrets.clone(),
-        Some(data.clone()),
-        realtime.clone(),
-    )?
-    .with_listener(mailer::rollout_listener(
-        webhooks.clone(),
-        notify.clone(),
-        db.clone(),
-        cfg.server.public_url.clone(),
-    ));
-    releases.spawn_workers();
-
-    if cfg.engine.is_some() {
-        let e = engine.clone();
-        tokio::spawn(async move {
-            if let Err(err) = floor_engine::serve(e).await {
-                tracing::error!(error = %err, "the engine stopped taking backends");
-            }
-        });
-    }
-
     let gateway =
         floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?;
     gateway.spawn_workers();
@@ -569,6 +505,93 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         }
         None => deploys,
     };
+    // Before the broker starts and backends link: a message for functions nobody knows yet would be
+    // nobody's.
+    let deploys = if cfg.functions.enabled {
+        match deploys
+            .clone()
+            .with_functions(engine.clone(), (&cfg.functions).into())
+            .await
+        {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!(error = %e, "functions are off");
+                deploys
+            }
+        }
+    } else {
+        deploys
+    };
+    deploys
+        .start_functions()
+        .await
+        .context("starting deployed functions")?;
+
+    // The MQTT broker, in this process: devices sign in with their Floor tokens.
+    let broker = floor_mqtt::Broker::new(
+        floor_mqtt::Config {
+            max_connections: cfg.mqtt.max_connections,
+            max_packet_bytes: cfg.mqtt.max_packet_bytes,
+            publish_rate: cfg.mqtt.publish_rate,
+            publish_burst: cfg.mqtt.publish_rate.saturating_mul(4),
+            // A PROXY header is believed only when the gateway is set to send one.
+            proxy_protocol: cfg.gateway.as_ref().is_none_or(|g| g.mqtt_proxy_protocol),
+            ..floor_mqtt::Config::default()
+        },
+        std::sync::Arc::new(floor_realtime::DeviceAuth(identity.clone())),
+        engine.wrap_hooks(floor_realtime::hooks(&realtime)),
+        Some(db.clone()),
+    );
+    // Ingest rules first: devices reconnecting after a restart resend at once, and a message
+    // that arrives before the rules are known would not be written.
+    floor_data::ingest::load(&data)
+        .await
+        .context("loading the telemetry ingest rules")?;
+    let ingest = data.clone();
+    broker.start().await.context("starting the MQTT broker")?;
+    if let Some(addr) = cfg.mqtt.listen {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("MQTT can't listen on {addr}"))?;
+        tracing::info!(%addr, "MQTT listening");
+        let b = broker.clone();
+        tokio::spawn(async move { b.serve(listener).await });
+    }
+    {
+        let b = broker.clone();
+        floor_devices::registry::on_removed(move |username| {
+            let n = b.disconnect_username(username);
+            if n > 0 {
+                tracing::info!(%username, "disconnected a revoked device");
+            }
+        });
+    }
+    realtime.spawn_bridge(broker.clone());
+    floor_realtime::access::spawn_device_orgs(realtime.clone());
+
+    let releases = floor_releases::ReleasesState::new(
+        db.clone(),
+        secrets.clone(),
+        Some(data.clone()),
+        realtime.clone(),
+    )?
+    .with_listener(mailer::rollout_listener(
+        webhooks.clone(),
+        notify.clone(),
+        db.clone(),
+        cfg.server.public_url.clone(),
+    ));
+    releases.spawn_workers();
+
+    if cfg.engine.is_some() {
+        let e = engine.clone();
+        tokio::spawn(async move {
+            if let Err(err) = floor_engine::serve(e).await {
+                tracing::error!(error = %err, "the engine stopped taking backends");
+            }
+        });
+    }
+
     // Idle apps: the gateway and the engine tell deploys of each request and trigger.
     gateway.set_activity(std::sync::Arc::new(floor_deploys::idle::upstream_activity(
         &deploys,
@@ -578,6 +601,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         &deploys,
     )));
     deploys.start().await.context("loading deployed sites")?;
+    let functions = deploys.clone();
     cleanup::Cleaner {
         db: db.clone(),
         deploys: deploys.clone(),
@@ -710,9 +734,11 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         cfg.server.request_timeout,
     );
     // Once the listeners stop: devices are told to go, retained changes still queued reach
-    // Postgres, and (nothing more arriving) the telemetry rows waiting in memory are written.
+    // Postgres, and (nothing more arriving) functions finish what they have and the telemetry
+    // rows waiting in memory are written.
     let stopping = async move {
         broker.shutdown(std::time::Duration::from_secs(5)).await;
+        functions.stop_functions().await;
         floor_data::ingest::shutdown(&ingest).await;
     };
     server::serve(&cfg.server, app, gateway, stopping).await

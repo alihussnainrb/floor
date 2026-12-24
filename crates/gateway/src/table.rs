@@ -216,9 +216,12 @@ impl RouteTable {
             && let Some(a) = self.addresses.get(host)
             && a.route.project.as_deref().is_some_and(|p| floors.is_for(p))
         {
-            let theirs = found
-                .as_ref()
-                .is_some_and(|r| matches!(r.kind, RouteKind::Upstream | RouteKind::Redirect));
+            let theirs = found.as_ref().is_some_and(|r| {
+                matches!(
+                    r.kind,
+                    RouteKind::Upstream | RouteKind::Functions | RouteKind::Redirect
+                )
+            });
             if a.on_floors || !theirs {
                 return Some(a.route.clone());
             }
@@ -328,6 +331,20 @@ mod tests {
         // On a customer's own hostname their app comes first.
         let t = RouteTable::new(app()).with_addresses(addresses(false));
         assert_eq!(kind(&t, true).unwrap().kind, RouteKind::Upstream);
+        // Functions are their app too.
+        let functions = Route::new(
+            Uuid::now_v7(),
+            "a.example.com".into(),
+            "/".into(),
+            Some("sl".into()),
+            RouteKind::Functions,
+            vec![],
+            None,
+            false,
+            None,
+        );
+        let t = RouteTable::new(vec![functions]).with_addresses(addresses(false));
+        assert_eq!(kind(&t, true).unwrap().kind, RouteKind::Functions);
         // With nothing deployed only Floor's paths answer, and it still needs a certificate.
         let t = RouteTable::new(vec![]).with_addresses(addresses(false));
         assert_eq!(kind(&t, true).unwrap().project.as_deref(), Some("sl"));
