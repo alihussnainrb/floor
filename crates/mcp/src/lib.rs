@@ -1063,7 +1063,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "One device: its state, firmware, last seen, health and labels, its configuration (what Floor wants and what the device last reported), and `connect`: whether its program answers Floor Connect, for the device_ tools, whether it shows its screen, and whether AI tools may control it. Commands it was sent: call_api GET /v1/projects/{slug}/devices/{hardware id}/commands.",
+        description = "One device: its state, firmware, last seen, health and labels, whether it sends too fast (slowed_at: made to wait, nothing lost; dropped_at and dropped_messages: QoS 0 messages Floor dropped), its configuration (what Floor wants and what the device last reported), and `connect`: whether its program answers Floor Connect, for the device_ tools, whether it shows its screen, and whether AI tools may control it. Commands it was sent: call_api GET /v1/projects/{slug}/devices/{hardware id}/commands.",
         annotations(title = "Get a device", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_device(

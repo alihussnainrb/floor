@@ -550,6 +550,13 @@ static void test_connect_and_messages(void)
         floor_handle_message(&dev, "sl/SL-GW-0142/cmd", (const uint8_t *)cmd, strlen(cmd));
         CHECK(got_commands == 1);
     }
+    /* What isn't in Floor's format is refused, so the caller can say so. */
+    {
+        const char *cmd = "{\"id\":7,\"name\":\"open_barrier\"}", *cfg = "{\"version\":3}";
+        CHECK(floor_handle_message(&dev, "sl/SL-GW-0142/cmd", (const uint8_t *)cmd, strlen(cmd)) == FLOOR_ERR_PROTOCOL);
+        CHECK(floor_handle_message(&dev, "sl/SL-GW-0142/config", (const uint8_t *)cfg, strlen(cfg)) == FLOOR_ERR_PROTOCOL);
+        CHECK(got_commands == 1 && got_configs == 0);
+    }
     /* A command without args gets null. */
     {
         const char *cmd = "{\"id\":\"n\",\"name\":\"reboot\"}";

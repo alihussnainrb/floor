@@ -355,6 +355,31 @@ impl Child {
             }
         }
         let _ = self.process.kill().await;
+        if let Kind::Gvisor { runsc, state } = &self.kind {
+            forget(runsc, state, &self.id).await;
+        }
+    }
+}
+
+/// Takes away what runsc knows of a sandbox whose `runsc run` was killed, and what's left of it.
+/// One that ends by itself does it; else the next sandbox with its number can't start.
+async fn forget(runsc: &Path, state: &Path, id: &str) {
+    let out = clean(runsc)
+        .args(sandbox::base_flags(state))
+        .args(["delete", "--force", id])
+        .output()
+        .await;
+    match out {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => {
+            let error = String::from_utf8_lossy(&o.stderr);
+            tracing::warn!(
+                instance = id,
+                error = error.trim(),
+                "removing a killed sandbox"
+            );
+        }
+        Err(e) => tracing::warn!(instance = id, error = %e, "removing a killed sandbox"),
     }
 }
 
