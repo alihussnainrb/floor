@@ -805,6 +805,16 @@ fn router(caller: Arc<Caller>) -> Router {
         .with_state(caller)
 }
 
+/// The bindings of `version` running in somebody's `floor dev`.
+pub(super) fn router_for(engine: &EngineState, who: Who, version: &Version) -> Router {
+    router(Arc::new(Caller {
+        services: engine.services().clone(),
+        who,
+        channels: version.manifest.channels.clone(),
+        project: engine.functions().project_or_new(&version.project),
+    }))
+}
+
 /// An instance's open bindings. Dropping it closes the socket and lets go of the locks taken
 /// over it, as when a backend's link closes.
 #[cfg(unix)]

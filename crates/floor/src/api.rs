@@ -5804,3 +5804,64 @@ pub struct ConnectShell {
     /// Why it's over, once it is.
     pub ended: Option<String>,
 }
+
+/// What `floor dev` says to floord on `/v1/functions/dev`, a WebSocket of JSON messages: it runs
+/// a project's functions on somebody's machine (docs/functions.md, "While you write them").
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FromDev {
+    /// The first message.
+    Hello {
+        /// A link token of the project's.
+        token: String,
+        /// Whose machine this is, for the others on the project.
+        name: String,
+        manifest: serde_json::Value,
+        /// Take the project's events even though its deployed functions would get them.
+        take_events: bool,
+    },
+    /// It was built again.
+    Manifest { manifest: serde_json::Value },
+    /// The function's answer to an event.
+    Answer {
+        id: u64,
+        status: u16,
+        /// Its start is enough.
+        body: String,
+    },
+    /// The event didn't reach the function: the event waits.
+    NotRunning { id: u64, why: String },
+}
+
+/// What floord says to `floor dev`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToDev {
+    /// The hello's answer.
+    Welcome {
+        /// Its calls to Floor go to `/v1/functions/dev/<session>/v1/…`, with the link token.
+        session: String,
+        /// What the function checks tokens with (`FLOOR_JWKS`, `FLOOR_ISSUER`).
+        jwks: serde_json::Value,
+        issuer: String,
+        /// The project has deployed functions.
+        deployed: bool,
+    },
+    /// It can't go on: the reason. floord closes the connection after it.
+    Refused { why: String },
+    /// This manifest isn't right: the one before it stays.
+    BadManifest { why: String },
+    /// Whether the project's events come here now; said after the welcome, and when it changes.
+    Events { here: bool },
+    /// One event, to be signed and posted to the function.
+    Event {
+        /// For its answer.
+        id: u64,
+        handler: String,
+        event: String,
+        kind: String,
+        attempt: u32,
+        /// JSON.
+        body: String,
+    },
+}

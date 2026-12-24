@@ -8,7 +8,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::http::{Request, StatusCode, Uri, header};
+use axum::http::{Request, Uri, header};
 use bytes::{Bytes, BytesMut};
 use hmac::{Hmac, KeyInit, Mac};
 use http_body_util::{BodyExt, Full};
@@ -189,17 +189,18 @@ impl Http {
                 std::error::Error::source(&e).map_or_else(|| e.to_string(), ToString::to_string)
             )),
             Ok(Err(_)) => Answer::Failed("the connection dropped before an answer".into()),
-            Ok(Ok((status, body))) => {
-                let body = reason(body);
-                if status.is_success() {
-                    Answer::Done
-                } else if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-                    Answer::Failed(format!("{}: {body}", status.as_u16()))
-                } else {
-                    Answer::Rejected(status.as_u16(), body)
-                }
-            }
+            Ok(Ok((status, body))) => answer(status.as_u16(), body),
         }
+    }
+}
+
+/// What a function's answer means for the event.
+pub(super) fn answer(status: u16, body: String) -> Answer {
+    let body = reason(body);
+    match status {
+        200..300 => Answer::Done,
+        429 | 500.. => Answer::Failed(format!("{status}: {body}")),
+        _ => Answer::Rejected(status, body),
     }
 }
 

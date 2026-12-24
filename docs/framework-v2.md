@@ -35,16 +35,17 @@ PR #19 is merged and live since 2026-12-24.
 | YAR-181 | Bindings socket in floord | done in PR #19 (`crates/engine/src/functions/bindings.rs`) |
 | YAR-182 | gVisor sandboxes, on demand, idle stop | done in PR #19 (`crates/functions`, `deploy/server/install-functions.sh`) |
 | YAR-183 | Deploys: releases carry the manifest and migrations | done in PR #19 (`crates/deploys/src/functions.rs`) |
-| YAR-184 | CLI | `floor build` and `floor deploy` done in PR #19; left: `floor new --ts`, `floor dev` |
+| YAR-184 | CLI | done: `floor build` and `floor deploy`, `floor new --ts` and `--functions`, `floor dev` (`crates/engine/src/functions/dev.rs`, `crates/floor/src/bin/floor/dev_functions.rs`) |
 | YAR-185 | cgroup metering (blocks YAR-174) | not started |
 | YAR-186 | Console Functions page | needs a design pass |
 | YAR-187 | Move the gate example and Floor's backends | the gate example is done in PR #19; Floor's backends not started |
 
 ## Next steps, in order
 
-1. Publish `@usefloor/functions` to npm and `usefloor` 0.7 to crates.io, then `floor new --ts`,
-   `floor dev` for functions and the public docs (`site/docs`, which say nothing of functions until
-   people can use them).
+1. Publish `@usefloor/functions` to npm (the `functions-release` workflow: tag `functions-v0.1.0`,
+   the first time with an `NPM_TOKEN` secret) and `usefloor` 0.7 to crates.io, then the public docs
+   (`site/docs`, which say nothing of functions until people can use them). `floor new --ts` makes
+   projects that install from npm; until then it needs `--floor-path <a checkout of Floor>`.
 2. YAR-185 and YAR-186: metering, and the console's Functions page.
 
 Smaller things seen on the way:
@@ -55,8 +56,12 @@ Smaller things seen on the way:
 - A realtime publish with an `org` fails and is retried while the project's organizations are off,
   and that device's later events wait for it.
 
+- In a project's console, `floor dev` shows only as the version that gets the events.
+
 ## Learnings
 
+- **`floor dev` signs events on the developer's machine**, not in floord: the key never leaves it,
+  and a laptop whose clock is off still accepts them.
 - **The Rust framework sends the link's own calls** (`POST /v1/call`, postcard) instead of a JSON
   twin for each: `Cx` has about 50, the JSON bindings 20, and two spellings of one call drift apart.
 

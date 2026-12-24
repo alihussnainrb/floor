@@ -6,7 +6,7 @@ cron runs arrive as signed requests; Floor's services (KV, realtime, devices, qu
 messages) are a typed `cx` away. The contract underneath is [docs/functions.md](../docs/functions.md).
 
 > Early: it isn't on npm yet. The [gate example](../examples/functions/gate) uses it from this
-> folder.
+> folder, and `floor new <name> --ts --floor-path <a checkout of Floor>` makes a project that does.
 
 ## A project
 
@@ -86,6 +86,8 @@ export default mqtt('+/events', async (m, cx) => {
 ## Build and run
 
 ```bash
+floor new shop --ts             # a new project; then `floor new route|job|mqtt` in it
+floor dev                       # runs it here with the project's real events, again on every save
 bunx floor-functions build      # → dist/server.js and .floor/manifest.json
 bunx floor-functions start      # serves on FLOOR_LISTEN (default 127.0.0.1:7800)
 ```
