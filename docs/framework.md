@@ -437,6 +437,8 @@ The handler files are included by path, so `cargo fmt` doesn't reach them; run `
 
 ## `floor dev`
 
+(For functions, TypeScript or Rust, see [functions.md](functions.md#while-you-write-them).)
+
 `floor dev` in a backend's folder runs it against Floor and keeps it current while you edit:
 
 ```

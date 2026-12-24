@@ -1167,3 +1167,309 @@ mod bindings {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// `floor dev`: the functions run on somebody's machine.
+mod dev {
+    use super::*;
+    use floor::api::{FromDev, ToDev};
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use tokio_tungstenite::tungstenite::Message;
+
+    type Socket = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    /// floord's API, as far as `floor dev` needs it.
+    async fn api(w: &World) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let routes = floor_engine::http::public_router(w.engine.clone());
+        let app = axum::Router::new().nest("/v1", routes);
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("{at}/v1/functions/dev")
+    }
+
+    fn token(w: &World, id: Uuid) -> String {
+        w.engine.issue_token(w.project, id, None).unwrap()
+    }
+
+    fn manifest(handlers: &Value, channels: &[&str]) -> Value {
+        let channels: Vec<Value> = channels.iter().map(|c| json!({ "name": c })).collect();
+        json!({
+            "protocol": 1, "runtime": "bun", "entry": "dist/server.js",
+            "events": handlers, "channels": channels,
+        })
+    }
+
+    struct Laptop {
+        ws: Socket,
+        session: String,
+        deployed: bool,
+    }
+
+    struct Event {
+        id: u64,
+        attempt: u32,
+        body: Value,
+    }
+
+    impl Laptop {
+        async fn hello(at: &str, m: FromDev) -> Socket {
+            let url = format!("ws://{at}");
+            let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+            let hello = serde_json::to_string(&m).unwrap();
+            ws.send(Message::Text(hello.into())).await.unwrap();
+            ws
+        }
+
+        async fn start(w: &World, at: &str, manifest: Value, take_events: bool) -> Self {
+            let hello = FromDev::Hello {
+                token: token(w, w.project_id),
+                name: "laptop".into(),
+                manifest,
+                take_events,
+            };
+            let ws = Self::hello(at, hello).await;
+            let mut me = Self {
+                ws,
+                session: String::new(),
+                deployed: false,
+            };
+            match me.next().await {
+                ToDev::Welcome {
+                    session,
+                    jwks,
+                    deployed,
+                    ..
+                } => {
+                    assert_eq!(jwks, json!({ "keys": [] }));
+                    (me.session, me.deployed) = (session, deployed);
+                }
+                other => panic!("{other:?}"),
+            }
+            me
+        }
+
+        async fn next(&mut self) -> ToDev {
+            said(&mut self.ws).await
+        }
+
+        async fn say(&mut self, m: FromDev) {
+            let m = serde_json::to_string(&m).unwrap();
+            self.ws.send(Message::Text(m.into())).await.unwrap();
+        }
+
+        async fn events_here(&mut self) -> bool {
+            match self.next().await {
+                ToDev::Events { here } => here,
+                other => panic!("{other:?}"),
+            }
+        }
+
+        async fn event(&mut self) -> Event {
+            match self.next().await {
+                ToDev::Event {
+                    id,
+                    handler,
+                    kind,
+                    attempt,
+                    body,
+                    ..
+                } => {
+                    assert_eq!((handler.as_str(), kind.as_str()), GATE);
+                    let body = serde_json::from_str(&body).unwrap();
+                    Event { id, attempt, body }
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+
+        async fn answer(&mut self, e: &Event, status: u16) {
+            let (id, body) = (e.id, format!("answered {status}"));
+            self.say(FromDev::Answer { id, status, body }).await;
+        }
+    }
+
+    const GATE: (&str, &str) = ("mqtt.events", "mqtt.message");
+
+    async fn said(ws: &mut Socket) -> ToDev {
+        loop {
+            let m = tokio::time::timeout(Duration::from_secs(3), ws.next()).await;
+            match m.expect("nothing was said").unwrap().unwrap() {
+                Message::Text(t) => return serde_json::from_str(&t).unwrap(),
+                Message::Close(_) => panic!("closed"),
+                _ => {}
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn events_go_to_the_machine_and_its_answers_count() {
+        let w = world(quick());
+        let at = api(&w).await;
+        let mut l = Laptop::start(&w, &at, manifest(&gate_events(), &["gates"]), false).await;
+        assert!(!l.deployed);
+        assert!(l.events_here().await);
+        assert_eq!(w.status().dev.as_deref(), Some("laptop"));
+        // It isn't a deployment.
+        assert!(w.engine.functions().live("sac").is_none());
+
+        w.mqtt("sac/dev-1/events", "1");
+        let e = l.event().await;
+        assert_eq!((e.attempt, &e.body["text"]), (1, &json!("1")));
+        l.answer(&e, 500).await;
+        let e = l.event().await;
+        assert_eq!((e.attempt, &e.body["text"]), (2, &json!("1")));
+        l.answer(&e, 200).await;
+
+        w.mqtt("sac/dev-1/events", "2");
+        let e = l.event().await;
+        l.answer(&e, 422).await;
+        w.idle().await;
+        let c = w.counts("mqtt.events");
+        assert_eq!((c.ok, c.retried, c.rejected), (1, 1, 1));
+        assert_eq!(w.status().failures[0].why, "422: answered 422");
+
+        // While it's built again nothing can run: the event waits, and loses no try.
+        w.mqtt("sac/dev-1/events", "3");
+        let e = l.event().await;
+        let (id, why) = (e.id, "it's starting".to_owned());
+        l.say(FromDev::NotRunning { id, why }).await;
+        let e = l.event().await;
+        assert_eq!((e.attempt, &e.body["text"]), (1, &json!("3")));
+        l.answer(&e, 200).await;
+        w.idle().await;
+
+        l.ws.close(None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(w.engine.functions().status("sac").is_none());
+        assert!(w.fake.channels.lock().unwrap().last().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn deployed_functions_keep_their_events_unless_dev_takes_them() {
+        let w = world(quick());
+        let at = api(&w).await;
+        let nightly = json!([{ "name": "nightly", "cron": "0 2 * * *" }]);
+        let mut f = w.live(gate_events()).await;
+        let mut quiet = Laptop::start(&w, &at, manifest(&nightly, &["trial"]), false).await;
+        assert!(quiet.deployed);
+        assert!(!quiet.events_here().await);
+        w.mqtt("sac/dev-1/events", "1");
+        assert_eq!(f.next().await.text(), "1");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // Its pages can listen to its channels; its schedules don't run next to the deployed ones.
+        assert_eq!(w.fake.channels.lock().unwrap().last().unwrap(), &["trial"]);
+        assert!(w.fake.crons.lock().unwrap().last().unwrap().is_empty());
+
+        let mut l = Laptop::start(&w, &at, manifest(&gate_events(), &[]), true).await;
+        assert!(l.events_here().await);
+        w.mqtt("sac/dev-1/events", "2");
+        let unanswered = l.event().await;
+        assert_eq!(unanswered.body["text"], json!("2"));
+        // A deploy meanwhile is the project's version, and doesn't take the events.
+        let mut new = function().await;
+        w.point("v2", Ok(Upstream::Tcp(new.at)));
+        w.engine
+            .activate_functions(w.version("v2", gate_events(), json!({})));
+        let live = w.engine.functions().live("sac").unwrap();
+        assert_eq!(live.deployment, "v2");
+        w.mqtt("sac/dev-2/events", "3");
+        let e = l.event().await;
+        assert_eq!(e.body["text"], json!("3"));
+        l.answer(&e, 200).await;
+
+        // The machine goes away: the deployed version gets them again, what it left included.
+        drop(l);
+        let e = new.next().await;
+        assert_eq!((e.text(), e.attempt), ("2", 2));
+        w.mqtt("sac/dev-1/events", "4");
+        assert_eq!(new.next().await.text(), "4");
+        f.nothing().await;
+        assert_eq!(w.status().dev, None);
+    }
+
+    #[tokio::test]
+    async fn a_new_build_takes_over_what_waits() {
+        let w = world(quick());
+        let at = api(&w).await;
+        let mut l = Laptop::start(&w, &at, manifest(&gate_events(), &[]), false).await;
+        assert!(l.events_here().await);
+        w.mqtt("sac/dev-1/events", "1");
+        w.mqtt("sac/dev-1/events", "2");
+        let e = l.event().await;
+        let bad = json!({ "protocol": 1, "runtime": "cobol" });
+        l.say(FromDev::Manifest { manifest: bad }).await;
+        assert!(matches!(l.next().await, ToDev::BadManifest { .. }));
+        let mut more = gate_events();
+        let list = more.as_array_mut().unwrap();
+        list.push(json!({ "name": "receipts", "queue": "receipts" }));
+        let more = manifest(&more, &["gates"]);
+        l.say(FromDev::Manifest { manifest: more }).await;
+        l.answer(&e, 200).await;
+        let e = l.event().await;
+        assert_eq!(e.body["text"], json!("2"));
+        l.answer(&e, 200).await;
+        w.idle().await;
+        assert_eq!(w.status().handlers.len(), 2);
+        assert_eq!(w.fake.channels.lock().unwrap().last().unwrap(), &["gates"]);
+    }
+
+    #[tokio::test]
+    async fn its_calls_need_the_projects_token_and_a_running_dev() {
+        let w = world(quick());
+        let at = api(&w).await;
+        let mut l = Laptop::start(&w, &at, manifest(&json!([]), &[]), false).await;
+        assert!(l.events_here().await);
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let base = format!("http://{at}/{}/v1", l.session);
+        let mine = token(&w, w.project_id);
+        let get = async |path: &str, token: &str| {
+            let r = http.get(format!("{base}{path}")).bearer_auth(token);
+            r.send().await.unwrap().status().as_u16()
+        };
+        assert_eq!(get("/jwks", &mine).await, 200);
+        assert_eq!(get("/nope", &mine).await, 404);
+        assert_eq!(get("/jwks", "fl1_nope").await, 401);
+        assert_eq!(get("/jwks", &token(&w, Uuid::now_v7())).await, 409);
+
+        // A key's slash stays in it.
+        let put = http.put(format!("{base}/kv/lane%2F1")).bearer_auth(&mine);
+        let r = put.json(&json!({ "value": 1 })).send().await.unwrap();
+        assert!(r.status().is_success(), "{r:?}");
+        let (who, call) = w.fake.calls.lock().unwrap().last().unwrap().clone();
+        assert!(format!("{call:?}").contains("\"lane/1\""), "{call:?}");
+        assert_eq!(who.deployment.as_deref(), Some("dev"));
+
+        l.ws.close(None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(get("/jwks", &mine).await, 409);
+        // Its locks are let go.
+        assert_eq!(w.fake.closed.lock().unwrap()[0].link, who.link);
+    }
+
+    #[tokio::test]
+    async fn a_bad_token_or_manifest_is_refused_and_a_deleted_project_ends() {
+        let w = world(quick());
+        let at = api(&w).await;
+        let hello = |token: String, manifest: Value| FromDev::Hello {
+            token,
+            name: "laptop".into(),
+            manifest,
+            take_events: false,
+        };
+        let good = manifest(&gate_events(), &[]);
+        let mut ws = Laptop::hello(&at, hello("fl1_nope".into(), good.clone())).await;
+        assert!(matches!(said(&mut ws).await, ToDev::Refused { why } if why.contains("token")));
+        let mut ws = Laptop::hello(&at, hello(token(&w, w.project_id), json!({}))).await;
+        assert!(matches!(said(&mut ws).await, ToDev::Refused { .. }));
+        assert!(w.engine.functions().status("sac").is_none());
+
+        let mut l = Laptop::start(&w, &at, good, false).await;
+        assert!(l.events_here().await);
+        w.engine.forget_project("sac");
+        assert!(matches!(l.next().await, ToDev::Refused { why } if why.contains("deleted")));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(w.engine.functions().status("sac").is_none());
+    }
+}

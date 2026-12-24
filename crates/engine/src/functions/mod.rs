@@ -18,6 +18,7 @@
 
 pub mod bindings;
 mod deliver;
+pub(crate) mod dev;
 pub mod manifest;
 mod queue;
 
@@ -174,7 +175,10 @@ pub struct Failure {
 }
 
 struct State {
+    /// The one that gets the events: the deployed one, or somebody's `floor dev`.
     version: Option<Arc<Version>>,
+    deployed: Option<Arc<Version>>,
+    devs: Vec<dev::Running>,
     queue: Queue,
     inflight: usize,
     down: Option<Down>,
@@ -206,6 +210,8 @@ struct Inner {
     config: FunctionsConfig,
     instances: RwLock<Option<Arc<dyn Instances>>>,
     projects: RwLock<HashMap<String, Arc<Project>>>,
+    /// Every `floor dev`, by its session.
+    devs: Mutex<HashMap<String, Arc<dev::Dev>>>,
 }
 
 /// Every project's functions on this floord.
@@ -232,6 +238,7 @@ impl Functions {
                 config,
                 instances: RwLock::default(),
                 projects: RwLock::default(),
+                devs: Mutex::default(),
             }),
         }
     }
@@ -264,6 +271,8 @@ impl Functions {
                     name: name.to_owned(),
                     state: Mutex::new(State {
                         version: None,
+                        deployed: None,
+                        devs: Vec::new(),
                         queue: Queue::new(Caps {
                             items: self.inner.config.max_waiting,
                             bytes: self.inner.config.max_waiting_bytes,
@@ -287,14 +296,50 @@ impl Functions {
             .clone()
     }
 
-    /// Makes `version` the project's live one: events go to it from now on. Those waiting for
-    /// a handler it still has go to it too.
+    /// Makes `version` the project's deployed one: events go to it from now on, unless a `floor
+    /// dev` takes them. Those waiting for a handler it still has go to it too.
     fn activate(&self, v: Arc<Version>) {
         let p = self.project_or_new(&v.project);
-        let shapes: Vec<Shape> = v
-            .manifest
-            .handlers
+        self.change(&p, |st| st.deployed = Some(v));
+    }
+
+    /// Stops delivering to the project's functions; what waits is let go.
+    fn deactivate(&self, project: &str) {
+        if let Some(p) = self.project(project) {
+            self.change(&p, |st| st.deployed = None);
+        }
+    }
+
+    /// Changes what runs the project's functions, and with it who gets the events.
+    fn change(&self, p: &Arc<Project>, f: impl FnOnce(&mut State)) {
+        let mut st = p.state.lock().expect("project lock");
+        f(&mut st);
+        let asks = st.devs.iter().rev().find(|r| r.dev.takes_events);
+        let next = match (asks, &st.deployed) {
+            (Some(r), _) => Some(r.version.clone()),
+            (None, Some(v)) => Some(v.clone()),
+            (None, None) => st.devs.last().map(|r| r.version.clone()),
+        };
+        for r in &mut st.devs {
+            let here = next.as_ref().is_some_and(|v| Arc::ptr_eq(v, &r.version));
+            if r.told.replace(here) != Some(here) {
+                r.dev.tell(floor::api::ToDev::Events { here });
+            }
+        }
+        let same = match (&st.version, &next) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.go_live(p, &mut st, next);
+        }
+    }
+
+    fn go_live(&self, p: &Arc<Project>, st: &mut State, version: Option<Arc<Version>>) {
+        let shapes: Vec<Shape> = version
             .iter()
+            .flat_map(|v| &v.manifest.handlers)
             .map(|h| Shape {
                 name: h.name.clone(),
                 kind: match &h.on {
@@ -308,18 +353,6 @@ impl Functions {
                 },
             })
             .collect();
-        self.go_live(&p, Some(v), &shapes);
-    }
-
-    /// Stops delivering to the project's functions; what waits is let go.
-    fn deactivate(&self, project: &str) {
-        if let Some(p) = self.project(project) {
-            self.go_live(&p, None, &[]);
-        }
-    }
-
-    fn go_live(&self, p: &Arc<Project>, version: Option<Arc<Version>>, shapes: &[Shape]) {
-        let mut st = p.state.lock().expect("project lock");
         let has = |st: &State, want: fn(&On) -> bool| {
             st.version
                 .as_ref()
@@ -329,11 +362,11 @@ impl Functions {
         // A new version may start where the last couldn't.
         st.down = None;
         st.counts.retain(|n, _| shapes.iter().any(|s| s.name == *n));
-        let (gone, timers) = st.queue.set_handlers(shapes, Instant::now());
+        let (gone, timers) = st.queue.set_handlers(&shapes, Instant::now());
         let mut dropped = 0;
         for item in gone {
             match item {
-                Item::Job(j) => self.job_released(p, &mut st, *j, "its handler is gone"),
+                Item::Job(j) => self.job_released(p, st, *j, "its handler is gone"),
                 _ => dropped += 1,
             }
         }
@@ -356,7 +389,7 @@ impl Functions {
             }
         }
         if !st.device_listener
-            && has(&st, |on| matches!(on, On::Device(_)))
+            && has(st, |on| matches!(on, On::Device(_)))
             && let Some(mut rx) = self.inner.services.device_events(&p.name)
         {
             st.device_listener = true;
@@ -369,7 +402,7 @@ impl Functions {
             });
         }
         if !st.event_listener
-            && has(&st, |on| matches!(on, On::Event(_)))
+            && has(st, |on| matches!(on, On::Event(_)))
             && let Some(mut rx) = self.inner.services.project_events(&p.name)
         {
             st.event_listener = true;
@@ -381,29 +414,37 @@ impl Functions {
                 p.state.lock().expect("project lock").event_listener = false;
             });
         }
-        self.pump(p, &mut st);
+        self.pump(p, st);
     }
 
-    /// The project's live version, when it has functions.
+    /// The project's deployed version, when it has functions.
     pub fn live(&self, project: &str) -> Option<Arc<Version>> {
         self.project(project)?
             .state
             .lock()
             .expect("project lock")
-            .version
+            .deployed
             .clone()
     }
 
-    /// The live version's schedules and channels.
+    /// The schedules of the version that gets the events, and the channels of every one there
+    /// is: a `floor dev`'s pages listen to its own too.
     pub(crate) fn declared(&self, project: &str) -> (Vec<CronSpec>, Vec<ChannelSpec>) {
-        self.live(project)
-            .map(|v| {
-                (
-                    v.manifest.crons().cloned().collect(),
-                    v.manifest.channels.clone(),
-                )
-            })
-            .unwrap_or_default()
+        let Some(p) = self.project(project) else {
+            return Default::default();
+        };
+        let st = p.state.lock().expect("project lock");
+        let crons = st.version.iter().flat_map(|v| v.manifest.crons().cloned());
+        let devs = st.devs.iter().rev().map(|r| &r.version);
+        let mut channels: Vec<ChannelSpec> = Vec::new();
+        for v in st.version.iter().chain(&st.deployed).chain(devs) {
+            for c in &v.manifest.channels {
+                if channels.iter().all(|o| o.name != c.name) {
+                    channels.push(c.clone());
+                }
+            }
+        }
+        (crons.collect(), channels)
     }
 
     // --- events in ---------------------------------------------------------------------------
@@ -664,16 +705,18 @@ impl Functions {
             }
             st.inflight += 1;
             let (me, p, v) = (self.clone(), p.clone(), v.clone());
+            let running = st.devs.iter().find(|r| Arc::ptr_eq(&r.version, &v));
+            let dev = running.map(|r| r.dev.clone());
             tokio::spawn(async move {
                 // A bug here must not take one of the project's places for good.
-                let outcome = AssertUnwindSafe(me.attempt(&p, &v, &work))
+                let outcome = AssertUnwindSafe(me.attempt(&p, &v, dev.as_deref(), &work))
                     .catch_unwind()
                     .await
                     .unwrap_or_else(|_| {
                         let why = Answer::Failed("Floor failed to deliver it".into());
                         Outcome::Answered(why, Duration::ZERO)
                     });
-                me.settle(&p, work, outcome);
+                me.settle(&p, work, outcome, dev.is_some());
             });
         }
     }
@@ -703,7 +746,13 @@ impl Functions {
         }
     }
 
-    async fn attempt(&self, p: &Project, v: &Arc<Version>, w: &Work) -> Outcome {
+    async fn attempt(
+        &self,
+        p: &Project,
+        v: &Arc<Version>,
+        dev: Option<&dev::Dev>,
+        w: &Work,
+    ) -> Outcome {
         let within = match w.job() {
             Some(j) => {
                 let left = j
@@ -721,6 +770,20 @@ impl Functions {
             Ok(b) => b,
             Err(e) => return Outcome::NotStarted(format!("reading the event's device: {e}")),
         };
+        let post = Post {
+            handler: &w.handler,
+            id: &w.id,
+            kind: &kind,
+            attempt: w.job().map_or(w.attempt, |j| j.attempt),
+            body: Bytes::from(body),
+        };
+        if let Some(dev) = dev {
+            let started = Instant::now();
+            return match dev.post(post, within).await {
+                Answer::Unreachable(why) => Outcome::NotStarted(why),
+                a => Outcome::Answered(a, started.elapsed()),
+            };
+        }
         let instances = self.inner.instances.read().expect("functions lock").clone();
         let Some(instances) = instances else {
             return Outcome::NotStarted("functions don't run on this Floor".into());
@@ -737,19 +800,7 @@ impl Functions {
             }
         };
         let started = Instant::now();
-        let answer = http
-            .post(
-                Post {
-                    handler: &w.handler,
-                    id: &w.id,
-                    kind: &kind,
-                    attempt: w.job().map_or(w.attempt, |j| j.attempt),
-                    body: Bytes::from(body),
-                },
-                &v.secrets,
-                within,
-            )
-            .await;
+        let answer = http.post(post, &v.secrets, within).await;
         drop(instance.hold);
         match answer {
             Answer::Unreachable(why) => Outcome::NotStarted(why),
@@ -873,7 +924,7 @@ impl Functions {
     }
 
     /// A delivery is over: what it means for the event, its lane and the project.
-    fn settle(&self, p: &Arc<Project>, w: Work, outcome: Outcome) {
+    fn settle(&self, p: &Arc<Project>, w: Work, outcome: Outcome, in_dev: bool) {
         let mut st = p.state.lock().expect("project lock");
         st.inflight = st.inflight.saturating_sub(1);
         let kind = kind_of(&w);
@@ -893,11 +944,14 @@ impl Functions {
             Outcome::Answered(a, took) => (a, took),
         };
         st.down = None;
-        // Whatever came of it, the function ran: the project pays for that.
-        meter::add(&p.name, meter::FUNCTION_CALLS, 1);
-        // Wall time, at least 1 ms a call (not billed).
-        let ms = took.as_millis().clamp(1, i64::MAX as u128) as i64;
-        meter::add(&p.name, meter::FUNCTION_WALL_MS, ms);
+        // Whatever came of it, the function ran: the project pays for that, unless it ran on
+        // somebody's own machine.
+        if !in_dev {
+            meter::add(&p.name, meter::FUNCTION_CALLS, 1);
+            // Wall time, at least 1 ms a call (not billed).
+            let ms = took.as_millis().clamp(1, i64::MAX as u128) as i64;
+            meter::add(&p.name, meter::FUNCTION_WALL_MS, ms);
+        }
         metrics::histogram!("floor_functions_event_seconds",
             "project" => p.name.clone(), "type" => kind)
         .record(took.as_secs_f64());
@@ -1031,6 +1085,11 @@ impl Functions {
         let v = st.version.as_ref()?;
         Some(FunctionsStatus {
             deployment: v.deployment.clone(),
+            dev: st
+                .devs
+                .iter()
+                .find(|r| Arc::ptr_eq(&r.version, v))
+                .map(|r| r.dev.name.clone()),
             in_flight: st.inflight,
             waiting: st.queue.len(),
             max_waiting: self.inner.config.max_waiting,
@@ -1105,6 +1164,9 @@ impl EngineState {
 #[derive(Debug, Serialize)]
 pub struct FunctionsStatus {
     pub deployment: String,
+    /// The machine whose `floor dev` gets the events for now, in place of the deployed ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dev: Option<String>,
     /// Events being handled.
     pub in_flight: usize,
     /// Events waiting for a handler.

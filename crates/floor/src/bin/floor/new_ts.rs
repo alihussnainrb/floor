@@ -107,7 +107,7 @@ pub fn project(name: &str, project: &str, floor_path: Option<&Path>) -> anyhow::
         write_new(&root.join(file), body)?;
     }
     println!(
-        "\nnext:\n  cd {name}\n  bun install        # and commit bun.lock: deploys build from it\n  floor new route things --can things:read\n  bun run test\n  floor deploy"
+        "\nnext:\n  cd {name}\n  bun install        # and commit bun.lock: deploys build from it\n  floor new route things --can things:read\n  floor dev          # runs it here, with real events from Floor\n  bun run test\n  floor deploy"
     );
     Ok(())
 }
