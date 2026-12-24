@@ -22,6 +22,10 @@ use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1;
+use wayland_protocols_wlr::output_power_management::v1::client::zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1;
+use wayland_protocols_wlr::output_power_management::v1::client::zwlr_output_power_v1::{
+    Mode, ZwlrOutputPowerV1,
+};
 use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::{
     self as copy, ZwlrScreencopyFrameV1,
 };
@@ -72,7 +76,7 @@ struct Monitor {
     shared: Option<Shared>,
     upside_down: bool,
     /// A picture was asked for and hasn't come.
-    asked: bool,
+    asked: Option<Instant>,
     /// A new one is in memory.
     ready: bool,
     /// There's been one.
@@ -93,7 +97,8 @@ impl Monitor {
     }
 
     fn off(&self) -> bool {
-        self.refused >= REFUSALS
+        let silent = self.asked.is_some_and(|t| t.elapsed() >= FIRST);
+        self.refused >= REFUSALS || (!self.seen && silent)
     }
 
     /// Put its picture in `frame`, `left` pixels from the left, the way it's looked at.
@@ -161,6 +166,7 @@ struct Desktop {
     seat: Option<WlSeat>,
     pointers: Option<ZwlrVirtualPointerManagerV1>,
     keyboards: Option<ZwpVirtualKeyboardManagerV1>,
+    power: Option<ZwlrOutputPowerManagerV1>,
     monitors: Vec<Monitor>,
     failed: Option<String>,
 }
@@ -173,8 +179,8 @@ impl Desktop {
         };
         for m in &mut self.monitors {
             let rests = m.off() && m.refused_at.elapsed() < ASK_AGAIN;
-            if !m.asked && !m.ready && !rests {
-                m.asked = true;
+            if m.asked.is_none() && !m.ready && !rests {
+                m.asked = Some(Instant::now());
                 m.offered = None;
                 manager.capture_output(i32::from(self.cursor), &m.output, qh, m.id);
             }
@@ -377,6 +383,27 @@ impl Screen for Wayland {
         hands.lay_out()?;
         Ok(Box::new(hands))
     }
+
+    fn wake(&mut self) -> Result<(), String> {
+        let (d, qh) = (&self.desktop, self.queue.handle());
+        if let Some(power) = &d.power {
+            for m in &d.monitors {
+                let one = power.get_output_power(&m.output, &qh, ());
+                one.set_mode(Mode::On);
+                one.destroy();
+            }
+        }
+        // Whatever turned it off hears that someone's there.
+        if let (Some(seat), Some(pointers)) = (&d.seat, &d.pointers) {
+            let mouse = pointers.create_virtual_pointer(Some(seat), &qh, ());
+            for by in [1.0, -1.0] {
+                mouse.motion(0, by, 0.0);
+                mouse.frame();
+            }
+            mouse.destroy();
+        }
+        self.conn.flush().map_err(said)
+    }
 }
 
 /// A mouse for each monitor, and a keyboard.
@@ -493,16 +520,6 @@ const BUTTONS: [(u16, u32); 5] = [
 ];
 
 impl Input for Hands {
-    fn wake(&mut self) -> Result<(), String> {
-        let mouse = (self.pointers).create_virtual_pointer(Some(&self.seat), &self.qh, ());
-        for by in [1.0, -1.0] {
-            mouse.motion(self.now(), by, 0.0);
-            mouse.frame();
-        }
-        mouse.destroy();
-        self.conn.flush().map_err(said)
-    }
-
     fn pointer(&mut self, x: u16, y: u16, buttons: u16) -> Result<(), String> {
         let (x, y) = (usize::from(x), usize::from(y));
         let place = {
@@ -648,6 +665,9 @@ impl Dispatch<WlRegistry, ()> for Desktop {
                 "zwp_virtual_keyboard_manager_v1" => {
                     d.keyboards = Some(registry.bind(name, 1, qh, ()));
                 }
+                "zwlr_output_power_manager_v1" => {
+                    d.power = Some(registry.bind(name, 1, qh, ()));
+                }
                 "wl_output" => d.monitors.push(Monitor {
                     id: name,
                     output: registry.bind(name, version.min(2), qh, name),
@@ -657,7 +677,7 @@ impl Dispatch<WlRegistry, ()> for Desktop {
                     offered: None,
                     shared: None,
                     upside_down: false,
-                    asked: false,
+                    asked: None,
                     ready: false,
                     seen: false,
                     refused: 0,
@@ -743,13 +763,13 @@ impl Dispatch<ZwlrScreencopyFrameV1, u32> for Desktop {
             copy::Event::Ready { .. } => {
                 frame.destroy();
                 if let Some(m) = monitor {
-                    (m.asked, m.ready, m.seen, m.refused) = (false, true, true, 0);
+                    (m.asked, m.ready, m.seen, m.refused) = (None, true, true, 0);
                 }
             }
             copy::Event::Failed => {
                 frame.destroy();
                 if let Some(m) = monitor {
-                    m.asked = false;
+                    m.asked = None;
                     m.refused += 1;
                     m.refused_at = Instant::now();
                 }
@@ -764,6 +784,8 @@ delegate_noop!(Desktop: ignore WlSeat);
 delegate_noop!(Desktop: ignore WlBuffer);
 delegate_noop!(Desktop: WlShmPool);
 delegate_noop!(Desktop: ZwlrScreencopyManagerV1);
+delegate_noop!(Desktop: ZwlrOutputPowerManagerV1);
+delegate_noop!(Desktop: ignore ZwlrOutputPowerV1);
 delegate_noop!(Desktop: ZwlrVirtualPointerManagerV1);
 delegate_noop!(Desktop: ZwlrVirtualPointerV1);
 delegate_noop!(Desktop: ZwpVirtualKeyboardManagerV1);

@@ -32,6 +32,10 @@ pub trait Screen {
     /// What to wait on for a change.
     fn fd(&self) -> BorrowedFd<'_>;
     fn input(&self) -> Result<Box<dyn Input>, String>;
+    /// Turn on a screen that went off by itself.
+    fn wake(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// A desktop's mouse and keyboard. Dropped, it lets go of everything.
@@ -40,10 +44,6 @@ pub trait Input: Send {
     fn pointer(&mut self, x: u16, y: u16, buttons: u16) -> Result<(), String>;
     /// A key went down or up, by the symbol it types.
     fn key(&mut self, symbol: u32, down: bool) -> Result<(), String>;
-    /// Turn on a screen that went off by itself.
-    fn wake(&mut self) -> Result<(), String> {
-        Ok(())
-    }
 }
 
 /// Memory that a display server can be given.

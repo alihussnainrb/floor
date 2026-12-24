@@ -104,14 +104,15 @@ pub fn serve(
 ) -> Result<(), String> {
     let mut now = Frame::default();
     if let Err(e) = screen.grab(&mut now) {
-        // It went off by itself, as at home: move the mouse.
-        let mut input = screen.input().map_err(|_| e.clone())?;
+        // It went off by itself, with nobody at it.
+        if screen.wake().is_err() {
+            return Err(e);
+        }
         let until = Instant::now() + WAKES_IN;
         while let Err(e) = screen.grab(&mut now) {
             if Instant::now() > until {
                 return Err(e);
             }
-            input.wake()?;
             wait_for(&[screen.fd()], Some(TICK))?;
             screen.changed()?;
         }

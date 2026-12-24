@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import {
+  CameraIcon,
   CheckIcon,
   ChevronRightIcon,
   CopyIcon,
   FileTextIcon,
   HeartPulseIcon,
   type LucideIcon,
+  MonitorIcon,
   PencilIcon,
   ScrollTextIcon,
   SquareTerminalIcon,
@@ -16,6 +18,7 @@ import { useState } from 'react'
 import type * as React from 'react'
 
 import { AiToolLogo, aiBrand, aiToolName } from '@/components/brand/AiToolLogos'
+import { useConnectInfo } from '@/components/devices/ConnectFrame'
 import { LoadError } from '@/components/layout/LoadError'
 import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Badge } from '@/components/ui/badge'
@@ -36,12 +39,15 @@ const ICONS: Record<Kind, LucideIcon> = {
   check: HeartPulseIcon,
   read: FileTextIcon,
   write: PencilIcon,
+  screen: MonitorIcon,
+  screenshot: CameraIcon,
 }
 
 const FILTERS: Record<string, { label: string; kinds: Kind[] }> = {
   shells: { label: 'Shells', kinds: ['shell'] },
   commands: { label: 'Commands', kinds: ['command'] },
   files: { label: 'Files', kinds: ['read', 'write'] },
+  screen: { label: 'Screen', kinds: ['screen', 'screenshot'] },
   looks: { label: 'Logs and health checks', kinds: ['logs', 'check'] },
 }
 
@@ -60,6 +66,9 @@ function took(c: ConnectSession) {
   return secs < 10 ? `${Math.max(secs, 0.1).toFixed(1)} s` : formatDuration(secs)
 }
 
+/** Open until someone leaves, unlike the rest. */
+const live = (c: ConnectSession) => c.kind === 'shell' || c.kind === 'screen'
+
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 /** How it ended in a word or two, and the reason when that isn't enough. */
@@ -67,12 +76,14 @@ function result(c: ConnectSession): { tone: 'success' | 'warning' | 'danger' | '
   const reason = c.end_reason ?? 'it ended'
   if (!c.ended_at) {
     if (!c.connected_at) return { tone: 'neutral', word: 'Waiting for it' }
-    return { tone: 'info', word: c.kind === 'shell' ? 'Open now' : 'Running' }
+    return { tone: 'info', word: live(c) ? 'Open now' : 'Running' }
   }
   if (!c.connected_at) return { tone: 'neutral', word: reason.includes("didn't answer") ? "Didn't answer" : "Didn't start", why: reason.includes("didn't answer") ? undefined : reason }
-  if (c.kind === 'shell') {
+  if (live(c)) {
     if (reason === 'the device went away') return { tone: 'warning', word: 'Cut off', why: reason }
-    const plain = ['the shell exited', 'the terminal was closed', 'it was closed'].includes(reason)
+    const plain = ['the shell exited', 'the terminal was closed', 'the person closed it', 'it was closed'].includes(reason)
+    // A screen that failed says so at once.
+    if (c.kind === 'screen' && !c.bytes_out) return { tone: 'danger', word: "Couldn't show", why: plain ? undefined : reason }
     return { tone: 'neutral', word: 'Ended', why: plain ? undefined : reason }
   }
   const late = /longer than (\d+) seconds/.exec(reason)
@@ -83,6 +94,7 @@ function result(c: ConnectSession): { tone: 'success' | 'warning' | 'danger' | '
     if (c.exit_code !== 0) return { tone: 'danger', word: `Exit ${c.exit_code}` }
     return c.kind === 'logs' ? { tone: 'neutral', word: 'Read' } : { tone: 'success', word: 'Exit 0' }
   }
+  if (c.kind === 'screenshot') return c.exit_code === 0 ? { tone: 'neutral', word: 'Taken' } : { tone: 'danger', word: "Couldn't take" }
   if (c.kind === 'check') return { tone: 'neutral', word: 'Done' }
   if (c.exit_code !== 0) return { tone: 'danger', word: c.kind === 'read' ? "Couldn't read" : "Couldn't write" }
   return c.kind === 'read' ? { tone: 'neutral', word: 'Read' } : { tone: 'success', word: 'Written' }
@@ -94,6 +106,10 @@ function title(c: ConnectSession): React.ReactNode {
   switch (c.kind) {
     case 'shell':
       return 'Opened a shell'
+    case 'screen':
+      return 'Watched the screen'
+    case 'screenshot':
+      return failed ? 'Tried to take a screenshot' : 'Took a screenshot'
     case 'command':
       return path
     case 'check':
@@ -109,9 +125,9 @@ function title(c: ConnectSession): React.ReactNode {
 
 function size(c: ConnectSession) {
   if (!c.connected_at) return null
-  if (c.kind === 'shell') return `${bytes(c.bytes_in)} in, ${bytes(c.bytes_out)} out`
+  if (live(c)) return `${bytes(c.bytes_in)} in, ${bytes(c.bytes_out)} out`
   if (c.exit_code !== 0) return null
-  if (c.kind === 'read') return bytes(c.bytes_out)
+  if (c.kind === 'read' || c.kind === 'screenshot') return bytes(c.bytes_out)
   if (c.kind === 'write') return bytes(c.bytes_in)
   return null
 }
@@ -240,7 +256,7 @@ export function ConnectActivity({ device }: { device: Device }) {
         <div className="min-w-0 flex-[1_1_300px]">
           <CardTitle id="dd-connect">Floor Connect activity</CardTitle>
           {every.length ? (
-            <CardDescription className="mt-0.5">What people and AI tools did on this device: shells, commands, files, logs and health checks. Output isn&apos;t kept.</CardDescription>
+            <CardDescription className="mt-0.5">What people and AI tools did on this device: shells, commands, files, the screen, logs and health checks. Output isn&apos;t kept.</CardDescription>
           ) : null}
         </div>
         {every.length ? (
@@ -298,15 +314,13 @@ export function ConnectActivity({ device }: { device: Device }) {
 
 /** Whether Floor Connect works on this device, and what AI tools may do there. */
 export function ConnectRail({ device }: { device: Device }) {
-  const info = useQuery({
-    queryKey: ['connect-info', device.project, device.hardware_id, device.online],
-    queryFn: () => api.connectInfo(device.project, device.hardware_id),
-  })
+  const info = useConnectInfo(device)
   const i = info.data
   return (
     <RailSection title="Floor Connect" link={{ to: paths.access(device.project), label: 'Change' }}>
       <dl className="m-0">
         <RailRow label="This device">{!i ? '…' : !i.online ? 'Offline' : i.answers ? 'Answers' : "Doesn't answer"}</RailRow>
+        {i?.answers ? <RailRow label="Screen">{i.screen ? 'Shown' : 'Not shown'}</RailRow> : null}
         <RailRow label="AI tools">{!i ? '…' : i.ai_tools ? 'May control it' : 'Only look'}</RailRow>
       </dl>
       <p className="m-0 mt-1 text-[13px] text-muted-foreground">
