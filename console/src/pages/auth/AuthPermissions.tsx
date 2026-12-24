@@ -20,8 +20,9 @@ import { useCreateAuthPermission, useDeleteAuthPermission } from '@/lib/queries'
 import { cn, plural } from '@/lib/utils'
 
 import { WithRoles } from './AuthRoles'
-import { CREATOR_KEEPS, keyOf, listed, matches, nounOf, people, permissionGroups, permissionTitle } from './orgs-words'
-import { FormError, RolesHeader, RoleSaveBar, useRoleDraft } from './role-parts'
+import { CREATOR_KEEPS, isSystem, keyOf, listed, matches, nounOf, people, permissionGroups, permissionTitle, sourceOf } from './orgs-words'
+import { FormError, HasIt, RolesHeader, RoleSaveBar, useRoleDraft } from './role-parts'
+import { FromCodeTag, SetInCode, SourceSection } from './role-source'
 
 /** Roles and permissions › Permissions: every permission by every role. */
 export function AuthPermissions() {
@@ -48,11 +49,13 @@ function Matrix({ project, settings, roles }: { project: Project; settings: Auth
   const cols = roles.roles.filter((r) => !hidden.includes(r.key))
   const creator = roles.roles.find((r) => r.key === roles.creator_role)?.name ?? roles.creator_role
   const own = groups.some((g) => g.feature)
+  const { decides, file } = sourceOf(roles)
   return (
     <div className="flex flex-col gap-6">
       <RolesHeader project={project} settings={settings} roles={roles} />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+          <SetInCode slug={slug} roles={roles} what="these roles" />
           <Card className="gap-0 overflow-hidden p-0">
             <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-3">
               <SearchInput aria-label="Search permissions" placeholder="Search permissions" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -61,17 +64,27 @@ function Matrix({ project, settings, roles }: { project: Project; settings: Auth
                 pill
                 value={feature}
                 onValueChange={setFeature}
-                options={[{ value: '', label: 'Every feature' }, ...groups.map((g) => ({ value: g.feature ?? 'sys:', label: g.feature ?? 'Floor permissions' }))]}
+                options={[
+                  { value: '', label: 'Every feature' },
+                  ...groups.map((g) => ({ value: g.feature ?? 'sys:', label: g.feature ?? 'Floor permissions' })),
+                ]}
               />
               <RolePicker roles={roles.roles} hidden={hidden} onChange={setHidden} />
-              <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setAdding('')}>
-                <PlusIcon className="size-3.5" aria-hidden="true" />
-                New permission
-              </Button>
+              {decides ? (
+                <span className="ml-auto max-sm:hidden">
+                  <FromCodeTag />
+                </span>
+              ) : (
+                <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setAdding('')}>
+                  <PlusIcon className="size-3.5" aria-hidden="true" />
+                  New permission
+                </Button>
+              )}
             </div>
             {!own ? (
               <p className="m-0 border-b border-divider px-4 py-3.5 text-[14px] text-muted-foreground">
-                {project.name} has no permissions of its own yet. Add one for each thing a role may do, like <code className="font-mono text-[13px]">devices:command</code>.
+                {project.name} has no permissions of its own yet. Add one for each thing a role may do, like{' '}
+                <code className="font-mono text-[13px]">devices:command</code>.
               </p>
             ) : null}
             {shown.length === 0 ? (
@@ -82,12 +95,18 @@ function Matrix({ project, settings, roles }: { project: Project; settings: Auth
                   <thead>
                     <tr className="align-bottom">
                       {/* The first column stays in view when the roles run past the pane. */}
-                      <th scope="col" className="sticky left-0 z-10 min-w-[150px] bg-card px-4 py-2.5 text-left text-[12.5px] font-medium text-muted-foreground sm:min-w-[230px]">
+                      <th
+                        scope="col"
+                        className="sticky left-0 z-10 min-w-[150px] bg-card px-4 py-2.5 text-left text-[12.5px] font-medium text-muted-foreground sm:min-w-[230px]"
+                      >
                         Permission
                       </th>
                       {cols.map((r) => (
                         <th key={r.key} scope="col" className="min-w-[92px] px-2 py-2.5 text-center font-normal">
-                          <Link to={paths.authRole(slug, r.key)} className="block text-[13.5px] font-medium text-heading no-underline hover:underline">
+                          <Link
+                            to={paths.authRole(slug, r.key)}
+                            className="block text-[13.5px] font-medium text-heading no-underline hover:underline"
+                          >
                             {r.name}
                           </Link>
                           <span className="block text-[12.5px] whitespace-nowrap text-faint tabular-nums">{people(r.members)}</span>
@@ -103,14 +122,25 @@ function Matrix({ project, settings, roles }: { project: Project; settings: Auth
                             {g.feature ? (
                               <>
                                 <span className="font-mono">{g.feature}</span>
-                                <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={`Add an action to ${g.feature}`} onClick={() => setAdding(g.feature)}>
-                                  <PlusIcon className="size-3.5" aria-hidden="true" />
-                                  Action
-                                </Button>
+                                {decides ? null : (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="text-muted-foreground"
+                                    aria-label={`Add an action to ${g.feature}`}
+                                    onClick={() => setAdding(g.feature)}
+                                  >
+                                    <PlusIcon className="size-3.5" aria-hidden="true" />
+                                    Action
+                                  </Button>
+                                )}
                               </>
                             ) : (
                               <span>
-                                <span className="font-medium">Floor permissions</span> <span className="text-faint">· for managing the {noun.one}</span>
+                                <span className="font-medium">Floor permissions</span>{' '}
+                                <span className="text-faint">
+                                  {decides ? '· not in your code, tick them here' : `· for managing the ${noun.one}`}
+                                </span>
                               </span>
                             )}
                           </div>
@@ -124,9 +154,16 @@ function Matrix({ project, settings, roles }: { project: Project; settings: Auth
                               <span className="flex items-center gap-2">
                                 <span className="flex min-w-0 flex-1 flex-col">
                                   {title ? <span className="text-heading">{title}</span> : null}
-                                  <span className={cn('font-mono [overflow-wrap:anywhere]', title ? 'text-[12.5px] text-faint' : 'text-[13px] text-heading')}>{p.key.split(':').flatMap((part, i) => (i ? [':', <wbr key={i} />, part] : [part]))}</span>
+                                  <span
+                                    className={cn(
+                                      'font-mono [overflow-wrap:anywhere]',
+                                      title ? 'text-[12.5px] text-faint' : 'text-[13px] text-heading',
+                                    )}
+                                  >
+                                    {p.key.split(':').flatMap((part, i) => (i ? [':', <wbr key={i} />, part] : [part]))}
+                                  </span>
                                 </span>
-                                {p.system ? null : (
+                                {p.system || decides ? null : (
                                   <Button
                                     variant="ghost"
                                     size="icon"
@@ -140,6 +177,14 @@ function Matrix({ project, settings, roles }: { project: Project; settings: Auth
                               </span>
                             </th>
                             {cols.map((r) => {
+                              if (decides && !isSystem(p.key)) {
+                                const has = r.permissions.includes(p.key)
+                                return (
+                                  <td key={r.key} className="px-2 py-2 text-center">
+                                    <HasIt on={has} label={`${r.name} ${has ? 'has' : 'doesn’t have'} ${p.key}`} />
+                                  </td>
+                                )
+                              }
                               const change = draft.change(r, p.key)
                               const locked = r.key === roles.creator_role && CREATOR_KEEPS.includes(p.key)
                               return (
@@ -175,6 +220,18 @@ function Matrix({ project, settings, roles }: { project: Project; settings: Auth
         <aside aria-label="About permissions" className="rail">
           <RailSection title="Reading this table">
             <ul className="m-0 flex list-none flex-col gap-2 p-0 text-heading">
+              {decides ? (
+                <>
+                  <li className="flex items-center gap-2.5">
+                    <HasIt on label="A check" />
+                    Has it, from your code
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <HasIt on={false} label="A dash" />
+                    Doesn’t have it
+                  </li>
+                </>
+              ) : null}
               <li className="flex items-center gap-2.5">
                 <span aria-hidden="true" className="size-3.5 rounded-[4px] border border-success-border bg-success-bg" />
                 Gets it when you save
@@ -189,11 +246,23 @@ function Matrix({ project, settings, roles }: { project: Project; settings: Auth
               </li>
             </ul>
           </RailSection>
-          <RailSection title="Permissions">
-            <p className="m-0 text-[13px] text-muted-foreground">
-              Name them feature:action, like <code className="font-mono">devices:command</code>. Floor&apos;s own <code className="font-mono">sys:</code> permissions decide who may manage {noun.a}.
-            </p>
-          </RailSection>
+          <SourceSection project={project} settings={settings} roles={roles} />
+          {decides ? (
+            <RailSection title="New permissions">
+              <p className="m-0 text-[13px] text-muted-foreground">
+                Add them in {file}, like{' '}
+                <code className="font-mono">{file.endsWith('.ts') ? "'zones:edit': ['admin']" : 'zones: { edit: [admin] }'}</code>. The ones that name{' '}
+                {noun.a} role show here after the deploy.
+              </p>
+            </RailSection>
+          ) : (
+            <RailSection title="Permissions">
+              <p className="m-0 text-[13px] text-muted-foreground">
+                Name them feature:action, like <code className="font-mono">devices:command</code>. Floor&apos;s own{' '}
+                <code className="font-mono">sys:</code> permissions decide who may manage {noun.a}.
+              </p>
+            </RailSection>
+          )}
           <RailSection title="Many roles?">
             <p className="m-0 text-[13px] text-muted-foreground">Pick which roles show, or open one role to see its list.</p>
           </RailSection>
@@ -220,7 +289,8 @@ function DeleteNote({ permission, roles }: { permission: string; roles: AuthRole
   const had = roles.filter((r) => r.permissions.includes(permission))
   return (
     <>
-      {had.length > 0 ? `${listed(had.map((r) => r.name))} ${had.length === 1 ? 'loses' : 'lose'} it.` : 'No role has it.'} A backend that checks it will refuse. You can undo this in Changes.
+      {had.length > 0 ? `${listed(had.map((r) => r.name))} ${had.length === 1 ? 'loses' : 'lose'} it.` : 'No role has it.'} A backend that checks it
+      will refuse. You can undo this in Changes.
     </>
   )
 }
@@ -242,9 +312,16 @@ function RolePicker({ roles, hidden, onChange }: { roles: AuthRole[]; hidden: st
         {roles.map((r) => {
           const on = !hidden.includes(r.key)
           return (
-            <label key={r.key} className="flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13.5px] text-heading hover:bg-active">
+            <label
+              key={r.key}
+              className="flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13.5px] text-heading hover:bg-active"
+            >
               {/* The last one stays: a table with no roles says nothing. */}
-              <Checkbox checked={on} disabled={on && n === 1} onCheckedChange={() => onChange(on ? [...hidden, r.key] : hidden.filter((h) => h !== r.key))} />
+              <Checkbox
+                checked={on}
+                disabled={on && n === 1}
+                onCheckedChange={() => onChange(on ? [...hidden, r.key] : hidden.filter((h) => h !== r.key))}
+              />
               <span className="truncate">{r.name}</span>
             </label>
           )
@@ -283,14 +360,50 @@ function NewPermissionDialog({ slug, feature, onClose }: { slug: string; feature
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Feature" htmlFor="ap-feature">
-              <Input id="ap-feature" className="font-mono" value={f} onChange={(e) => setF(e.target.value)} placeholder="devices" autoComplete="off" required />
+              <Input
+                id="ap-feature"
+                className="font-mono"
+                value={f}
+                onChange={(e) => setF(e.target.value)}
+                placeholder="devices"
+                autoComplete="off"
+                required
+              />
             </Field>
             <Field label="Action" htmlFor="ap-action">
-              <Input id="ap-action" className="font-mono" value={action} onChange={(e) => setAction(e.target.value)} placeholder="command" autoComplete="off" autoFocus={!!feature} required />
+              <Input
+                id="ap-action"
+                className="font-mono"
+                value={action}
+                onChange={(e) => setAction(e.target.value)}
+                placeholder="command"
+                autoComplete="off"
+                autoFocus={!!feature}
+                required
+              />
             </Field>
           </div>
-          <Field label="What it lets people do" htmlFor="ap-name" hint={fk && ak ? <>Your backend checks <code className="font-mono">{`${fk}:${ak}`}</code></> : 'Shown here beside its key'}>
-            <Input id="ap-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Send commands to devices" maxLength={60} autoComplete="off" />
+          <Field
+            label="What it lets people do"
+            htmlFor="ap-name"
+            hint={
+              fk && ak ? (
+                <>
+                  Your backend checks <code className="font-mono">{`${fk}:${ak}`}</code>
+                </>
+              ) : (
+                'Shown here beside its key'
+              )
+            }
+          >
+            <Input
+              id="ap-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Send commands to devices"
+              maxLength={60}
+              autoComplete="off"
+            />
           </Field>
           <FormError error={create.error} />
         </form>

@@ -546,27 +546,29 @@ async fn record(
     tx: &mut PgConnection,
     project: Uuid,
     actor: &str,
-    roles: Vec<AuthRoleDiff>,
-    permission: Option<&AuthPermission>,
-    undo_of: Option<Uuid>,
-) -> Result<Option<Uuid>> {
-    record_as(tx, project, actor, roles, permission, undo_of, None).await
-}
-
-/// [`record`], for a change the code of a `release` may have made.
-pub(crate) async fn record_as(
-    tx: &mut PgConnection,
-    project: Uuid,
-    actor: &str,
     mut roles: Vec<AuthRoleDiff>,
     permission: Option<&AuthPermission>,
     undo_of: Option<Uuid>,
-    release: Option<&AuthRolesRelease>,
 ) -> Result<Option<Uuid>> {
     roles.retain(|d| !d.gained.is_empty() || !d.lost.is_empty());
     if roles.is_empty() && permission.is_none() && undo_of.is_none() {
         return Ok(None);
     }
+    let id = record_as(tx, project, actor, roles, permission, undo_of, None).await?;
+    Ok(Some(id))
+}
+
+/// [`record`], for a change the code of a `release` may have made. It keeps one with no `roles`
+/// too: the code decides from then on, and it says what they had already.
+pub(crate) async fn record_as(
+    tx: &mut PgConnection,
+    project: Uuid,
+    actor: &str,
+    roles: Vec<AuthRoleDiff>,
+    permission: Option<&AuthPermission>,
+    undo_of: Option<Uuid>,
+    release: Option<&AuthRolesRelease>,
+) -> Result<Uuid> {
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO auth.role_changes (id, project_id, actor, roles, permission, undo_of, release)
@@ -581,7 +583,7 @@ pub(crate) async fn record_as(
     .bind(release.map(sqlx::types::Json))
     .execute(tx)
     .await?;
-    Ok(Some(id))
+    Ok(id)
 }
 
 type ChangeRow = (

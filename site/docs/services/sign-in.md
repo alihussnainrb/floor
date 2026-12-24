@@ -122,7 +122,7 @@ See [`cx.grant`](/docs/reference/cx#cxgrant). If the app has many customers, **o
 
 This is for apps with many customers; skip it if one organization uses yours. Turn organizations on in **Auth › Roles and permissions** by choosing "Many customers" (or in **Auth › Organizations**), and call them what your product does (organization, team, workspace or company). People can belong to many, with one role in each. In **Auth › Roles and permissions** the project defines its roles (`admin` and `member` to start) and `feature:action` permissions such as `gates:open`, and gives each role a set. Floor's own `sys:…` permissions decide who may invite, change roles, rename the organization or verify its domains.
 
-A change in the console reaches your backend within a minute, without a deploy. So the console shows who loses what before it saves, and keeps each change in the **Changes** tab, where you can undo it.
+A change in the console reaches your backend within a minute, without a deploy. So the console shows who loses what before it saves, and keeps each change in the **Changes** tab, where you can undo it. When the app that's live was deployed with version 0.7 of the `floor` command line (not released yet), it also lists the routes that check a permission somebody is about to lose.
 
 Or let your code say it, beside the project's own roles. Mark an organization role with `org:`, in quotes:
 
@@ -133,7 +133,7 @@ floor::permissions! {
 }
 ```
 
-From then on a deploy to production gives organization roles what the file says, and its log shows who gets and loses what: `organization role guard loses gates:open, 8 people`. The console shows those permissions but doesn't change them; you still make, rename and remove roles there. A rollback brings the earlier permissions back. If you had set permissions in the console that differ from the code, they stay until you choose the code. This needs version 0.7 of the `floor` command line and of the `usefloor` crate, which isn't released yet. [Functions](/docs/build/functions) in TypeScript write it the same way in `permissions.ts`: `'gates:open': ['admin', 'org:guard']`.
+From then on a deploy to production gives organization roles what the file says, and its page and log show who gets and loses what: `organization role guard loses gates:open, 8 people`. A deploy to an environment such as staging also shows what the same code would change in production. The console shows those permissions but doesn't change them; you still make, rename and remove roles there. A rollback brings the earlier permissions back. If you had set permissions in the console that differ from the code, they stay until you choose the code: **Auth › Roles and permissions**, **Where permissions are set**, **Change**. It shows first what the code would give and take. The same place moves them back to the console, where every role keeps what it has. This needs version 0.7 of the `floor` command line and of the `usefloor` crate, which isn't released yet. [Functions](/docs/build/functions) in TypeScript write it the same way in `permissions.ts`: `'gates:open': ['admin', 'org:guard']`.
 
 From the app:
 

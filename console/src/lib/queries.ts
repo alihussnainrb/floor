@@ -1674,6 +1674,11 @@ export function useAuthRoleChanges(slug: string) {
   return useQuery({ queryKey: [...authKey(slug), 'role-changes'], queryFn: () => authApi.roleChanges(slug), enabled: !!slug })
 }
 
+/** What organization roles would get and lose if the live code decided. */
+export function useAuthRoleChangesFromCode(slug: string) {
+  return useQuery({ queryKey: [...authKey(slug), 'role-changes', 'from-code'], queryFn: () => authApi.roleChangesFromCode(slug), enabled: !!slug })
+}
+
 export function useUndoAuthRoleChange(slug: string) {
   return useDataMutation(authKey(slug), (id: string) => authApi.undoRoleChange(slug, id))
 }

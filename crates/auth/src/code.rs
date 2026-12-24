@@ -244,7 +244,11 @@ async fn write(
             tx.rollback().await?;
         } else {
             let release = code.releases.iter().find(|r| Some(r.deployment) == release);
-            orgs::record_as(&mut tx, project, actor, diffs.clone(), None, None, release).await?;
+            // The first deploy whose code decides shows in the changes even when it changed nothing.
+            if !diffs.is_empty() || settings.permissions_from.is_none() {
+                orgs::record_as(&mut tx, project, actor, diffs.clone(), None, None, release)
+                    .await?;
+            }
             tx.commit().await?;
         }
         if settings.permissions_from.is_none() {

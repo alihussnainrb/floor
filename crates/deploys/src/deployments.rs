@@ -841,12 +841,12 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
             None
         }
     };
-    if p.kind == DeployKind::App && p.environment == "production" {
-        permissions::went_live(s, p, replaced).await;
-    }
     // The project's events go where its requests do.
     if let Some(v) = version {
         s.functions()?.went_live(&place, route, v);
+    }
+    if p.kind == DeployKind::App && p.environment == "production" {
+        permissions::went_live(s, p, replaced).await;
     }
     if let Some((id, _)) = &previous {
         functions::gone(s, *id);

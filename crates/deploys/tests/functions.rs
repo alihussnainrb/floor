@@ -968,6 +968,10 @@ async fn a_deploy_gives_roles_what_its_code_says_and_shows_it(db: PgPool) {
         .unwrap();
     let from = settings::get(db, id).await.unwrap().orgs.permissions_from;
     assert_eq!(from, Some(AuthPermissionsFrom::Code));
+    // The changes say so, though no role got or lost anything.
+    let change = &orgs::role_changes(db, id).await.unwrap()[0];
+    assert!(change.roles.is_empty());
+    assert_eq!(json!(change.release.as_ref().unwrap().deployment), d["id"]);
 
     // Two targets add up: this one is an app, whose build wrote the file.
     let other = Release {

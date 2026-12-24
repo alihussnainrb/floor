@@ -131,7 +131,14 @@ that serves production then decides (`crates/auth/src/code.rs`):
   letters, digits, `-` and `_`. The deploy refuses another one. Organization roles can't have limits.
 - The first release that names one chooses `code`, unless the project had set permissions by hand
   that differ: then it's `console`, and nothing changes until somebody chooses `code` in the
-  settings. `GET …/auth/role-changes/from-code` says first what that would change.
+  settings. `GET …/auth/role-changes/from-code` says first what that would change. The first
+  release that decides is recorded even when no role gets or loses anything, as a change without
+  `roles`.
+- The console shows it in **Auth › Roles and permissions** (the app's permissions read-only, who
+  decides and how to change that, `console/src/pages/auth/role-source.tsx`) and on each deployment's
+  page (`components/deploys/DeployRoles.tsx`). While the console decides, its review lists the
+  routes and channels that ask for a permission somebody is about to lose, from what the live
+  release said (`checks` in `GET …/auth/roles`).
 - Code that stops naming them takes nothing away: the roles keep what they have, and the console
   sets it again.
 
