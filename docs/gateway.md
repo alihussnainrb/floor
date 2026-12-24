@@ -48,7 +48,8 @@ floor gateway routes
   - Spoofed forwarding headers from clients are replaced.
   - Websockets pass through (HTTP/1.1 upgrade).
 - **Timeouts and failures.** An upstream has 60 s (`upstream_timeout`) to start answering
-  (`504` otherwise); an unreachable one is `502`.
+  (`504` otherwise); an unreachable one is `502`. Requests that wait for a device (Floor Connect's
+  commands, logs and files) have 6 minutes (`crates/core/src/patience.rs`).
 
 ## Certificates
 

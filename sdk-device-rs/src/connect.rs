@@ -1,4 +1,5 @@
-//! Floor Connect on the device: answer a ring with a shell (feature `connect`, Linux and macOS).
+//! Floor Connect on the device: answer a ring with a shell, or by running one command (feature
+//! `connect`, Linux and macOS).
 //!
 //! floord rings on `<project>/<device>/connect/ring` when a person opens a session
 //! (`floor connect sl/SL-GW-0141`, or the console's **Connect** button). The agent dials back
@@ -6,12 +7,17 @@
 //! pseudo-terminal and pipes it: binary frames are terminal bytes both ways, text frames are
 //! JSON (`resize` from the person, `exit` from the device). Nothing listens on the device.
 //!
+//! For `floor connect sl/SL-GW-0141 -- uptime` and AI tools the ring's kind is `command`: no
+//! terminal, output and errors kept apart, and an exit code (see [`run_command`]).
+//!
 //! Floor decides who may open a session (team role, project policy); the device decides
 //! whether it answers at all and what runs. floord can't widen that: without a
 //! [`ConnectPolicy`] the device doesn't even subscribe to rings.
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -19,6 +25,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::Config;
@@ -32,6 +39,11 @@ const MAX_INPUT: usize = 1024 * 1024;
 /// A program can leave others behind that hold the terminal open: once the shell itself has
 /// ended, wait this long for the last of its output.
 const LAST_OUTPUT: Duration = Duration::from_millis(500);
+/// The longest command a device runs for Floor, whatever Floor asks.
+const MAX_COMMAND_TIME: Duration = Duration::from_secs(60 * 60);
+/// A command that's told to end has this long before it's killed. `runuser` and `su` need two
+/// seconds of it to end what they started.
+const END_IN: Duration = Duration::from_secs(4);
 /// What a shell needs of the agent's own environment. The rest may hold secrets.
 const PASSED_ON: [&str; 9] = [
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
@@ -63,6 +75,9 @@ impl ConnectPolicy {
     /// [`args`](ConnectPolicy::args). It gets `PATH`, `HOME`, `USER`, `SHELL`, the language and
     /// the time zone from this program's environment and nothing else, so secrets in there
     /// don't reach the session: add what it needs with [`env`](ConnectPolicy::env).
+    ///
+    /// A single command runs as sshd would: `program`, its arguments, then `-c` and the command.
+    /// So `program` is a shell, or something that takes one the same way (`runuser`, `su`).
     pub fn shell(program: impl Into<String>) -> Self {
         Self {
             program: program.into(),
@@ -180,8 +195,9 @@ impl Agent {
                 reason: reason.to_owned(),
             })
         };
-        if !ring.kind.is_empty() && ring.kind != "shell" {
-            sink.send(refuse("only shell sessions are answered")).await;
+        if !matches!(ring.kind.as_str(), "" | "shell" | "command") {
+            sink.send(refuse("this version answers only shells and commands"))
+                .await;
             return;
         }
         if origin_of(&ring.url) != self.origin {
@@ -214,7 +230,12 @@ impl Agent {
         let roots = self.root_certificates.clone();
         tokio::spawn(async move {
             let session = ring.session.clone();
-            let reason = match run_session(ring, &policy, &roots).await {
+            let ended = if ring.kind == "command" {
+                run_command(ring, &policy, &roots).await
+            } else {
+                run_session(ring, &policy, &roots).await
+            };
+            let reason = match ended {
                 Ok(r) => r,
                 Err(e) => e,
             };
@@ -261,6 +282,17 @@ fn ws_url(url: &str) -> String {
         .unwrap_or_else(|| url.to_owned())
 }
 
+/// The variables a session gets, and no others.
+fn environment(policy: &ConnectPolicy, session: &str) -> Vec<(String, OsString)> {
+    let mut env: Vec<(String, OsString)> = PASSED_ON
+        .iter()
+        .filter_map(|k| Some(((*k).to_owned(), std::env::var_os(k)?)))
+        .collect();
+    env.push(("FLOOR_CONNECT_SESSION".into(), session.into()));
+    env.extend(policy.env.iter().map(|(k, v)| (k.clone(), v.into())));
+    env
+}
+
 /// The shell in its pseudo-terminal. Reading, writing and waiting for it block, so each has its
 /// own thread: a program that doesn't read what's typed must not hold up the device's
 /// connection.
@@ -287,14 +319,8 @@ impl Shell {
         let mut cmd = portable_pty::CommandBuilder::new(&policy.program);
         cmd.args(&policy.args);
         cmd.env_clear();
-        for k in PASSED_ON {
-            if let Some(v) = std::env::var_os(k) {
-                cmd.env(k, v);
-            }
-        }
         cmd.env("TERM", "xterm-256color");
-        cmd.env("FLOOR_CONNECT_SESSION", session);
-        for (k, v) in &policy.env {
+        for (k, v) in environment(policy, session) {
             cmd.env(k, v);
         }
         if let Some(dir) = &policy.cwd {
@@ -364,12 +390,11 @@ impl Shell {
     }
 }
 
-/// Run one session to its end; the reason it ended.
-async fn run_session(
-    ring: Ring,
-    policy: &ConnectPolicy,
-    own_roots: &[String],
-) -> Result<String, String> {
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Open this device's side of the session.
+async fn dial(ring: &Ring, own_roots: &[String]) -> Result<Socket, String> {
     let url = format!(
         "{}?session={}&ticket={}",
         ws_url(&ring.url),
@@ -387,6 +412,16 @@ async fn run_session(
         .await
         .map_err(|_| "couldn't reach Floor in time".to_owned())?
         .map_err(|e| format!("couldn't reach Floor: {e}"))?;
+    Ok(ws)
+}
+
+/// Run one shell to its end; the reason it ended.
+async fn run_session(
+    ring: Ring,
+    policy: &ConnectPolicy,
+    own_roots: &[String],
+) -> Result<String, String> {
+    let ws = dial(&ring, own_roots).await?;
     let size = |rows: Option<u16>, cols: Option<u16>| portable_pty::PtySize {
         rows: rows.filter(|n| *n > 0).unwrap_or(30),
         cols: cols.filter(|n| *n > 0).unwrap_or(100),
@@ -476,6 +511,250 @@ where
         shell.end().await;
     }
     reason
+}
+
+/// Run one command to its end; the reason it ended.
+///
+/// Floor says `{"type":"run","command","timeout_secs"}`, then sends the command's input as
+/// binary frames and `{"type":"eof"}`. The answer is binary frames whose first byte says which
+/// output the rest is ([`OUT`] or [`ERR`]), then `{"type":"exit","code"}`, or
+/// `{"type":"exit","code":null,"timed_out":true}`.
+async fn run_command(
+    ring: Ring,
+    policy: &ConnectPolicy,
+    own_roots: &[String],
+) -> Result<String, String> {
+    let (tx, mut rx) = dial(&ring, own_roots).await?.split();
+    let asked = async {
+        while let Some(Ok(m)) = rx.next().await {
+            if let Message::Text(t) = m {
+                return serde_json::from_str::<Run>(&t).ok();
+            }
+        }
+        None
+    };
+    let run = tokio::time::timeout(DIAL_TIMEOUT, asked)
+        .await
+        .ok()
+        .flatten()
+        .ok_or("Floor didn't say what to run")?;
+    Ok(command(run, policy, &ring.session, tx, rx).await)
+}
+
+/// The first byte of what a command prints, and of what it prints as errors.
+const OUT: u8 = 1;
+const ERR: u8 = 2;
+
+#[derive(Deserialize)]
+struct Run {
+    command: String,
+    timeout_secs: u64,
+}
+
+fn output(which: u8, b: &[u8]) -> Message {
+    let mut frame = Vec::with_capacity(b.len() + 1);
+    frame.push(which);
+    frame.extend_from_slice(b);
+    Message::Binary(frame.into())
+}
+
+/// End a command and what it started: ask, then make it.
+async fn end_command(child: &mut tokio::process::Child) {
+    use rustix::process::{Signal, kill_process_group};
+
+    let own = child
+        .id()
+        .and_then(|p| i32::try_from(p).ok())
+        .and_then(rustix::process::Pid::from_raw);
+    let Some(own) = own else { return };
+    // `runuser` and `su` give the shell they start a group of its own, which their own end
+    // doesn't reach.
+    let groups = groups_under(own);
+    for group in &groups {
+        let _ = kill_process_group(*group, Signal::TERM);
+    }
+    let gone = tokio::time::timeout(END_IN, child.wait()).await;
+    // What it started may still be there when it's gone itself.
+    for group in &groups {
+        let _ = kill_process_group(*group, Signal::KILL);
+    }
+    if gone.is_err() {
+        let _ = child.wait().await;
+    }
+}
+
+/// The process groups of `root` and of everything it started, as far as `/proc` tells.
+fn groups_under(root: rustix::process::Pid) -> Vec<rustix::process::Pid> {
+    // Of each process: itself, its parent and its group.
+    let all: Vec<(i32, i32, i32)> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let pid = e.ok()?.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            // `pid (its name, with anything in it) state parent group …`
+            let mut rest = stat.rsplit_once(')')?.1.split_whitespace().skip(1);
+            Some((pid, rest.next()?.parse().ok()?, rest.next()?.parse().ok()?))
+        })
+        .collect();
+    let mut under = vec![root.as_raw_nonzero().get()];
+    let mut groups = under.clone();
+    // Never this program's own, which something it started can be in.
+    let ours = rustix::process::getpgrp().as_raw_nonzero().get();
+    while let Some(parent) = under.pop() {
+        for (pid, _, group) in all.iter().filter(|p| p.1 == parent) {
+            under.push(*pid);
+            if *group != ours && !groups.contains(group) {
+                groups.push(*group);
+            }
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(rustix::process::Pid::from_raw)
+        .collect()
+}
+
+async fn command<T, R>(
+    run: Run,
+    policy: &ConnectPolicy,
+    session: &str,
+    mut tx: T,
+    mut rx: R,
+) -> String
+where
+    T: futures_util::Sink<Message> + Unpin,
+    R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let mut cmd = tokio::process::Command::new(&policy.program);
+    cmd.args(&policy.args)
+        .arg("-c")
+        .arg(&run.command)
+        .env_clear()
+        .envs(environment(policy, session))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true);
+    if let Some(dir) = &policy.cwd {
+        cmd.current_dir(dir);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let why = format!("can't start {}: {e}", policy.program);
+            let m = json!({ "type": "error", "message": why }).to_string();
+            let _ = tx.send(Message::Text(m.into())).await;
+            let _ = tx.close().await;
+            return why;
+        }
+    };
+    let (Some(mut out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else {
+        return "the command has no output".into();
+    };
+    let mut stdin = child.stdin.take();
+    let mut waiting: VecDeque<Bytes> = VecDeque::new();
+    let (mut held, mut all_in) = (0, false);
+    let mut code: Option<i32> = None;
+    let (mut printing, mut complaining) = (true, true);
+    let (mut out_buf, mut err_buf) = (vec![0u8; 8192], vec![0u8; 8192]);
+    let time = Duration::from_secs(run.timeout_secs.max(1)).min(MAX_COMMAND_TIME);
+    let time_is_up = tokio::time::sleep(time);
+    let last_output = tokio::time::sleep(Duration::MAX);
+    tokio::pin!(time_is_up, last_output);
+    let reason = loop {
+        if let Some(code) = code
+            && !printing
+            && !complaining
+        {
+            let bye = json!({ "type": "exit", "code": code }).to_string();
+            let _ = tx.send(Message::Text(bye.into())).await;
+            let _ = tx.close().await;
+            break format!("the command exited ({code})");
+        }
+        // Its input ends once all of it is in.
+        if all_in && waiting.is_empty() {
+            stdin = None;
+        }
+        tokio::select! {
+            n = out.read(&mut out_buf), if printing => match n {
+                Ok(n) if n > 0 => if tx.send(output(OUT, &out_buf[..n])).await.is_err() {
+                    break "Floor closed the session".to_owned();
+                },
+                _ => printing = false,
+            },
+            n = err.read(&mut err_buf), if complaining => match n {
+                Ok(n) if n > 0 => if tx.send(output(ERR, &err_buf[..n])).await.is_err() {
+                    break "Floor closed the session".to_owned();
+                },
+                _ => complaining = false,
+            },
+            c = child.wait(), if code.is_none() => {
+                code = Some(c.map_or(1, exit_code));
+                last_output.as_mut().reset(tokio::time::Instant::now() + LAST_OUTPUT);
+            }
+            // Something it left in the background holds its output open.
+            () = &mut last_output, if code.is_some() => (printing, complaining) = (false, false),
+            () = &mut time_is_up, if code.is_none() => {
+                end_command(&mut child).await;
+                let bye = json!({ "type": "exit", "code": null, "timed_out": true }).to_string();
+                let _ = tx.send(Message::Text(bye.into())).await;
+                let _ = tx.close().await;
+                return format!("the command ran longer than {} seconds", time.as_secs());
+            }
+            n = write_some(&mut stdin, waiting.front()), if !waiting.is_empty() => match n {
+                Some(n) => {
+                    held -= n;
+                    if let Some(b) = waiting.front_mut() {
+                        let _ = b.split_to(n);
+                        if b.is_empty() {
+                            waiting.pop_front();
+                        }
+                    }
+                }
+                // It reads no more: the rest is for nobody.
+                None => {
+                    stdin = None;
+                    waiting.clear();
+                    held = 0;
+                }
+            },
+            m = rx.next(), if held < MAX_INPUT => match m {
+                Some(Ok(Message::Binary(b))) if stdin.is_some() && !b.is_empty() => {
+                    held += b.len();
+                    waiting.push_back(b);
+                }
+                Some(Ok(Message::Text(t))) => {
+                    let v: Value = serde_json::from_str(&t).unwrap_or_default();
+                    all_in |= v["type"] == "eof";
+                }
+                Some(Ok(Message::Close(_))) | None => break "Floor closed the session".to_owned(),
+                Some(Err(_)) => break "the connection to Floor dropped".to_owned(),
+                Some(Ok(_)) => {}
+            },
+        }
+    };
+    if code.is_none() {
+        end_command(&mut child).await;
+    }
+    reason
+}
+
+/// Write what fits of `b` to the command. `None` once it takes no more.
+async fn write_some(
+    stdin: &mut Option<tokio::process::ChildStdin>,
+    b: Option<&Bytes>,
+) -> Option<usize> {
+    stdin.as_mut()?.write(b?).await.ok().filter(|n| *n > 0)
+}
+
+/// As a shell says it: 128 and the signal's number for a command a signal ended.
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
 #[cfg(test)]
@@ -587,5 +866,115 @@ mod tests {
         let out = String::from_utf8_lossy(&out).into_owned();
         assert!(out.contains("SITE=gate-4") && out.contains("FLOOR_CONNECT_SESSION=s-1"));
         assert!(out.contains("PATH=") && !out.contains("CARGO"), "{out}");
+    }
+
+    /// Run `script` as Floor would ask, with `input`: what it printed, its errors, the last
+    /// message, and the reason it ended.
+    async fn ran(
+        policy: &ConnectPolicy,
+        script: &str,
+        input: &[u8],
+        secs: u64,
+    ) -> (String, String, Value, String) {
+        let (sent_tx, mut sent) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        let tx = Box::pin(futures_util::sink::unfold(sent_tx, |tx, m| async move {
+            tx.send(m).map(|()| tx)
+        }));
+        let input: Vec<_> = input
+            .chunks(4096)
+            .map(|c| Ok(Message::Binary(c.to_vec().into())))
+            .chain([Ok(Message::Text(r#"{"type":"eof"}"#.into()))])
+            .collect();
+        let rx = futures_util::stream::iter(input).chain(futures_util::stream::pending());
+        let run = Run {
+            command: script.into(),
+            timeout_secs: secs,
+        };
+        let ended = command(run, policy, "s-1", tx, rx);
+        let reason = tokio::time::timeout(Duration::from_secs(20), ended)
+            .await
+            .unwrap();
+        let (mut out, mut err, mut last) = (Vec::new(), Vec::new(), Value::Null);
+        while let Some(m) = sent.recv().await {
+            match m {
+                Message::Binary(b) if b[0] == OUT => out.extend_from_slice(&b[1..]),
+                Message::Binary(b) if b[0] == ERR => err.extend_from_slice(&b[1..]),
+                Message::Text(t) => last = serde_json::from_str(&t).unwrap(),
+                m => panic!("{m:?}"),
+            }
+        }
+        (
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+            last,
+            reason,
+        )
+    }
+
+    fn plain_sh() -> ConnectPolicy {
+        ConnectPolicy::shell("/bin/sh").args(Vec::<String>::new())
+    }
+
+    #[tokio::test]
+    async fn a_command_answers_with_its_output_its_errors_and_its_code() {
+        let script = "echo out; echo err >&2; [ -t 1 ] && echo a terminal; exit 3";
+        let (out, err, last, reason) = ran(&plain_sh(), script, b"", 10).await;
+        assert_eq!((out.as_str(), err.as_str()), ("out\n", "err\n"));
+        assert_eq!(last, json!({ "type": "exit", "code": 3 }));
+        assert_eq!(reason, "the command exited (3)");
+
+        // What a signal ended counts as a shell counts it.
+        let (_, _, last, _) = ran(&plain_sh(), "kill -9 $$", b"", 10).await;
+        assert_eq!(last["code"], 137);
+
+        let nowhere = ConnectPolicy::shell("/no/such/shell");
+        let (_, _, last, reason) = ran(&nowhere, "true", b"", 10).await;
+        assert_eq!(last["type"], "error");
+        assert!(reason.contains("can't start /no/such/shell"), "{reason}");
+    }
+
+    #[tokio::test]
+    async fn a_command_reads_its_input_to_the_end() {
+        let input = vec![b'x'; MAX_INPUT];
+        let (out, _, last, _) = ran(&plain_sh(), "wc -c", &input, 10).await;
+        assert_eq!(out.trim(), MAX_INPUT.to_string());
+        assert_eq!(last["code"], 0);
+        // One that doesn't want it isn't held up by it.
+        let (out, _, last, _) = ran(&plain_sh(), "echo done", &input, 10).await;
+        assert_eq!((out.as_str(), &last["code"]), ("done\n", &json!(0)));
+    }
+
+    #[tokio::test]
+    async fn a_command_that_runs_too_long_is_ended_with_what_it_started() {
+        // One process in the command's own group and one in another, as under `runuser`.
+        let script = "sleep 60 & echo $!; setsid sh -c 'echo $$; exec sleep 60' & wait";
+        let (out, _, last, reason) = ran(&plain_sh(), script, b"", 1).await;
+        assert_eq!(
+            last,
+            json!({ "type": "exit", "code": null, "timed_out": true })
+        );
+        assert_eq!(reason, "the command ran longer than 1 seconds");
+        assert_eq!(out.lines().count(), 2, "{out}");
+        for pid in out.lines() {
+            // Gone, or a zombie until init gets to it. A killed process still has to get a turn on
+            // the processor to end, so it may take a moment.
+            let gone = || {
+                std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    .map_or(true, |s| s.contains(") Z "))
+            };
+            let t = std::time::Instant::now();
+            while !gone() {
+                assert!(t.elapsed() < Duration::from_secs(5), "{pid} still runs");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_left_in_the_background_doesnt_hold_the_answer() {
+        let t = std::time::Instant::now();
+        let (out, _, last, _) = ran(&plain_sh(), "sleep 20 & echo started", b"", 15).await;
+        assert_eq!((out.as_str(), &last["code"]), ("started\n", &json!(0)));
+        assert!(t.elapsed() < Duration::from_secs(5));
     }
 }

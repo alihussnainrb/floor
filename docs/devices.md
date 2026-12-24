@@ -192,23 +192,76 @@ so nothing listens on it and no port is opened on its network.
 4. A session ends when either side closes, the shell exits, nothing happens for 30 minutes, or
    after 8 hours. Frames are at most 64 KiB.
 
-Every session is recorded in `devices.connect_sessions` (who, when, how long, why it ended and
-the bytes each way, never what was typed) and listed by
-`GET /v1/projects/<project>/connect/sessions?device=<device>` and on the device page. The
-`devices` realtime channel hears `connect.started` and `connect.ended`.
+### One command, logs and files
+
+A ring of kind `command` runs one command instead of opening a terminal. Everything but shells goes
+this way: `floor connect <project>/<device> -- <command>`, and the logs, health check and files of
+the AI tools, which are small scripts of Floor's (`crates/realtime/src/connect/run.rs`). Once the
+device's WebSocket is open:
+
+1. Floor sends `{"type":"run","command":"df -h /","timeout_secs":30}`, then what the command reads
+   as binary frames, then `{"type":"eof"}`.
+2. The device runs it without a terminal, as the user its policy picked, and sends what it prints
+   as binary frames: the first byte says which, 1 for its output and 2 for its errors.
+3. The device ends with `{"type":"exit","code":0}`; `{"type":"exit","code":null,"timed_out":true}`
+   when it had to stop it, with everything it started; or `{"type":"error","message"}` when it
+   couldn't run it.
+
+Floor waits 20 seconds for the device to answer. A command gets 30 seconds unless the caller asks
+for up to 300, and may print 16 MiB, of which the caller gets the beginning and the end. floord and
+the gateway let these requests take that long (`crates/core/src/patience.rs`). A device answers only
+the kinds it knows: SDKs before 0.3 know `shell` alone.
+
+| Under `/v1/projects/<project>/devices/<device>/connect` | |
+|---|---|
+| `GET` | whether it's online and answers, whether AI tools may control it, and how many sessions are open |
+| `POST` | a terminal for a person (above) |
+| `POST /run` | one command: `{command, timeout_secs?}` |
+| `GET /logs` | the journal, or syslog: `?unit&lines&minutes&contains` |
+| `GET /check` | a health check |
+| `POST /read-file`, `/write-file` | a text file up to 1 MiB: `{path}`, `{path, content}` |
+| `POST /shell` | a shell over plain requests, for AI tools; then `POST` and `DELETE /v1/projects/<project>/connect/shells/<id>` |
+
+### AI tools
+
+AI tools always get `GET`, `/logs` and `/check`. The rest needs a token that may write **and** the
+project's switch, `PUT /v1/projects/<project>/connect/settings {"ai_tools": true}`, which only an
+owner of the team can set, signed in to the console and not with a token. It's off for a new project.
+A caller is an AI tool when its token came from Floor's OAuth sign-in, or when it calls through
+`/mcp` with any token (`floor_identity::ai_tools::asking`). Turning the switch off, revoking the
+token or the device, or taking the person off the team ends an open session within 30 seconds.
+
+An AI tool that runs `floor connect` in somebody's terminal is that person to Floor: the switch
+doesn't cover it.
+
+### What's recorded
+
+Every session is a row in `devices.connect_sessions`: who, through which AI tool, the kind, the
+command (its first 2,000 characters) or the file's path, when, how long, the exit code or why it
+ended, and the bytes each way. What was typed or printed, and what a file held, is never kept.
+`GET /v1/projects/<project>/connect/sessions?device=<device>` lists them, and so does the device
+page. The `devices` realtime channel hears `connect.started` and `connect.ended`.
+
+### On the device
 
 Try it on your own computer: `floor devices simulate sl --hardware-id SL-GW-0141 --stay 3600
 --allow-shell` answers rings with your own shell.
 
-On a real Linux device, the Rust SDK answers rings with its `connect` feature: give the device a
+**floor-agent** (`sdk-device-rs/src/bin/floor-agent.rs`, the crate's feature `agent`) is a ready
+program for Linux devices without one of their own, built for x86-64 and ARM64 with each release of
+the device SDKs. Its guide is [Floor Connect](../site/docs/services/floor-connect.md).
+
+In a program of your own, the Rust SDK answers rings with its `connect` feature: give the device a
 `ConnectPolicy` (what runs, as whom, how many at once) and it subscribes to rings, dials back only
 to its own Floor's URL, and refuses rings past its session limit or ticket time. Without a policy
 the device doesn't even listen for rings, so floord can't open a shell on a device that didn't
-agree to it. The shell gets a clean environment (`PATH`, `HOME`, `USER`, `SHELL`, the locale and
-`TZ`), not the agent's secrets. The C SDK hands rings to `on_connect_ring` for firmware that runs
-its own agent, after checking that they lead to the device's own Floor. Not
-built yet: MCP tools, the serial console for microcontrollers, and relaying between floords
-(today both sides must reach the same floord).
+agree to it. Shells and commands get a clean environment (`PATH`, `HOME`, `USER`, `SHELL`, the
+locale and `TZ`), not the agent's secrets. The C SDK hands rings to `on_connect_ring` for firmware
+that runs its own agent, after checking that they lead to the device's own Floor; it should look at
+the ring's `kind` and leave one it can't do alone.
+
+Not built yet: the serial console for microcontrollers, forwarding ports, copying big files, and
+relaying between floords (today both sides must reach the same floord).
 
 ## Batches and offline readings
 
@@ -320,11 +373,13 @@ small: point the claim and token calls at Floor, use
 The files are on [GitHub Releases](https://github.com/alihussnainrb/floor/releases), under *Device SDKs*. They aren't
 in crates.io, the ESP Component Registry or the Arduino Library Manager yet.
 
+- **A Linux device without a program of its own:** floor-agent, `floor-agent-<version>-linux-x86_64.tar.gz`
+  or `-aarch64` ([how](../site/docs/services/floor-connect.md)).
 - **Rust:** in `Cargo.toml`, with `features = ["connect"]` for Floor Connect:
 
   ```toml
   [dependencies]
-  usefloor-device = { git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.2.0" }
+  usefloor-device = { git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.3.0" }
   ```
 
 - **ESP-IDF:** unzip `floor-esp-idf-example-<version>.zip`, a whole project, and run `idf.py

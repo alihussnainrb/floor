@@ -3,9 +3,13 @@
 Floor's device SDK for Linux devices and gateways (Raspberry Pi, Jetson, industrial PCs): the
 device side of Floor's protocol, so firmware gets it right without reading the server.
 
+A device that only has to be on Floor and reachable needs no code: use
+[floor-agent](https://usefloor.dev/docs/services/floor-connect), the ready program built from this
+crate (feature `agent`).
+
 ```toml
 [dependencies]
-usefloor-device = { git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.2.0" }
+usefloor-device = { git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.3.0" }
 ```
 
 ```rust
@@ -57,9 +61,9 @@ while let Some(event) = conn.next().await {
   image to disk and carries on where it stopped after a broken link or a restart;
   `verify_digest` checks its signature.
 - **Gateways:** `Gateway` speaks for many devices behind a radio, each with its own identity.
-- **Floor Connect** (feature `connect`): answer a person's shell session with a
-  `ConnectPolicy`. Off unless the device sets one. The shell gets a clean environment, not the
-  agent's variables.
+- **Floor Connect** (feature `connect`): answer shells and single commands with a
+  `ConnectPolicy`. Off unless the device sets one. They get a clean environment, not the
+  agent's variables, and a command that runs out of time ends with everything it started.
 
 The protocol is in [docs/devices.md](../docs/devices.md). [tests/links.rs](tests/links.rs) runs
 the SDK over links that go silent, crawl, or cut in the middle of a message. End-to-end tests

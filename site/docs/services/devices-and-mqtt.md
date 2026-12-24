@@ -27,7 +27,7 @@ Devices with a certificate from your factory's CA can join without codes: in **F
 floor devices simulate sac --hardware-id GATE-07 --stay 60 --health-every 5
 ```
 
-`--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware. For firmware there are SDKs that speak the whole protocol: [ESP32](/docs/services/device-sdk-esp32) with ESP-IDF or Arduino, the [C SDK](/docs/services/device-sdk-c) on other microcontrollers, and the [Rust SDK](/docs/services/device-sdk-rust) on Linux devices and gateways.
+`--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware. For firmware there are SDKs that speak the whole protocol: [ESP32](/docs/services/device-sdk-esp32) with ESP-IDF or Arduino, the [C SDK](/docs/services/device-sdk-c) on other microcontrollers, and the [Rust SDK](/docs/services/device-sdk-rust) on Linux devices and gateways. A Linux device that needs no program of its own can run [floor-agent](/docs/services/floor-connect#1-put-a-device-on-floor), which also lets you open a shell on it.
 
 ## 3. Approve the device
 

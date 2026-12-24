@@ -51,6 +51,24 @@ export function aiBrand(name: string, hosted?: string | null): AiBrand | null {
   return null
 }
 
+const NAMES: Record<AiBrand, string> = {
+  'claude-code': 'Claude Code',
+  claude: 'Claude',
+  openai: 'ChatGPT',
+  cursor: 'Cursor',
+  codex: 'Codex',
+  gemini: 'Gemini',
+  windsurf: 'Windsurf',
+  opencode: 'OpenCode',
+}
+
+/** A tool's name for people. One that signs in with a token gives only its program's
+ * (`claude-code/2.1.0 (cli)`). */
+export function aiToolName(name: string) {
+  const brand = aiBrand(name)
+  return brand && /^[\w.-]+\//.test(name) ? NAMES[brand] : name.replace(/^([\w.-]+)\/.*$/, '$1')
+}
+
 /** The real mark of an AI tool (near-black marks use the heading colour, so they show in dark mode). Our own static SVG. */
 export function AiToolLogo({ brand, className }: { brand: AiBrand; className?: string }) {
   const m = MARKS[brand]

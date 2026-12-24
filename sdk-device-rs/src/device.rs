@@ -137,17 +137,15 @@ struct ApiErrorDetail {
 impl Device {
     pub fn new(config: Config, key: DeviceKey) -> Result<Self> {
         config.validate()?;
-        // A bad root certificate shows here, not at the first connection.
-        crate::connection::tls_client(&config.root_certificates)?;
-        let mut http = reqwest::Client::builder()
+        // The roots MQTT goes by, not the device's own store: it may have none, or an old one. A
+        // bad root certificate shows here, not at the first connection.
+        let mut tls = (*crate::connection::tls_client(&config.root_certificates)?).clone();
+        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let http = reqwest::Client::builder()
             .user_agent(concat!("floor-device-rs/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(CONNECT_TIMEOUT);
-        for pem in &config.root_certificates {
-            for cert in reqwest::Certificate::from_pem_bundle(pem.as_bytes())? {
-                http = http.add_root_certificate(cert);
-            }
-        }
-        let http = http.build()?;
+            .connect_timeout(CONNECT_TIMEOUT)
+            .tls_backend_preconfigured(tls)
+            .build()?;
         Ok(Self {
             inner: Arc::new(Inner { config, key, http }),
         })

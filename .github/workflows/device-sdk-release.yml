@@ -1,8 +1,9 @@
 name: device-sdk-release
 
 # The device SDKs as a GitHub release: on a device-sdk-v* tag (or by hand), check the tag against
-# the SDKs' version, make the files with deploy/package-device-sdks.sh, build the ESP-IDF example
-# from its zip, and attach everything with SHA256SUMS to the tag's release.
+# the SDKs' version, make the files with deploy/package-device-sdks.sh, build floor-agent for
+# x86-64 and ARM64 Linux and the ESP-IDF example from its zip, and attach everything with
+# SHA256SUMS to the tag's release.
 #
 # Release: set the version in sdk-device-rs/Cargo.toml (and Cargo.lock), sdk-c/idf_component.yml,
 # sdk-c/CMakeLists.txt and sdk-arduino/library.properties, write the release's notes in
@@ -58,15 +59,31 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
       - run: deploy/package-device-sdks.sh dist
-      - name: Checksums
-        working-directory: dist
-        run: |
-          sha256sum * > /tmp/SHA256SUMS
-          mv /tmp/SHA256SUMS .
-          cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: device-sdks
+          path: dist/*
+          if-no-files-found: error
+
+  # The ready program for Linux devices, built and tested on the processor it's for.
+  floor-agent:
+    needs: package
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.package.outputs.sha }}
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add "$(uname -m)-unknown-linux-musl"
+      - run: cargo test -p usefloor-device --locked --features agent --lib --bins
+      - run: deploy/package-device-sdks.sh dist agent
+      - uses: actions/upload-artifact@v4
+        with:
+          name: floor-agent-${{ matrix.runner }}
           path: dist/*
           if-no-files-found: error
 
@@ -90,7 +107,7 @@ jobs:
           idf.py build
 
   release:
-    needs: [package, esp-idf]
+    needs: [package, floor-agent, esp-idf]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -105,8 +122,14 @@ jobs:
           ref: ${{ needs.package.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
-          name: device-sdks
           path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum * > /tmp/SHA256SUMS
+          mv /tmp/SHA256SUMS .
+          cat SHA256SUMS
       - name: Publish the release
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then

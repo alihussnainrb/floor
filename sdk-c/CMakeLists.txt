@@ -18,7 +18,7 @@ if(ESP_PLATFORM OR CMAKE_BUILD_EARLY_EXPANSION OR COMMAND idf_component_register
 endif()
 
 cmake_minimum_required(VERSION 3.16)
-project(floor_device VERSION 0.2.0 LANGUAGES C)
+project(floor_device VERSION 0.3.0 LANGUAGES C)
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
   set(FLOOR_TOP_LEVEL ON)

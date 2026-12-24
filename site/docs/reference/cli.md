@@ -185,12 +185,14 @@ id-token: write`), and the branch decides the environment. See [Deploy](/docs/sh
 | `floor devices command <device> <name> [--args <json>] [--timeout <seconds>] [--no-wait]` | Send a command and wait for the device's answer. |
 | `floor devices commands` | Recent commands and their answers. |
 | `floor devices approve \| revoke \| delete` | Approve a pending device; reject or revoke one; delete one. |
-| `floor devices simulate <project> --hardware-id <id>` | Act as a device: make a key, claim, wait for approval, get a token, connect to MQTT. |
+| `floor devices simulate <project> --hardware-id <id> [--allow-shell]` | Act as a device: make a key, claim, wait for approval, get a token, connect to MQTT. With `--allow-shell` it answers Floor Connect too, as you, on this computer. |
+| `floor connect <project>/<device>` | Open a shell on a Linux device. Ctrl-] leaves it. |
+| `floor connect [--timeout <seconds>] <project>/<device> -- <command>` | Run one command there, print what it prints and end with its exit code (255 when it was stopped). It gets 30 seconds, or up to 300 with `--timeout`. `--json` gives output, errors and exit code apart. |
 | `floor claim-codes list \| create \| delete <project>` | Claim codes to print on device labels (shown once). |
 | `floor media …` | Cameras, viewer leases, snapshots and recordings: `status`, `cameras`, `add`, `set`, `remove`, `watch`, `leases`, `end`, `snapshot`, `recordings`. |
 | `floor releases …` | Signed firmware and edge models, rolled out in rings: `list`, `show`, `upload`, `rollout`, `pause`, `resume`, `abort`, `advance`, `remove`, `keys list \| add \| revoke`. |
 
-See [Devices and MQTT](/docs/services/devices-and-mqtt).
+See [Devices and MQTT](/docs/services/devices-and-mqtt) and [Floor Connect](/docs/services/floor-connect).
 
 ## Messaging
 

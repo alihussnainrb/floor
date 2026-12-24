@@ -59,10 +59,10 @@ build-dependency whose `build` feature runs from `build.rs`:
 
 ```toml
 [dependencies]
-floor = { package = "usefloor", version = "0.6" }
+floor = { package = "usefloor", version = "0.7" }
 
 [build-dependencies]
-floor = { package = "usefloor", version = "0.6", default-features = false, features = ["build"] }
+floor = { package = "usefloor", version = "0.7", default-features = false, features = ["build"] }
 ```
 
 A build script, not a macro, because it's what lets Cargo rebuild when a handler file is added
