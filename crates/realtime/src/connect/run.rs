@@ -583,7 +583,7 @@ uname -srm
 [ -r /proc/device-tree/model ] && tr -d '\000' < /proc/device-tree/model && echo
 date
 part 'uptime and load'
-uptime
+uptime 2>/dev/null || echo "up $(cut -d. -f1 /proc/uptime) seconds, load $(cut -d' ' -f1-3 /proc/loadavg)"
 part 'memory (MB)'
 free -m 2>/dev/null || head -n 3 /proc/meminfo
 part disks
@@ -594,7 +594,7 @@ for z in /sys/class/thermal/thermal_zone*; do
 done 2>/dev/null | grep . || echo 'no sensor'
 command -v vcgencmd >/dev/null 2>&1 && vcgencmd get_throttled 2>/dev/null
 part network
-{ ip -br addr && ip route show default; } 2>/dev/null || ifconfig 2>/dev/null
+{ ip -br addr && ip route show default; } 2>/dev/null || ifconfig 2>/dev/null || echo 'this system has no ip command'
 part 'failed services'
 if command -v systemctl >/dev/null 2>&1; then
   systemctl --failed --no-legend --plain --no-pager 2>/dev/null | grep . || echo none
@@ -602,7 +602,7 @@ else
   echo 'this system has no systemd'
 fi
 part 'busiest processes'
-ps -eo pid,user,pcpu,pmem,etime,comm --sort=-pcpu 2>/dev/null | head -n 11
+ps -eo pid,user,pcpu,pmem,etime,comm --sort=-pcpu 2>/dev/null | head -n 11 | grep . || echo 'this system has no full ps command'
 part 'warnings from the kernel'
 dmesg --level=emerg,alert,crit,err,warn 2>/dev/null | tail -n 15 | grep . || echo 'none that this user may read'
 exit 0"#;

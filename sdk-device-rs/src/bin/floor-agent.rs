@@ -49,7 +49,7 @@ WantedBy=multi-user.target
 
 /// Puts this device on Floor: https://usefloor.dev/docs/services/floor-connect
 #[derive(Parser)]
-#[command(version)]
+#[command(name = "floor-agent", version)]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -127,7 +127,7 @@ async fn main() -> std::process::ExitCode {
         Cmd::Install(args) => install(args),
     };
     if let Err(e) = done {
-        eprintln!("floor-agent: {e}");
+        eprintln!("floor-agent: {}", whole(e.as_ref()));
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
@@ -161,7 +161,7 @@ async fn run(path: &Path) -> Result<(), Failed> {
                         None => return Ok(()),
                     }
                 }
-                Err(e) => e.to_string(),
+                Err(e) => whole(&e),
             },
             () = asked_to_stop(&mut stop) => return Ok(()),
         };
@@ -172,6 +172,20 @@ async fn run(path: &Path) -> Result<(), Failed> {
         }
         wait = (wait * 2).min(RETRY.1);
     }
+}
+
+/// An error and what caused it: "error sending request" alone helps nobody.
+fn whole(e: &dyn std::error::Error) -> String {
+    let mut said = e.to_string();
+    let mut cause = e.source();
+    while let Some(e) = cause {
+        let why = e.to_string();
+        if !said.contains(&why) {
+            said = format!("{said}: {why}");
+        }
+        cause = e.source();
+    }
+    said
 }
 
 async fn asked_to_stop(stop: &mut Signal) {
