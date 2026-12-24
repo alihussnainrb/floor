@@ -49,6 +49,8 @@ mod cx;
 #[cfg(feature = "app")]
 mod error;
 #[cfg(feature = "app")]
+mod functions;
+#[cfg(feature = "app")]
 mod handler;
 #[cfg(feature = "app")]
 pub mod hooks;

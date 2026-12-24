@@ -2204,6 +2204,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gate-rust"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "usefloor",
+]
+
+[[package]]
 name = "generator"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1094,4 +1094,76 @@ mod bindings {
         assert_eq!(w.fake.closed.lock().unwrap()[0].link, who.link);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// One of the link's calls, as the Rust framework sends it.
+    async fn linked(path: &std::path::Path, c: &Call) -> Result<Reply, (u16, Value)> {
+        let s = tokio::net::UnixStream::connect(path).await.unwrap();
+        let (mut h, conn) = hyper::client::conn::http1::handshake(TokioIo::new(s))
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        let body = bytes::Bytes::from(floor::link::to_bytes(c).unwrap());
+        let req = hyper::Request::post("/v1/call").header("host", "floor");
+        let r = h.send_request(req.body(Full::new(body)).unwrap()).await;
+        let r = r.unwrap();
+        let status = r.status().as_u16();
+        let b = r.into_body().collect().await.unwrap().to_bytes();
+        match status {
+            200 => Ok(floor::link::decode(&b).unwrap()),
+            _ => Err((status, serde_json::from_slice(&b).unwrap())),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_links_calls_go_over_it_under_the_same_rules() {
+        let w = world(quick());
+        let dir = std::env::temp_dir().join(format!("floor-bind-{}", Uuid::now_v7().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("floor.sock");
+        let channels = json!({ "channels": [{ "name": "gates", "org": true }] });
+        let v = w.version("v1", json!([]), channels);
+        let _open = w.engine.open_bindings(&v, &path).unwrap();
+        let publish = |channel: &str| Call::RealtimePublish {
+            channel: channel.into(),
+            json: "1".into(),
+        };
+
+        let r = linked(&path, &publish("app:lobby")).await;
+        assert!(matches!(r, Ok(Reply::Delivered(3))), "{r:?}");
+        let (who, _) = w.fake.calls.lock().unwrap()[0].clone();
+        assert_eq!(
+            (who.project.as_str(), who.project_id),
+            ("sac", w.project_id)
+        );
+
+        // Not to every organization by mistake, here either.
+        let (status, e) = linked(&path, &publish("app:gates")).await.unwrap_err();
+        assert_eq!(
+            (status, &e["error"]["code"]),
+            (400, &json!("invalid")),
+            "{e}"
+        );
+        // A refusal keeps its kind.
+        let c = Call::Secret {
+            name: "missing".into(),
+        };
+        let (status, e) = linked(&path, &c).await.unwrap_err();
+        assert_eq!(
+            (status, &e["error"]["code"]),
+            (404, &json!("not_found")),
+            "{e}"
+        );
+        // What needs a link.
+        let c = Call::Subscribe {
+            sub: 1,
+            channels: vec!["app:lobby".into()],
+            org: None,
+        };
+        assert_eq!(linked(&path, &c).await.unwrap_err().0, 400);
+        // A call from a framework newer than this Floor.
+        let (status, e) = call(&path, "POST", "/v1/call", json!("?")).await.unwrap();
+        assert_eq!((status, &e["error"]["code"]), (404, &json!("no_such_call")));
+        assert_eq!(w.fake.calls.lock().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

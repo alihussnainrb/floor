@@ -489,6 +489,7 @@ The first build and start took 11.5 s.
 
 | Variable | |
 |---|---|
+| `FLOOR_LISTEN` | set by Floor where the app runs as [functions](functions.md#rust): it serves there and doesn't link |
 | `FLOOR_LINK`, `FLOOR_LINK_TOKEN` | floord's engine (`unix:/run/floor/link.sock`, `127.0.0.1:7811` on a laptop) and the backend's token. Without them: HTTP only, no triggers, signed-in routes refused |
 | `PORT`, or `FLOOR_HTTP` | HTTP on `127.0.0.1:$PORT` (default 3000), or `FLOOR_HTTP` as an address |
 | `DATABASE_URL`, `FLOOR_DB_POOL` | the project's database (a pool of 4) |

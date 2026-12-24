@@ -146,8 +146,9 @@ struct BackendSpec {
     outbound: Option<Vec<String>>,
 }
 
-/// `[functions]`: the functions next to floor.toml (`api/`, `on/`, `jobs/`), built by
-/// `@usefloor/functions` or anything else that writes `.floor/manifest.json`.
+/// `[functions]`: the functions next to floor.toml (`api/`, `on/`, `jobs/`): a crate on this
+/// framework, or anything whose build writes `.floor/manifest.json`, as `@usefloor/functions`
+/// does.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FunctionsSpec {
@@ -156,7 +157,8 @@ struct FunctionsSpec {
     /// Where its routes answer: the path, on the project's own address (`/api`, the default), or
     /// on one of its hostnames (`access-control.example.com/api`). With no routes, nowhere.
     mount: Option<String>,
-    /// Default `bun install --frozen-lockfile && bun run build`.
+    /// Default `cargo build --release --locked` next to a Cargo.toml, else
+    /// `bun install --frozen-lockfile && bun run build`.
     build: Option<String>,
     /// Files and folders it reads as it runs, besides what's built.
     #[serde(default)]
@@ -548,9 +550,9 @@ async fn sign_in(
 }
 
 /// The binary `cargo build --release` makes for the crate next to floor.toml.
-fn backend_binary(dir: &Path) -> anyhow::Result<(String, String)> {
+fn crate_binary(dir: &Path, table: &str) -> anyhow::Result<(String, String)> {
     let text = std::fs::read_to_string(dir.join("Cargo.toml"))
-        .context("[backend] needs a Cargo.toml next to floor.toml")?;
+        .with_context(|| format!("{table} needs a Cargo.toml next to floor.toml"))?;
     let cargo: toml::Value = toml::from_str(&text).context("reading Cargo.toml")?;
     let name = cargo["package"]["name"]
         .as_str()
@@ -563,19 +565,88 @@ fn backend_binary(dir: &Path) -> anyhow::Result<(String, String)> {
     Ok((name, version))
 }
 
-/// Where cargo puts release binaries: `CARGO_TARGET_DIR`, else the workspace's `target/`.
-fn release_dir(dir: &Path) -> PathBuf {
-    if let Some(t) = env("CARGO_TARGET_DIR") {
-        return PathBuf::from(t).join("release");
-    }
-    let mut d = Some(dir);
-    while let Some(here) = d {
-        if here.join("target/release").is_dir() {
-            return here.join("target/release");
+/// Builds the crate in `dir` as Floor runs it, unless told to skip that. Returns its binary.
+fn cargo_build(
+    dir: &Path,
+    name: &str,
+    bin: &str,
+    build: Option<&str>,
+    vars: &[BuildVariable],
+    skip: bool,
+) -> anyhow::Result<PathBuf> {
+    if !skip {
+        // Checked queries (`query!`) build from the data `floor prepare` wrote, not a database.
+        let offline: &[(&str, &str)] = if dir.join(".sqlx").is_dir() {
+            &[("SQLX_OFFLINE", "true")]
+        } else {
+            &[]
+        };
+        let usual = "cargo build --release --locked";
+        run_build(dir, name, build.unwrap_or(usual), vars, offline)?;
+        if !cfg!(target_os = "linux") {
+            eprintln!(
+                "  (built on {}: Floor runs Linux binaries, so deploy from CI or Linux)",
+                std::env::consts::OS
+            );
         }
-        d = here.parent();
     }
-    dir.join("target/release")
+    let exe = format!("{bin}{}", std::env::consts::EXE_SUFFIX);
+    Ok(release_dir(dir)?.join(exe))
+}
+
+/// Whether `[functions]` are a crate on the Rust framework, and not a JavaScript package.
+fn in_rust(dir: &Path) -> bool {
+    dir.join("Cargo.toml").is_file() && !dir.join("package.json").is_file()
+}
+
+/// Puts what a Rust binary's release needs where a JavaScript build puts its own: the binary in
+/// `.floor/bin`, and the manifest it writes of itself.
+async fn write_rust_manifest(
+    dir: &Path,
+    bin: &str,
+    built: &Path,
+    wait: Duration,
+) -> anyhow::Result<()> {
+    let old =
+        || format!("{bin} printed no functions manifest: its `usefloor` must be 0.7 or later");
+    let run = tokio::process::Command::new(built)
+        .args(["--functions-manifest", &format!(".floor/bin/{bin}")])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    // An older framework doesn't know the flag: it starts as a backend, and stays.
+    let out = tokio::time::timeout(wait, run)
+        .await
+        .map_err(|_| anyhow::anyhow!(old()))?
+        .with_context(|| format!("running {} (built?)", built.display()))?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let manifest: serde_json::Value = serde_json::from_slice(&out.stdout).with_context(old)?;
+    let bins = dir.join(".floor/bin");
+    if bins.is_dir() {
+        std::fs::remove_dir_all(&bins)?;
+    }
+    std::fs::create_dir_all(&bins)?;
+    std::fs::copy(built, bins.join(bin)).with_context(|| format!("copying {}", built.display()))?;
+    let text = serde_json::to_string_pretty(&manifest)?;
+    std::fs::write(dir.join(".floor/manifest.json"), text)?;
+    Ok(())
+}
+
+/// Where cargo, run in `dir`, puts release binaries: `CARGO_TARGET_DIR`, else the workspace's
+/// `target/`. Absolute, as `dir` is usually `.`, which has no parents to look in.
+fn release_dir(dir: &Path) -> anyhow::Result<PathBuf> {
+    let dir = std::path::absolute(dir).with_context(|| format!("finding {}", dir.display()))?;
+    if let Some(t) = env("CARGO_TARGET_DIR") {
+        return Ok(dir.join(t).join("release"));
+    }
+    Ok(dir
+        .ancestors()
+        .map(|here| here.join("target/release"))
+        .find(|built| built.is_dir())
+        .unwrap_or_else(|| dir.join("target/release")))
 }
 
 /// Build what floor.toml describes and pack it as one `.floor` file in `out`.
@@ -650,34 +721,18 @@ async fn build_release(
 
     let mut version = m.version.clone();
     if let Some(be) = m.backend.as_ref().filter(|be| wanted(&be.name)) {
-        let (bin, crate_version) = backend_binary(dir)?;
+        let (bin, crate_version) = crate_binary(dir, "[backend]")?;
         if version.is_none() && !crate_version.is_empty() {
             version = Some(crate_version);
         }
-        if !args.skip_build {
-            let cmd = be
-                .build
-                .clone()
-                .unwrap_or_else(|| "cargo build --release --locked".into());
-            // Checked queries (`query!`) build from the data `floor prepare` wrote, not a database.
-            let offline: &[(&str, &str)] = if dir.join(".sqlx").is_dir() {
-                &[("SQLX_OFFLINE", "true")]
-            } else {
-                &[]
-            };
-            run_build(dir, &be.name, &cmd, &vars, offline)?;
-        }
-        let exe = if cfg!(windows) {
-            format!("{bin}.exe")
-        } else {
-            bin.clone()
-        };
-        let built = release_dir(dir).join(&exe);
-        if cfg!(windows) && !args.skip_build {
-            eprintln!(
-                "  (built on Windows: Floor runs Linux binaries, so deploy from CI or Linux)"
-            );
-        }
+        let built = cargo_build(
+            dir,
+            &be.name,
+            &bin,
+            be.build.as_deref(),
+            &vars,
+            args.skip_build,
+        )?;
         let stage = work.join(format!("backend-{}", be.name));
         std::fs::create_dir_all(&stage)?;
         std::fs::copy(&built, stage.join(&bin))
@@ -717,7 +772,23 @@ async fn build_release(
     }
 
     if let Some(f) = m.functions.as_ref().filter(|f| wanted(&f.name)) {
-        if !args.skip_build {
+        if in_rust(dir) {
+            let (bin, crate_version) = crate_binary(dir, "[functions]")?;
+            if version.is_none() && !crate_version.is_empty() {
+                version = Some(crate_version);
+            }
+            let built = cargo_build(
+                dir,
+                &f.name,
+                &bin,
+                f.build.as_deref(),
+                &vars,
+                args.skip_build,
+            )?;
+            write_rust_manifest(dir, &bin, &built, Duration::from_secs(30))
+                .await
+                .with_context(|| format!("functions {}", f.name))?;
+        } else if !args.skip_build {
             let usual = "bun install --frozen-lockfile && bun run build";
             run_build(
                 dir,
@@ -1384,6 +1455,73 @@ mod tests {
         assert_eq!(at("").as_deref(), Some("/api"));
         let own = r#"mount = "gate.example.com/v2""#;
         assert_eq!(at(own).as_deref(), Some("gate.example.com/v2"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_workspaces_binaries_are_found_from_its_crate() {
+        let at = release_dir(Path::new(".")).unwrap();
+        assert!(
+            at.is_absolute() && at.ends_with("release"),
+            "{}",
+            at.display()
+        );
+        let top = std::env::temp_dir().join(format!("floor-ws-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(top.join("target/release")).unwrap();
+        std::fs::create_dir_all(top.join("apps/gate")).unwrap();
+        if env("CARGO_TARGET_DIR").is_none() {
+            let found = release_dir(&top.join("apps/gate")).unwrap();
+            assert_eq!(found, top.join("target/release"));
+        }
+        std::fs::remove_dir_all(top).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_crate_says_itself_what_its_functions_are() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!("floor-rust-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(dir.join("db/migrations")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        std::fs::write(dir.join("db/migrations/0001_a.sql"), "").unwrap();
+        assert!(in_rust(&dir));
+        // Stands in for what cargo built.
+        let program = |text: &str| {
+            let p = dir.join("built");
+            std::fs::write(&p, format!("#!/bin/sh\n{text}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let says =
+            r#"[ "$1" = --functions-manifest ] && echo "{ \"entry\": \"$2\", \"routes\": [1] }""#;
+        let ask = async |text: &str| {
+            write_rust_manifest(&dir, "gate", &program(text), Duration::from_secs(2)).await
+        };
+        ask(says).await.unwrap();
+        let spec: FunctionsSpec = toml::from_str("").unwrap();
+        let stage = dir.join("stage");
+        let at = stage_functions(&dir, &spec, &stage).unwrap();
+        assert_eq!(at.as_deref(), Some("/api"));
+        for f in [
+            ".floor/manifest.json",
+            ".floor/bin/gate",
+            "db/migrations/0001_a.sql",
+        ] {
+            assert!(stage.join(f).is_file(), "{f}");
+        }
+        assert!(!stage.join("Cargo.toml").exists());
+
+        // Its own reason for not being functions, and a framework that doesn't know the question.
+        let e = ask("echo 'no #[ws]' >&2; exit 1").await.unwrap_err();
+        assert!(e.to_string().contains("no #[ws]"));
+        for serves in ["echo serving", "exec sleep 60"] {
+            let e = ask(serves).await.unwrap_err();
+            assert!(e.to_string().contains("0.7"), "{e}");
+        }
+        // A JavaScript package may have a crate next to it (a native part).
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        assert!(!in_rust(&dir));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

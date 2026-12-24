@@ -1,0 +1,6 @@
+# The gate as Rust functions (docs/functions.md): `floor deploy` here builds the crate next to this
+# file, and sends the binary, its migrations and its manifest to the `gate` project.
+project = "gate"
+
+[functions]
+memory_mb = 64
