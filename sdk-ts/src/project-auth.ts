@@ -166,7 +166,10 @@ function memoryStore(): Store {
 }
 
 export interface FloorAuthOptions {
-  /** Where floord answers, e.g. `https://app.usefloor.dev`. */
+  /**
+   * The project's own address (`https://sac.floor.example`), or Floor's: what Auth › Keys and
+   * URLs shows, without the path.
+   */
   url: string
   /** The project's slug, e.g. `sac`. */
   project: string
@@ -183,7 +186,7 @@ export interface FloorAuthOptions {
  * A product's own sign-in, on Floor Auth: the product draws its pages, this does the rest.
  *
  * ```ts
- * const auth = createAuth({ url: 'https://app.usefloor.dev', project: 'sac', key: 'pk_sac_…' })
+ * const auth = createAuth({ url: 'https://sac.floor.example', project: 'sac', key: 'pk_sac_…' })
  * const { methods } = await auth.settings()   // draw only what's on
  * await auth.signInWithPassword({ email, password })
  * await auth.sendCode({ email }); await auth.verifyCode({ email, code })

@@ -359,7 +359,7 @@ impl GatewayState {
     }
 
     /// Rebuild the routing table from the database and wake the certificate worker, when the
-    /// routes, their projects' hostnames or the projects with devices changed since last time.
+    /// routes, their projects' hostnames or the projects called there changed since last time.
     pub async fn reload(&self) -> anyhow::Result<()> {
         let rows = routes::routing_rows(&self.db).await?;
         let addresses = self.addresses().await?;
@@ -380,12 +380,12 @@ impl GatewayState {
         Ok(())
     }
 
-    /// The hostnames of projects with devices: (hostname, project, whether it's on Floor's
+    /// The hostnames of projects whose devices or users call Floor there: (hostname, project, whether it's on Floor's
     /// domain).
     async fn addresses(&self) -> anyhow::Result<Vec<(String, String, bool)>> {
         let rows: Vec<(String, String, bool)> = sqlx::query_as(
             "SELECT h.hostname, v.slug, h.from_floor
-               FROM devices.projects v JOIN core.project_hostnames h ON h.project_id = v.id
+               FROM core.addressed_projects v JOIN core.project_hostnames h ON h.project_id = v.id
               ORDER BY h.hostname",
         )
         .fetch_all(&self.db)

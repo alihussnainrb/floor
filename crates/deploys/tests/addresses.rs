@@ -246,6 +246,8 @@ async fn a_deploy_hears_what_floor_answers_itself(db: PgPool) {
         "POST /v1/devices/token",
         "WebSockets at /v1/connect/agent",
         "WebSockets at /mqtt",
+        "/auth/v1/gate/…",
+        "/v1/projects/gate/realtime/sse",
     ] {
         assert!(all.contains(kept), "{kept}: {all}");
     }
@@ -268,4 +270,18 @@ async fn a_deploy_hears_what_floor_answers_itself(db: PgPool) {
     // Mounted at one of them, the app would never be asked.
     let refused = announce(&s, "gate", "api", Some("gate.floor-apps.test/mqtt")).await;
     assert!(refused.unwrap_err().contains("Floor itself answers /mqtt"));
+    for at in [
+        "/auth/v1/gate",
+        "/auth/v1/gate/token",
+        "/v1/projects/gate/realtime/sse",
+    ] {
+        let at = format!("gate.floor-apps.test{at}");
+        let refused = announce(&s, "gate", "api", Some(&at)).await;
+        assert!(
+            refused.unwrap_err().contains("Floor itself answers"),
+            "{at}"
+        );
+    }
+    // Paths that name nobody, or another project, are the app's.
+    assert_eq!(told("gate.floor-apps.test/auth/v1/lamp").await, None);
 }

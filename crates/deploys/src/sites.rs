@@ -294,12 +294,6 @@ fn cache_control(path: &str) -> &'static str {
     }
 }
 
-/// The project an Auth API path names: `/auth/v1/sac/token` → `sac`.
-fn auth_project(path: &str) -> Option<&str> {
-    let rest = path.strip_prefix("/auth/v1/")?;
-    Some(rest.split('/').next().unwrap_or(rest))
-}
-
 /// The host a request is for, lowercase and without its port.
 pub fn host_of(req: &Request) -> Option<String> {
     floor_core::addresses::host_of(req.headers())
@@ -327,7 +321,7 @@ async fn fetch(s: &DeploysState, site: &SiteRef, path: &str) -> Result<Option<Ar
 
 /// The layer: serve the site that owns this host, or pass the request on.
 pub async fn serve(State(s): State<DeploysState>, req: Request, next: Next) -> Response {
-    // What Floor itself answers on a project's hostnames, for its devices.
+    // What Floor itself answers on a project's hostnames, for its devices and users.
     if req
         .extensions()
         .get::<floor_core::ProjectAddress>()
@@ -339,10 +333,11 @@ pub async fn serve(State(s): State<DeploysState>, req: Request, next: Next) -> R
     let Some(site) = site else {
         return next.run(req).await;
     };
-    // The project's own Auth API on its own hostname (`/auth/v1/<project>/…`): its app signs
-    // people in on its own origin. Another project's Auth isn't reachable here.
-    if let Some(auth) = auth_project(req.uri().path()) {
-        if auth == site.project {
+    // Previews have hostnames that aren't among the project's. Their pages sign people in and
+    // follow live updates on their own origin too, and another project's aren't reachable here.
+    let floors = floor_core::addresses::floors(req.method(), req.uri().path(), req.headers());
+    if let Some(named) = floors.and_then(|f| f.names) {
+        if named == site.project {
             return next.run(req).await;
         }
         return StatusCode::NOT_FOUND.into_response();
@@ -492,15 +487,6 @@ mod tests {
             "public, max-age=31536000, immutable"
         );
         assert_eq!(cache_control("favicon.ico"), "public, max-age=300");
-    }
-
-    #[test]
-    fn auth_paths_name_their_project() {
-        assert_eq!(auth_project("/auth/v1/sac/token"), Some("sac"));
-        assert_eq!(auth_project("/auth/v1/sac"), Some("sac"));
-        assert_eq!(auth_project("/auth/v2/sac/token"), None);
-        assert_eq!(auth_project("/authors/v1/x"), None);
-        assert_eq!(auth_project("/assets/auth/v1/x"), None);
     }
 
     #[test]

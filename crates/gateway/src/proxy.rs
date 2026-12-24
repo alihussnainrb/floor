@@ -186,7 +186,7 @@ async fn route(
             "Paths with . or .. segments aren't accepted.",
         );
     }
-    let floors = floor_core::addresses::is_floors(req.method(), path, req.headers());
+    let floors = floor_core::addresses::floors(req.method(), path, req.headers());
     let Some(route) = state.table().route_for(host, path, floors) else {
         return text(
             StatusCode::NOT_FOUND,

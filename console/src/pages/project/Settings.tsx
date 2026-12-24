@@ -225,7 +225,9 @@ function AddressesCard({ project }: { project: Project }) {
   const [removing, setRemoving] = useState<string | null>(null)
   const [removeOpen, setRemoveOpen] = useState(false)
   const address = projectAddress(project.slug)
-  const mqtts = `mqtts://${new URL(appOrigin()).hostname}:8883`
+  // Without an address of its own the project's devices use Floor's.
+  const own = address !== null && project.hostnames.includes(address)
+  const mqtts = `mqtts://${own ? address : new URL(appOrigin()).hostname}:8883`
   return (
     <Card aria-labelledby="ps-hosts" className="gap-0 overflow-hidden p-0">
       <CardHeader className="border-b border-divider">
@@ -277,7 +279,7 @@ function AddressesCard({ project }: { project: Project }) {
       )}
       <div className="flex min-h-12 items-center gap-3 py-2 pr-2 pl-4">
         <span className="min-w-0 flex-1 text-[14px] text-muted-foreground">
-          Devices connect to Floor itself, at <span className="font-mono text-[13px] break-all text-ink">{mqtts}</span>
+          {own ? 'Devices connect at' : 'Devices connect to Floor itself, at'} <span className="font-mono text-[13px] break-all text-ink">{mqtts}</span>
         </span>
         <CopyButton text={mqtts} label="the address for devices" />
       </div>

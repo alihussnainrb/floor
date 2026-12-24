@@ -49,15 +49,19 @@ pub fn operator_router(s: AuthState) -> Router {
         .with_state(s)
 }
 
+/// The project's publishable key, if anyone has asked for it yet.
+pub(crate) async fn made_key(db: &PgPool, project: &Project) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT key FROM auth.publishable_keys WHERE project_id = $1")
+            .bind(project.id)
+            .fetch_optional(db)
+            .await?,
+    )
+}
+
 /// The project's publishable key, made the first time it's asked for.
 pub async fn publishable_key(db: &PgPool, project: &Project) -> Result<String> {
-    if let Some(k) = sqlx::query_scalar::<_, String>(
-        "SELECT key FROM auth.publishable_keys WHERE project_id = $1",
-    )
-    .bind(project.id)
-    .fetch_optional(db)
-    .await?
-    {
+    if let Some(k) = made_key(db, project).await? {
         return Ok(k);
     }
     let key = new_key(&project.slug)?;
@@ -338,7 +342,7 @@ async fn keys_of(s: &AuthState, p: &Project) -> Result<AuthKeys> {
     .fetch_all(&s.db)
     .await?;
     Ok(AuthKeys {
-        auth_url: s.auth_url(&p.slug),
+        auth_url: s.auth_url(p).await?,
         publishable_key: publishable_key(&s.db, p).await?,
         redirect_urls: urls
             .into_iter()

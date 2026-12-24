@@ -5080,6 +5080,8 @@ pub struct AuthStats {
 /// A project's publishable key and where people may be sent back to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthKeys {
+    /// `https://<project>.<domain>/auth/v1/<project>` when the project has an address on Floor's
+    /// domain, else the same path at Floor's own address, which goes on answering either way.
     pub auth_url: String,
     pub publishable_key: String,
     pub redirect_urls: Vec<RedirectUrl>,

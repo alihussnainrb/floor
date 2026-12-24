@@ -345,8 +345,8 @@ pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
 }
 
 /// Give a project the address on Floor's domain it would have got when it was made: one from
-/// before Floor had a domain, say. Returns the address. It stays Floor's to answer devices at
-/// when Floor's domain changes later.
+/// before Floor had a domain, say. Returns the address. It stays Floor's to answer
+/// devices and users at when Floor's domain changes later.
 pub async fn claim_address(
     db: &PgPool,
     project: &Project,
