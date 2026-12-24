@@ -224,6 +224,10 @@ pub(crate) fn manifest(app: &App, entry: &str) -> Result<Value, String> {
                     .collect::<Map<_, _>>()
                     .into();
             }
+            let org_roles = app.permissions.org_roles(p);
+            if !org_roles.is_empty() {
+                v["org_roles"] = json!(org_roles);
+            }
             (p.to_owned(), v)
         })
         .collect();

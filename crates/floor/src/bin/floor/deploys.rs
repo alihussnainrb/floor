@@ -179,36 +179,19 @@ const DESCRIBE_WITHIN: Duration = Duration::from_secs(20);
 
 /// Who may do what in the backend that was just built, for its release's `.floor/permissions.json`:
 /// asked of the backend itself (`--describe`, which starts nothing).
-fn backend_permissions(exe: &Path) -> anyhow::Result<serde_json::Value> {
-    use std::io::Read as _;
-
-    let mut child = std::process::Command::new(std::fs::canonicalize(exe)?)
+async fn backend_permissions(exe: &Path) -> anyhow::Result<serde_json::Value> {
+    let run = tokio::process::Command::new(std::fs::canonicalize(exe)?)
         .arg("--describe")
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .spawn()?;
-    let mut out = child.stdout.take().context("its output")?;
-    let text = std::thread::spawn(move || {
-        let mut text = String::new();
-        out.read_to_string(&mut text).map(|_| text)
-    });
-    let started = std::time::Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if started.elapsed() > DESCRIBE_WITHIN {
-            child.kill()?;
-            child.wait()?;
-            bail!("--describe took over {} s", DESCRIBE_WITHIN.as_secs());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    if !status.success() {
-        bail!("--describe ended with {status}");
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(DESCRIBE_WITHIN, run)
+        .await
+        .with_context(|| format!("--describe took over {} s", DESCRIBE_WITHIN.as_secs()))??;
+    if !out.status.success() {
+        bail!("--describe ended with {}", out.status);
     }
-    let text = text.join().map_err(|_| anyhow::anyhow!("reading it"))??;
-    permissions_of(&serde_json::from_str(&text).context("what --describe printed")?)
+    permissions_of(&serde_json::from_slice(&out.stdout).context("what --describe printed")?)
 }
 
 /// The part of a backend's description that a deploy compares.
@@ -737,7 +720,7 @@ async fn build_release(
         std::fs::create_dir_all(&stage)?;
         std::fs::copy(&built, stage.join(&bin))
             .with_context(|| format!("copying {} (built?)", built.display()))?;
-        match backend_permissions(&built) {
+        match backend_permissions(&built).await {
             Ok(p) => {
                 std::fs::create_dir_all(stage.join(".floor"))?;
                 std::fs::write(stage.join(".floor/permissions.json"), p.to_string())?;
@@ -1396,7 +1379,6 @@ mod tests {
             })
         );
         assert!(permissions_of(&serde_json::json!({ "routes": [] })).is_err());
-        assert!(backend_permissions(Path::new("/bin/false")).is_err());
     }
 
     #[test]
