@@ -12,11 +12,12 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use axum::{Extension, Json, Router};
+use floor::api::ConnectShell;
 use floor_core::{Error, Result};
 use floor_identity::Principal;
 use floor_identity::ai_tools::ThroughMcp;
 use futures_util::{SinkExt, StreamExt};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -80,7 +81,7 @@ impl Shell {
 
     /// What it printed since the last time, once there's `until` in it, or it's gone quiet, or
     /// `wait` has passed.
-    async fn read(&self, id: Uuid, wait: Duration, until: Option<&str>) -> Said {
+    async fn read(&self, id: Uuid, wait: Duration, until: Option<&str>) -> ConnectShell {
         let deadline = Instant::now() + wait;
         loop {
             let news = self.news.notified();
@@ -101,11 +102,11 @@ impl Shell {
                 if screen.ended.is_some() || at <= Instant::now() {
                     let left_out = std::mem::take(&mut screen.left_out);
                     let unread: Vec<u8> = std::mem::take(&mut screen.unread).into();
-                    return Said {
+                    return ConnectShell {
                         session: id,
                         output: plain(&unread),
                         left_out,
-                        ended: screen.ended,
+                        ended: screen.ended.map(str::to_owned),
                     };
                 }
                 at
@@ -116,17 +117,6 @@ impl Shell {
             }
         }
     }
-}
-
-#[derive(Serialize)]
-struct Said {
-    session: Uuid,
-    /// What the shell printed since the last request.
-    output: String,
-    /// Bytes from before that nobody read in time.
-    left_out: u64,
-    /// Why it's over, once it is.
-    ended: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -144,7 +134,7 @@ async fn open(
     headers: HeaderMap,
     Path((slug, hw)): Path<(String, String)>,
     Json(body): Json<Open>,
-) -> Result<(StatusCode, Json<Said>)> {
+) -> Result<(StatusCode, Json<ConnectShell>)> {
     let who = caller(&s, &p, &headers, mcp.as_deref()).await?;
     let (taker, device) = oneshot::channel();
     let ask = Ask {
@@ -287,7 +277,7 @@ async fn use_it(
     headers: HeaderMap,
     Path((slug, id)): Path<(String, Uuid)>,
     Json(body): Json<Use>,
-) -> Result<Json<Said>> {
+) -> Result<Json<ConnectShell>> {
     let who = caller(&s, &p, &headers, mcp.as_deref()).await?;
     let shell = find(&s, &slug, id, &who)?;
     let wait = body.wait_secs.unwrap_or(DEFAULT_WAIT);

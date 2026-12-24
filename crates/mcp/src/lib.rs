@@ -22,7 +22,9 @@ use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, USER_AGENT, WWW_AUTHENTICA
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
+use floor::api::ConnectFile;
 use floor_identity::IdentityState;
+use floor_identity::ai_tools::ThroughMcp;
 use floor_identity::auth::{self, Access, Principal};
 use http_body_util::BodyExt;
 use rmcp::handler::server::tool::Extension;
@@ -56,7 +58,12 @@ when you leave it out. Read tools are safe to call; call_api with a method other
 changes things exactly like the console would, and is recorded in Floor's audit log under the \
 name of the person who connected you. Prefer the specific tools. For anything else, list_api finds the endpoint in Floor's /v1 API and \
 call_api calls it. database_tables and run_sql read a project's own database. search_docs says how \
-something works and how to write code for Floor. If a tool answers that the token is read-only, \
+something works and how to write code for Floor. On a Linux device that answers Floor Connect, \
+device_logs and device_diagnostics read its system's logs and a health check. device_exec, \
+device_read_file, device_write_file and the device_shell tools control it, once an owner of the \
+team has turned on \"AI tools can control devices\" for the project; when they answer that it's \
+off, tell the person rather than look for a way around. What you do on a device is real, and is \
+recorded on its page in the console. If a tool answers that the token is read-only, \
 the person can reconnect you with Look and change.";
 
 /// The MCP service for `/mcp`, with its own sign-in check in front.
@@ -189,6 +196,89 @@ pub struct DeviceParam {
     pub project: String,
     /// The device's hardware id, e.g. `SL-GW-0142`.
     pub device: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeviceLogsParam {
+    /// The project's slug.
+    pub project: String,
+    /// The device's hardware id, e.g. `SL-GW-0142`.
+    pub device: String,
+    /// Only this systemd service's, e.g. `ssh` or `my-gateway.service`.
+    pub unit: Option<String>,
+    /// How many lines, the newest (default 100, at most 2000).
+    pub lines: Option<u32>,
+    /// Only from the last so many minutes.
+    pub minutes: Option<u32>,
+    /// Only lines with this text, in any case.
+    pub contains: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeviceExecParam {
+    /// The project's slug.
+    pub project: String,
+    /// The device's hardware id, e.g. `SL-GW-0142`.
+    pub device: String,
+    /// What to run, as you'd type it in a shell: pipes, `&&` and variables work. Don't put
+    /// secrets in it: the command is recorded.
+    pub command: String,
+    /// Stop it after this many seconds: 1 to 300 (default 30).
+    pub timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeviceFileParam {
+    /// The project's slug.
+    pub project: String,
+    /// The device's hardware id, e.g. `SL-GW-0142`.
+    pub device: String,
+    /// The file's whole path on the device, e.g. `/etc/hostname`.
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeviceWriteParam {
+    /// The project's slug.
+    pub project: String,
+    /// The device's hardware id, e.g. `SL-GW-0142`.
+    pub device: String,
+    /// The file's whole path on the device. Its folder has to be there.
+    pub path: String,
+    /// All of the file's new text, up to 1 MiB: it takes the place of what's there.
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeviceShellParam {
+    /// The project's slug.
+    pub project: String,
+    /// The shell's id, from device_shell_open.
+    pub shell: String,
+    /// What to type; end it with a new line to press Enter. A control key is its character:
+    /// `\u0003` is Ctrl-C. Left out, it only reads.
+    pub text: Option<String>,
+    /// Wait at most this many seconds for it to print: 0 to 60 (default 2).
+    pub wait_secs: Option<u64>,
+    /// Wait until it prints this, instead of until it goes quiet.
+    pub until: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeviceShellCloseParam {
+    /// The project's slug.
+    pub project: String,
+    /// The shell's id, from device_shell_open.
+    pub shell: String,
+}
+
+/// A device's Floor Connect, or what's under it.
+fn connect(project: &str, device: &str, what: &str) -> String {
+    format!(
+        "/v1/projects/{}/devices/{}/connect{what}",
+        enc(project),
+        enc(device)
+    )
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -377,16 +467,21 @@ impl Reply {
 }
 
 /// Call Floor's API in-process with the caller's own token and address (from `headers`), so
-/// the API checks and records them as usual. `agent` is the user agent the audit log shows.
+/// the API checks and records them as usual. `agent` is the user agent the audit log shows, and
+/// `tool` the AI tool that calls, when it acts by itself.
 async fn send(
     api: &Router,
     headers: &http::HeaderMap,
     agent: &str,
+    tool: Option<ThroughMcp>,
     method: Method,
     path: &str,
     body: Option<&Value>,
 ) -> Result<Reply, String> {
     let mut req = Request::builder().method(method).uri(path);
+    if let Some(tool) = tool {
+        req = req.extension(tool);
+    }
     for name in [
         AUTHORIZATION.as_str(),
         "x-real-ip",
@@ -420,7 +515,8 @@ async fn send(
     Ok(Reply { status, body })
 }
 
-/// [`send`], with the answer written for the model in at most `max` bytes.
+/// [`send`], with the answer written for the model in at most `max` bytes. For Floor's own
+/// assistant, whose person approves each change.
 pub(crate) async fn forward(
     api: &Router,
     headers: &http::HeaderMap,
@@ -430,7 +526,7 @@ pub(crate) async fn forward(
     body: Option<&Value>,
     max: usize,
 ) -> Result<Answer, String> {
-    Ok(send(api, headers, agent, method, path, body)
+    Ok(send(api, headers, agent, None, method, path, body)
         .await?
         .answer(max))
 }
@@ -479,6 +575,7 @@ impl FloorMcp {
             &self.api,
             &parts.headers,
             &format!("floor-mcp ({agent})"),
+            Some(ThroughMcp(agent.to_owned())),
             method.clone(),
             path,
             body,
@@ -866,7 +963,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "One device: its state, firmware, last seen, health and labels, and its configuration (what Floor wants and what the device last reported). Commands it was sent: call_api GET /v1/projects/{slug}/devices/{hardware id}/commands.",
+        description = "One device: its state, firmware, last seen, health and labels, its configuration (what Floor wants and what the device last reported), and `connect`: whether its program answers Floor Connect, for the device_ tools, and whether AI tools may control it. Commands it was sent: call_api GET /v1/projects/{slug}/devices/{hardware id}/commands.",
         annotations(title = "Get a device", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_device(
@@ -894,12 +991,253 @@ impl FloorMcp {
                 None,
             )
             .await?;
+        let connect = self
+            .send(
+                "get_device",
+                &parts,
+                Method::GET,
+                &connect(&p.project, &p.device, ""),
+                None,
+            )
+            .await?;
         let value = |r: &Reply| serde_json::from_slice::<Value>(&r.body).unwrap_or_default();
-        let mut both = serde_json::json!({ "device": value(&device) });
-        if config.status.is_success() {
-            both["config"] = value(&config);
+        let mut all = serde_json::json!({ "device": value(&device) });
+        for (name, reply) in [("config", &config), ("connect", &connect)] {
+            if reply.status.is_success() {
+                all[name] = value(reply);
+            }
         }
-        Ok(result(device.with_text(answer::json(&both, MAX_ANSWER))))
+        Ok(result(device.with_text(answer::json(&all, MAX_ANSWER))))
+    }
+
+    /// A command on a device, however it ended: a code that isn't 0 is an answer too.
+    async fn on_device(
+        &self,
+        tool: &str,
+        parts: &http::request::Parts,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let reply = self.send(tool, parts, method, path, body).await?;
+        Ok(result(
+            reply.read(MAX_ANSWER, |r| answer::output(&r, MAX_ANSWER)),
+        ))
+    }
+
+    #[tool(
+        description = "The logs of a Linux device's own system, oldest first: the systemd journal, or its syslog. Read on the device through Floor Connect, so it has to be online and its program has to answer. What your apps on Floor print is in search_logs.",
+        annotations(
+            title = "Read a device's system logs",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn device_logs(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeviceLogsParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let query = qs(&[
+            ("unit", p.unit),
+            ("lines", p.lines.map(|n| n.to_string())),
+            ("minutes", p.minutes.map(|n| n.to_string())),
+            ("contains", p.contains),
+        ]);
+        let path = connect(&p.project, &p.device, &format!("/logs{query}"));
+        self.on_device("device_logs", &parts, Method::GET, &path, None)
+            .await
+    }
+
+    #[tool(
+        description = "A health check of a Linux device, run on it now through Floor Connect: system, load, memory, disks, temperature, network, failed services, the busiest processes and the kernel's warnings. Its program has to answer Floor Connect.",
+        annotations(
+            title = "Check a device's health",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn device_diagnostics(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeviceParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = connect(&p.project, &p.device, "/check");
+        self.on_device("device_diagnostics", &parts, Method::GET, &path, None)
+            .await
+    }
+
+    #[tool(
+        description = "Run one command on a Linux device through Floor Connect, as the user its program picked, and get its output, its errors and its exit code. It has no terminal and reads no input: for a program that asks questions, or a long job to follow, use device_shell_open. Needs a connection that may look and change, and an owner's leave for AI tools to control the project's devices.",
+        annotations(
+            title = "Run a command on a device",
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn device_exec(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeviceExecParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = connect(&p.project, &p.device, "/run");
+        let mut body = serde_json::json!({ "command": p.command });
+        if let Some(secs) = p.timeout_secs {
+            body["timeout_secs"] = secs.into();
+        }
+        self.on_device("device_exec", &parts, Method::POST, &path, Some(&body))
+            .await
+    }
+
+    #[tool(
+        description = "One text file on a Linux device, up to 100 kB, read as the user its program picked. For a part of a bigger one, use device_exec with head, tail, sed or grep. Needs the same leave as device_exec.",
+        annotations(
+            title = "Read a file on a device",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn device_read_file(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeviceFileParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = connect(&p.project, &p.device, "/read-file");
+        let body = serde_json::json!({ "path": p.path });
+        let reply = self
+            .send("device_read_file", &parts, Method::POST, &path, Some(&body))
+            .await?;
+        Ok(result(reply.read(MAX_ANSWER, |f: ConnectFile| {
+            if f.content.is_empty() {
+                format!("{} is empty.", f.path)
+            } else {
+                answer::cut(f.content, MAX_ANSWER)
+            }
+        })))
+    }
+
+    #[tool(
+        description = "Write a text file on a Linux device: all of it, in place of what's there. It keeps its owner and mode. Read it first when it exists. Needs the same leave as device_exec.",
+        annotations(
+            title = "Write a file on a device",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn device_write_file(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeviceWriteParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = connect(&p.project, &p.device, "/write-file");
+        let size = p.content.len();
+        let body = serde_json::json!({ "path": p.path, "content": p.content });
+        let reply = self
+            .send(
+                "device_write_file",
+                &parts,
+                Method::POST,
+                &path,
+                Some(&body),
+            )
+            .await?;
+        Ok(result(reply.read(MAX_ANSWER, |_: Value| {
+            format!("Wrote {size} bytes to {}.", p.path)
+        })))
+    }
+
+    #[tool(
+        description = "Open a shell on a Linux device, with a terminal: for work of several steps in one place, programs that ask questions, and long jobs. Answers its id and first output; then use device_shell, and device_shell_close when you're done. Nobody using it for 10 minutes closes it. For one command, device_exec is simpler. Needs the same leave as device_exec.",
+        annotations(
+            title = "Open a shell on a device",
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn device_shell_open(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeviceParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = connect(&p.project, &p.device, "/shell");
+        // Wide, so that lines aren't broken for a screen nobody looks at.
+        let body = serde_json::json!({ "cols": 200, "rows": 50 });
+        let reply = self
+            .send(
+                "device_shell_open",
+                &parts,
+                Method::POST,
+                &path,
+                Some(&body),
+            )
+            .await?;
+        Ok(result(
+            reply.read(MAX_ANSWER, |r| answer::shell(&r, MAX_ANSWER)),
+        ))
+    }
+
+    #[tool(
+        description = "Type into a shell that device_shell_open opened, and read what it printed since the last time. Without text it only reads. It answers once the shell goes quiet; for something slow give `until`, a text to wait for, and wait_secs.",
+        annotations(
+            title = "Use a shell on a device",
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn device_shell(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeviceShellParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!(
+            "/v1/projects/{}/connect/shells/{}",
+            enc(&p.project),
+            enc(&p.shell)
+        );
+        let body = serde_json::json!({
+            "text": p.text, "wait_secs": p.wait_secs, "until": p.until,
+        });
+        let reply = self
+            .send("device_shell", &parts, Method::POST, &path, Some(&body))
+            .await?;
+        Ok(result(
+            reply.read(MAX_ANSWER, |r| answer::shell(&r, MAX_ANSWER)),
+        ))
+    }
+
+    #[tool(
+        description = "Close a shell on a device; what still runs in it ends.",
+        annotations(
+            title = "Close a shell on a device",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn device_shell_close(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeviceShellCloseParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!(
+            "/v1/projects/{}/connect/shells/{}",
+            enc(&p.project),
+            enc(&p.shell)
+        );
+        let reply = self
+            .send("device_shell_close", &parts, Method::DELETE, &path, None)
+            .await?;
+        Ok(result(if reply.status.is_success() {
+            reply.with_text("The shell is closed.".into())
+        } else {
+            reply.answer(MAX_ANSWER)
+        }))
     }
 
     #[tool(

@@ -15,6 +15,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use floor::api::{ConnectFile, ConnectInfo, ConnectOutput};
 use floor_core::{Error, Result};
 use floor_identity::Principal;
 use floor_identity::ai_tools::ThroughMcp;
@@ -65,21 +66,10 @@ pub(super) fn router() -> Router<RealtimeState> {
 
 // --- what a device allows --------------------------------------------------------------------
 
-#[derive(Serialize)]
-pub(super) struct Info {
-    online: bool,
-    /// The device's own program answers Floor Connect.
-    answers: bool,
-    /// AI tools may control it, not only read its logs and health check.
-    ai_tools: bool,
-    /// Sessions open on it now.
-    open: usize,
-}
-
 pub(super) async fn info(
     State(s): State<RealtimeState>,
     Path((slug, hw)): Path<(String, String)>,
-) -> Result<Json<Info>> {
+) -> Result<Json<ConnectInfo>> {
     let online: Option<bool> = sqlx::query_scalar(
         "SELECT d.online FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
           WHERE p.slug = $1 AND d.hardware_id = $2",
@@ -91,7 +81,7 @@ pub(super) async fn info(
     let Some(online) = online else {
         return Err(Error::not_found(format!("no device {hw} in {slug}")));
     };
-    Ok(Json(Info {
+    Ok(Json(ConnectInfo {
         online,
         answers: online && answers(&s, &slug, &hw),
         ai_tools: ai_tools_allowed(&s.identity.db, &slug).await?,
@@ -254,20 +244,7 @@ struct Ran {
     took: Duration,
 }
 
-#[derive(Serialize)]
-struct Output {
-    session: Uuid,
-    /// None when it was stopped before it finished (`stopped` says why).
-    exit_code: Option<i32>,
-    stopped: Option<String>,
-    stdout: String,
-    stderr: String,
-    /// The middle of a long output is left out, and says so.
-    cut: bool,
-    duration_ms: u64,
-}
-
-impl From<Ran> for Output {
+impl From<Ran> for ConnectOutput {
     fn from(r: Ran) -> Self {
         Self {
             session: r.session,
@@ -331,7 +308,8 @@ pub(super) async fn arrived<T>(
     s.connect.open.lock().expect("connect lock").remove(&id);
     end(s, id, reason, None, 0, 0).await;
     Err(Error::conflict(format!(
-        "{hw} didn't answer within {} seconds",
+        "{hw} didn't answer within {} seconds. A program built with a device SDK older than 0.3 \
+         answers only shells from the console and the CLI",
         ANSWER_IN.as_secs()
     )))
 }
@@ -484,7 +462,7 @@ async fn run(
     headers: HeaderMap,
     Path((slug, hw)): Path<(String, String)>,
     Json(body): Json<Run>,
-) -> Result<Json<Output>> {
+) -> Result<Json<ConnectOutput>> {
     let who = caller(&s, &p, &headers, mcp.as_deref()).await?;
     if body.command.trim().is_empty() || body.command.contains('\0') {
         return Err(Error::invalid("command is what to run, e.g. uptime"));
@@ -537,7 +515,8 @@ fn logs_command(q: &LogsQuery) -> Result<String> {
     if !(1..=MAX_LINES).contains(&lines) {
         return Err(Error::invalid(format!("lines is 1 to {MAX_LINES}")));
     }
-    let mut journal = "journalctl --no-pager -q -o short-iso".to_owned();
+    // Not quiet: journalctl says when this user may only see some of it.
+    let mut journal = "journalctl --no-pager -o short-iso".to_owned();
     if let Some(unit) = &q.unit {
         let plain = |c: char| c.is_ascii_alphanumeric() || "@._:-\\".contains(c);
         if unit.is_empty() || unit.len() > 256 || !unit.chars().all(plain) {
@@ -583,7 +562,7 @@ async fn logs(
     headers: HeaderMap,
     Path((slug, hw)): Path<(String, String)>,
     Query(q): Query<LogsQuery>,
-) -> Result<Json<Output>> {
+) -> Result<Json<ConnectOutput>> {
     let who = caller(&s, &p, &headers, mcp.as_deref()).await?;
     let job = Job {
         kind: Kind::Logs,
@@ -630,7 +609,7 @@ async fn check(
     mcp: Option<Extension<ThroughMcp>>,
     headers: HeaderMap,
     Path((slug, hw)): Path<(String, String)>,
-) -> Result<Json<Output>> {
+) -> Result<Json<ConnectOutput>> {
     let who = caller(&s, &p, &headers, mcp.as_deref()).await?;
     let job = Job {
         kind: Kind::Check,
@@ -672,14 +651,6 @@ struct ReadFile {
     path: String,
 }
 
-#[derive(Serialize)]
-struct File {
-    session: Uuid,
-    path: String,
-    size: u64,
-    content: String,
-}
-
 async fn read_file(
     State(s): State<RealtimeState>,
     Extension(p): Extension<Principal>,
@@ -687,7 +658,7 @@ async fn read_file(
     headers: HeaderMap,
     Path((slug, hw)): Path<(String, String)>,
     Json(body): Json<ReadFile>,
-) -> Result<Json<File>> {
+) -> Result<Json<ConnectFile>> {
     let who = caller(&s, &p, &headers, mcp.as_deref()).await?;
     let path = file_path(&body.path)?;
     let q = quoted(path);
@@ -721,7 +692,7 @@ async fn read_file(
         .ok()
         .filter(|t| !t.contains('\0'))
         .ok_or_else(|| Error::invalid(format!("{path} isn't text ({size} bytes)")))?;
-    Ok(Json(File {
+    Ok(Json(ConnectFile {
         session,
         path: body.path,
         size,
