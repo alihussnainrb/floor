@@ -5,6 +5,8 @@ description: "Make a backend and its handlers with floor new, and run it against
 
 This page covers the commands you use while writing a backend: `floor new` to make one and add handlers, and `floor dev` to run it against Floor and rebuild it on every save. At the end you know what each does, which flags it takes, and how the running backend reaches Floor. You need the CLI signed in and a local Postgres, as in [Install](/docs/start/install).
 
+This page is about a Rust backend that stays up. For [functions](/docs/build/functions) the commands are the same, and that page says what differs.
+
 ## 1. Make a backend
 
 ```bash
@@ -17,6 +19,8 @@ It makes a folder `gate/` holding a crate that builds on its own: `Cargo.toml`, 
 |---|---|
 | `--project <slug>` | The project in `floor.toml` (default: the backend's name) |
 | `--floor-path <dir>` | Use the `floor` crate from a checkout of Floor instead of crates.io |
+| `--ts` | Make [functions](/docs/build/functions) in TypeScript instead (from version 0.7) |
+| `--functions` | Make functions in Rust instead (from version 0.7) |
 
 The name is lowercase letters, digits and dashes. `.cargo/config.toml` points Cargo at the registry of the Floor you're signed in to.
 

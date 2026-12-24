@@ -3,7 +3,7 @@ title: "AI tools (MCP)"
 description: "Connect Claude Code, Codex, Cursor, VS Code, OpenCode and other AI tools to your Floor over MCP: sign in with OAuth or a token, and know what the agent can do."
 ---
 
-Every Floor runs an [MCP](https://modelcontextprotocol.io) server at `/mcp` (Streamable HTTP), so an AI coding tool can work with your Floor directly: read your projects, deployments, logs, alerts, devices, releases and queues, search these docs, and - with a read-write token - change things the way you would in the console. On Linux devices with [Floor Connect](/docs/services/floor-connect) it can read the system's logs and check the device's health, and, once an owner allows it, run commands there.
+Every Floor runs an [MCP](https://modelcontextprotocol.io) server at `/mcp` (Streamable HTTP), so an AI coding tool can work with your Floor directly: read your projects, deployments, functions, logs, alerts, devices, releases and queues, search these docs, and - with a read-write token - change things the way you would in the console. On Linux devices with [Floor Connect](/docs/services/floor-connect) it can read the system's logs and check the device's health, and, once an owner allows it, run commands there.
 
 Your endpoint is your Floor's address plus `/mcp`: `https://app.usefloor.dev/mcp` on Floor's hosted service, `https://<your-floor>/mcp` on your own. `floor mcp config` prints the setup for each tool with your endpoint filled in.
 
@@ -18,6 +18,7 @@ Curated read tools:
 | `whoami` | who you are signed in as, and what you may do |
 | `list_projects`, `get_project` | your projects, or one by slug |
 | `list_deployments`, `get_deployment` | deployments, and one with its events and build log |
+| `get_functions` | a project's [functions](/docs/build/functions): the live version, how each event handler does, the latest failures, the instances running and what they printed lately |
 | `list_devices` | a project's devices, by text, state, organization or firmware, with counts by state and firmware |
 | `get_device` | one device: state, firmware, health, the configuration it has and should have, and whether it answers Floor Connect |
 | `device_logs`, `device_diagnostics` | a Linux device's own system logs, and a health check run on it now |
@@ -47,6 +48,7 @@ Things worth asking once it's connected:
 - "Which gateways are offline, and which organization do they belong to?"
 - "Why did last night's deployment fail?"
 - "Show me every request that answered 500 in the last hour, and find the bug in this repository."
+- "Why do the functions of `shop` keep refusing events?"
 - "How far is the 1.4.2 rollout, and why did it pause?"
 - "SL-GW-0142 keeps dropping off. Read its logs and tell me why."
 

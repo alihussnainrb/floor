@@ -29,7 +29,8 @@ import { notFound, route } from '@usefloor/functions'
 
 export const GET = route({ can: 'visits:read' }, async (c, cx) => {
   const [visit] = await cx.db`select * from visits where id = ${c.req.param('id')} and org = ${cx.org()}`
-  return visit ? c.json(visit) : notFound()
+  if (!visit) throw notFound()
+  return c.json(visit)
 })
 ```
 

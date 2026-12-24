@@ -13,6 +13,7 @@ import {
   MessageSquare,
   Rocket,
   Sparkles,
+  SquareFunction,
   Terminal,
 } from 'lucide-react';
 import type { MDXComponents } from 'mdx/types';
@@ -35,6 +36,7 @@ export function getMDXComponents(components?: MDXComponents) {
     MessageSquare,
     Rocket,
     Sparkles,
+    SquareFunction,
     Terminal,
     ...components,
   } satisfies MDXComponents;
