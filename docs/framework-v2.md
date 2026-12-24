@@ -52,12 +52,8 @@ PR #19 is merged and live since 2026-12-24.
 
 Smaller things seen on the way:
 
-- Restart a project's functions when its database password changes: running ones have the old one.
 - Send what functions print to the journal too, within a budget. Floor keeps only the last lines, in
   memory.
-- A realtime publish with an `org` fails and is retried while the project's organizations are off,
-  and that device's later events wait for it.
-
 - In a project's console, `floor dev` shows only as the version that gets the events.
 
 ## Learnings

@@ -320,6 +320,7 @@ pub async fn create(
             .await;
         return Err(e);
     }
+    s.database_changed(slug);
     tracing::info!(project = %slug, %actor, ?extensions, "database created");
     get(s, slug).await
 }
@@ -550,7 +551,8 @@ pub async fn reveal(s: &DataState, slug: &str) -> Result<Connection> {
     Ok(connection(s, &r, pw))
 }
 
-/// A new password; sessions already open stay open until they disconnect.
+/// A new password; sessions already open stay open until they disconnect. The project's functions
+/// start again with it.
 pub async fn rotate_password(s: &DataState, slug: &str, actor: &str) -> Result<Connection> {
     let r = row(s, slug).await?;
     let pw = password()?;
@@ -573,6 +575,7 @@ pub async fn rotate_password(s: &DataState, slug: &str, actor: &str) -> Result<C
     .bind(&sealed.bytes)
     .execute(&s.db)
     .await?;
+    s.database_changed(slug);
     tracing::info!(project = %slug, %actor, "database password rotated");
     Ok(connection(s, &r, pw))
 }
@@ -585,6 +588,7 @@ pub async fn delete(s: &DataState, slug: &str, actor: &str) -> Result<()> {
         .bind(r.project_id)
         .execute(&s.db)
         .await?;
+    s.database_changed(slug);
     tracing::warn!(project = %slug, %actor, database = %r.name, "database dropped");
     Ok(())
 }
