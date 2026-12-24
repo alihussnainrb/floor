@@ -16,6 +16,11 @@ MQTT over TLS, telemetry with an offline outbox, settings, commands and release 
 - **Fleets:** reconnects and token renewals are spread with jitter, so a fleet doesn't come
   back at once after Floor restarts.
 
+## Install
+
+Get `FloorDevice-<version>.zip` from [the releases](https://github.com/alihussnainrb/floor/releases), then in the Arduino IDE
+*Sketch › Include Library › Add .ZIP Library*. It isn't in the Library Manager yet.
+
 ## From this repository
 
 The library's `src/` needs Floor's C SDK copied in:
@@ -25,5 +30,4 @@ sdk-arduino/tools/vendor.sh                 # copies sdk-c into sdk-arduino/src
 sdk-arduino/tools/vendor.sh --zip dist/     # and makes FloorDevice-<version>.zip
 ```
 
-Install the zip with *Sketch › Include Library › Add .ZIP Library*, or link `sdk-arduino` into
-your `libraries/` folder after vendoring.
+Install the zip as above, or link `sdk-arduino` into your `libraries/` folder after vendoring.

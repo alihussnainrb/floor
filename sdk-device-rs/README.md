@@ -3,6 +3,11 @@
 Floor's device SDK for Linux devices and gateways (Raspberry Pi, Jetson, industrial PCs): the
 device side of Floor's protocol, so firmware gets it right without reading the server.
 
+```toml
+[dependencies]
+usefloor-device = { git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.2.0" }
+```
+
 ```rust
 use floor_device::{Config, Device, DeviceKey, Event, Outbox};
 use serde_json::json;
