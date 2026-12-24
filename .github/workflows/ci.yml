@@ -192,6 +192,8 @@ jobs:
           bun install --frozen-lockfile && bun run typecheck && bun run build
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Build the Rust gate
+        run: examples/functions/gate-rust/build.sh
       - name: Build the test
         run: |
           cargo test -p floor-functions --test real --no-run --locked --message-format=json |

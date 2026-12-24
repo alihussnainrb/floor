@@ -22,13 +22,15 @@ Linear: milestone "Functions and framework v2", parent YAR-176. Contract: [funct
   have moved.
 - Edge device SDKs are a separate piece of work, with their own thread.
 
-## Status (2026-12-23)
+## Status (2026-12-24)
+
+PR #19 is merged and live since 2026-12-24.
 
 | Issue | What | State |
 |---|---|---|
 | YAR-177 | Protocol spec, `docs/functions.md` | done in PR #19 |
 | YAR-178 | `@usefloor/functions` (routes, access, events, cx, build, manifest, `testApp`) | done and reviewed in PR #19; left: sub-minute guard, publish to npm |
-| YAR-179 | Rust 0.7 functions mode | not started |
+| YAR-179 | Rust 0.7 functions mode | done (`crates/floor/src/functions`, `examples/functions/gate-rust`); left: publish 0.7 to crates.io |
 | YAR-180 | Engine: deliver triggers as signed HTTP | done in PR #19 (`crates/engine/src/functions`: `manifest`, `queue`, `deliver`) |
 | YAR-181 | Bindings socket in floord | done in PR #19 (`crates/engine/src/functions/bindings.rs`) |
 | YAR-182 | gVisor sandboxes, on demand, idle stop | done in PR #19 (`crates/functions`, `deploy/server/install-functions.sh`) |
@@ -40,12 +42,10 @@ Linear: milestone "Functions and framework v2", parent YAR-176. Contract: [funct
 
 ## Next steps, in order
 
-1. Merge PR #19.
-2. YAR-179: functions mode for Rust. Swap the transport under `floor::run` and keep the attributes
-   as they are.
-3. Publish `@usefloor/functions` to npm, then `floor new --ts`, `floor dev` and the public docs
-   (`site/docs`, which say nothing of functions until people can use them).
-4. YAR-185 and YAR-186: metering, and the console's Functions page.
+1. Publish `@usefloor/functions` to npm and `usefloor` 0.7 to crates.io, then `floor new --ts`,
+   `floor dev` for functions and the public docs (`site/docs`, which say nothing of functions until
+   people can use them).
+2. YAR-185 and YAR-186: metering, and the console's Functions page.
 
 Smaller things seen on the way:
 
@@ -56,6 +56,9 @@ Smaller things seen on the way:
   and that device's later events wait for it.
 
 ## Learnings
+
+- **The Rust framework sends the link's own calls** (`POST /v1/call`, postcard) instead of a JSON
+  twin for each: `Cx` has about 50, the JSON bindings 20, and two spellings of one call drift apart.
 
 - **An instance that can't start must not cost an event its tries.** Otherwise a bad deploy or a
   full server loses every event that arrives meanwhile. The engine tells "never reached the

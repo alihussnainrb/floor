@@ -18,6 +18,7 @@ members = [
     "crates/floor",
     "crates/floor-macros",
     "examples/backends/gate",
+    "examples/functions/gate-rust",
     "crates/media",
     "crates/releases",
     "crates/ai",

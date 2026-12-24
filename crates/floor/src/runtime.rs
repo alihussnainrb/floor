@@ -9,7 +9,7 @@ use crate::link::{Call, Reply, Trigger, User};
 use bytes::Bytes;
 use http::{HeaderMap, Method};
 use sha2::{Digest, Sha256};
-use tracing::{Instrument, Span};
+use tracing::Instrument;
 
 use crate::Error;
 use crate::app::{App, Auth};
@@ -33,6 +33,8 @@ pub(crate) struct Runtime {
     users: UserCache,
     /// `#[after]` hooks running now, at most [`crate::hooks::AFTER_IN_FLIGHT`].
     after_permits: Arc<tokio::sync::Semaphore>,
+    /// Floor's events over HTTP, in functions mode.
+    pub(crate) events: Option<crate::functions::Events>,
 }
 
 /// Checked tokens by their hash: who, and until when to believe it.
@@ -84,7 +86,14 @@ impl Runtime {
             sockets,
             users: Mutex::default(),
             after_permits: Arc::new(tokio::sync::Semaphore::new(crate::hooks::AFTER_IN_FLIGHT)),
+            events: None,
         })
+    }
+
+    /// Takes Floor's events at `/_floor/events/`, too.
+    pub(crate) fn with_events(mut self, events: crate::functions::Events) -> Self {
+        self.events = Some(events);
+        self
     }
 
     pub fn cx(&self, user: Option<Arc<User>>) -> Cx {
@@ -131,6 +140,8 @@ impl Runtime {
             .await
         {
             Ok(Reply::User(u)) => Arc::new(*u),
+            // Not the token's fault: a function couldn't read what goes with it.
+            Err(e) if e.starts_with(crate::functions::UNREAD) => return Err(Error::Floor(e)),
             Ok(_) | Err(_) => return Err(Error::Unauthorized("the token isn't valid".into())),
         };
         let left = user.expires_at - time_now();
@@ -483,7 +494,6 @@ impl Runtime {
 
     /// Runs the trigger's handler; `Err` is what the ack reports.
     pub async fn trigger(self: &Arc<Self>, t: Trigger) -> Result<(), String> {
-        let started = Instant::now();
         let what = match &t {
             Trigger::Mqtt { topic, .. } => format!("mqtt {topic}"),
             Trigger::Tick { name } => format!("tick {name}"),
@@ -497,15 +507,47 @@ impl Runtime {
                 format!("mqtt batch {filter} ({} messages)", messages.len())
             }
         };
-        let r = self.run_trigger(t, crate::logs::trigger_span(&what)).await;
-        crate::logs::trigger(&what, &r, started.elapsed().as_secs_f64() * 1000.0);
+        self.handle(&what, self.cx(None), |cx| self.handlers_of(cx, &t))
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Runs what `start` gives on its own task, so that a panic is an error and not the backend
+    /// gone, and writes the trigger's line.
+    pub(crate) async fn handle(
+        &self,
+        what: &str,
+        cx: Cx,
+        start: impl FnOnce(Cx) -> Result<BoxFuture<Result<(), Error>>, Error>,
+    ) -> Result<(), Error> {
+        let started = Instant::now();
+        let span = crate::logs::trigger_span(what);
+        let r = match start(cx) {
+            Ok(fut) => match tokio::spawn(fut.instrument(span.clone())).await {
+                Ok(r) => r,
+                Err(e) => {
+                    span.in_scope(|| tracing::error!(error = %e, "a trigger handler panicked"));
+                    Err(Error::Internal(anyhow::anyhow!("the handler panicked")))
+                }
+            },
+            Err(e) => Err(e),
+        };
+        let said = r.as_ref().copied().map_err(ToString::to_string);
+        crate::logs::trigger(what, &said, started.elapsed().as_secs_f64() * 1000.0);
         r
     }
 
-    async fn run_trigger(self: &Arc<Self>, t: Trigger, span: Span) -> Result<(), String> {
-        let project = self.shared.project.clone();
-        let cx = self.cx(None);
-        let fut: BoxFuture<Result<(), String>> = match &t {
+    /// The project, as handlers' topics are relative to it.
+    pub(crate) fn project(&self) -> &str {
+        &self.shared.project
+    }
+
+    /// The handlers for a trigger that came over the link, which says what happened and not
+    /// whose it is.
+    fn handlers_of(&self, cx: Cx, t: &Trigger) -> Result<BoxFuture<Result<(), Error>>, Error> {
+        let project = self.shared.project.as_str();
+        let none = |what: String| Error::Internal(anyhow::anyhow!(what));
+        Ok(match t {
             Trigger::Mqtt { topic, .. } => {
                 let rel = topic.strip_prefix(&format!("{project}/")).unwrap_or(topic);
                 let (_, h) = self
@@ -513,8 +555,8 @@ impl Runtime {
                     .mqtt
                     .iter()
                     .find(|(f, _)| topic_matches(f, rel))
-                    .ok_or_else(|| format!("no handler for {topic}"))?;
-                h(cx, &project, &t)
+                    .ok_or_else(|| none(format!("no handler for {topic}")))?;
+                h(cx, project, t)
             }
             Trigger::MqttBatch { filter, .. } => {
                 let rel = filter
@@ -525,8 +567,8 @@ impl Runtime {
                     .mqtt_batches
                     .iter()
                     .find(|b| b.filter == rel || b.filter == filter.as_str())
-                    .ok_or_else(|| format!("no batched handler for {filter}"))?;
-                (b.handler)(cx, &project, &t)
+                    .ok_or_else(|| none(format!("no batched handler for {filter}")))?;
+                (b.handler)(cx, project, t)
             }
             Trigger::Tick { name } => {
                 let (_, _, h) = self
@@ -534,7 +576,7 @@ impl Runtime {
                     .every
                     .iter()
                     .find(|(n, _, _)| n == name)
-                    .ok_or_else(|| format!("no tick {name:?}"))?;
+                    .ok_or_else(|| none(format!("no tick {name:?}")))?;
                 h(cx)
             }
             Trigger::Job { queue, .. } if queue.starts_with("floor.cron.") => {
@@ -543,7 +585,7 @@ impl Runtime {
                     .cron
                     .iter()
                     .find(|(n, _, _, _)| crate::link::cron_queue(n) == *queue)
-                    .ok_or_else(|| format!("no cron handler for {queue:?}"))?;
+                    .ok_or_else(|| none(format!("no cron handler for {queue:?}")))?;
                 h(cx)
             }
             Trigger::Job { queue, .. } => {
@@ -552,48 +594,37 @@ impl Runtime {
                     .jobs
                     .iter()
                     .find(|(q, _, _)| q == queue)
-                    .ok_or_else(|| format!("no handler for jobs on {queue:?}"))?;
-                h(cx, &project, &t)
+                    .ok_or_else(|| none(format!("no handler for jobs on {queue:?}")))?;
+                h(cx, project, t)
             }
-            Trigger::Device { event, .. } => {
-                let handlers: Vec<_> = self
-                    .app
+            Trigger::Device { event, .. } => in_turn(
+                self.app
                     .device
                     .iter()
                     .filter(|(evs, _)| evs.is_empty() || evs.iter().any(|e| e == event))
-                    .map(|(_, h)| h(cx.clone(), &project, &t))
-                    .collect();
-                Box::pin(async move {
-                    for h in handlers {
-                        h.await?;
-                    }
-                    Ok(())
-                })
-            }
-            Trigger::Event { kind, .. } => {
-                let handlers: Vec<_> = self
-                    .app
+                    .map(|(_, h)| h(cx.clone(), project, t))
+                    .collect(),
+            ),
+            Trigger::Event { kind, .. } => in_turn(
+                self.app
                     .events
                     .iter()
                     .filter(|(ps, _)| crate::link::event_matches(ps, kind))
-                    .map(|(_, h)| h(cx.clone(), &project, &t))
-                    .collect();
-                Box::pin(async move {
-                    for h in handlers {
-                        h.await?;
-                    }
-                    Ok(())
-                })
-            }
-        };
-        match tokio::spawn(fut.instrument(span.clone())).await {
-            Ok(r) => r,
-            Err(e) => {
-                span.in_scope(|| tracing::error!(error = %e, "a trigger handler panicked"));
-                Err("the handler panicked".into())
-            }
-        }
+                    .map(|(_, h)| h(cx.clone(), project, t))
+                    .collect(),
+            ),
+        })
     }
+}
+
+/// One after the other, until one fails.
+fn in_turn(handlers: Vec<BoxFuture<Result<(), Error>>>) -> BoxFuture<Result<(), Error>> {
+    Box::pin(async move {
+        for h in handlers {
+            h.await?;
+        }
+        Ok(())
+    })
 }
 
 fn time_now() -> i64 {

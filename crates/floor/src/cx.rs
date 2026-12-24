@@ -862,7 +862,7 @@ impl Cx {
     // ------------------------------------------------------------ realtime
 
     /// Publishes on an organization-scoped channel to one organization's members (by its id,
-    /// [`Cx::org_id`]); returns how many listeners got it.
+    /// [`Cx::org_id`]; in functions, its slug will do too); returns how many listeners got it.
     pub async fn publish_in<C: Channel>(
         &self,
         _channel: C,
