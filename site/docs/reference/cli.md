@@ -151,7 +151,7 @@ with another audience than Floor's URL. See [Deploy](/docs/ship/deploy) and
 | `floor db update <project>` | Install more extensions or change the connection limit. |
 | `floor db url <project>` | Print the connection URL, password included: `psql "$(floor db url sac)"`. |
 | `floor db migrate <project> --source <dir>` | Apply a directory of sqlx migrations to the project's database. |
-| `floor db rotate-password <project>` | Give the role a new password and print the new URL. |
+| `floor db rotate-password <project>` | Give the role a new password and print the new URL. The project's functions start again with it; other backends get it when they restart. |
 | `floor db delete <project> --yes` | Drop the database and its role, for good. |
 | `floor cache list \| show \| create \| url \| rotate-password \| delete` | The project's Valkey user, confined to keys and channels under `<project>:`. |
 | `floor kv namespaces` | Every project's KV namespace, with counts. |

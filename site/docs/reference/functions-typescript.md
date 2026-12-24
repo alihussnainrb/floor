@@ -69,7 +69,7 @@ export default job<{ visit: string }>({ queue: 'receipts', concurrency: 2 }, asy
 | `cron('15 3 * * *', handler)` | a schedule, in the project's time zone; `cron(schedule, { timezone: 'Asia/Karachi' }, handler)` for another | `name`, `scheduledAt` |
 | `event(['alert.*'], handler)` | the project's events, as [webhooks](/docs/reference/cli#messaging) get them | `id`, `type`, `createdAt`, `data` |
 
-Returning acks the event. A thrown `HttpError` with a 4xx status refuses it for good, except 429. Any other error makes Floor try again: see [how events are delivered](/docs/build/functions#how-events-are-delivered).
+Returning acks the event. A thrown `HttpError` with a 4xx status refuses it for good, except 429. So does a `FloorCallError` with the code `invalid`: the call would be refused again. Any other error makes Floor try again: see [how events are delivered](/docs/build/functions#how-events-are-delivered).
 
 ## `cx`
 

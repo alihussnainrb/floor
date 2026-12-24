@@ -30,7 +30,7 @@ floor db url sl                      # postgres://sl_app:…@host:5432/sl
 psql "$(floor db url sl)"
 floor db update sl --ext pg_trgm --connection-limit 30
 floor db migrate sl --source ./migrations   # sqlx-style <version>_<name>.sql files
-floor db rotate-password sl          # open sessions stay connected
+floor db rotate-password sl          # open sessions stay connected; functions restart with the new one
 floor db delete sl --yes             # drops the database and its role
 ```
 
