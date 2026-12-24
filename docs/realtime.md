@@ -77,8 +77,12 @@ out or may no longer hear one of its channels (a WebSocket closes with `4001` or
 
 ## From a browser: server-sent events
 
+`https://sl.floor.example` stands for the project's own address, which the console shows. All
+three paths here (`sse`, `ws` and `publish`) answer there and at Floor's own address
+([gateway.md](gateway.md#project-addresses)).
+
 ```js
-const url = new URL('https://app.usefloor.dev/v1/projects/sl/realtime/sse')
+const url = new URL('https://sl.floor.example/v1/projects/sl/realtime/sse')
 url.searchParams.set('channels', 'devices,mqtt:sl/+/telemetry,app:alerts')
 url.searchParams.set('access_token', accessToken)
 const events = new EventSource(url)

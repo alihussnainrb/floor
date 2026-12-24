@@ -654,7 +654,7 @@ async fn a_port_taken_by_another_app_gets_nothing(db: PgPool) {
 /// A project that only has devices, with nothing deployed: its address has a certificate, and
 /// what Floor answers for devices gets there on both ports. Nothing else does.
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn a_project_with_devices_and_no_deploy(db: PgPool) {
+async fn a_project_with_devices_or_users_and_no_deploy(db: PgPool) {
     for slug in ["sl", "web"] {
         floor_core::projects::create(
             &db,
@@ -753,6 +753,43 @@ async fn a_project_with_devices_and_no_deploy(db: PgPool) {
     );
     // A project without devices isn't there.
     assert!(mqtts(ports.mqtts, "web.apps.test", &chain).await.is_err());
+
+    // Until it's set up for its users' sign-in: then they reach Floor there, for that project.
+    sqlx::query(
+        "INSERT INTO auth.publishable_keys (project_id, key)
+         SELECT id, 'pk_web_x' FROM core.projects WHERE slug = 'web'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    gw.reload().await.unwrap();
+    wait_for_certs(&app, 2).await;
+    let c = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .resolve("web.apps.test", ports.https)
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("https://web.apps.test:{}{path}", ports.https.port());
+    for (method, path, status) in [
+        (Method::POST, "/auth/v1/web/token", StatusCode::OK),
+        (Method::OPTIONS, "/auth/v1/web/token", StatusCode::OK),
+        (Method::GET, "/v1/projects/web/realtime/sse", StatusCode::OK),
+        (Method::POST, "/auth/v1/sl/token", StatusCode::NOT_FOUND),
+        (
+            Method::GET,
+            "/v1/projects/sl/realtime/sse",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::GET,
+            "/v1/projects/web/devices",
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let r = c.request(method, url(path)).send().await.unwrap();
+        assert_eq!(r.status(), status, "{path}");
+    }
 
     stop.send(true).unwrap();
     server.await.unwrap().unwrap();

@@ -378,6 +378,10 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         &cfg.server.public_url,
         Some(notify.clone()),
     );
+    let auth = match cfg.projects_domain()? {
+        Some(domain) => auth.with_projects_domain(domain, &cfg.deploys.scheme),
+        None => auth,
+    };
 
     // Product backends: they hear the broker's messages too, so the engine comes first.
     let engine = floor_engine::EngineState::new(
@@ -429,10 +433,10 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
             loop {
                 tick.tick().await;
-                match floor_devices::addresses::give(&db, &domain).await {
+                match floor_core::addresses::give(&db, &domain).await {
                     Ok(given) if given.is_empty() => {}
                     Ok(given) => {
-                        tracing::info!(addresses = ?given, "projects with devices have an address now")
+                        tracing::info!(addresses = ?given, "projects with devices or users have an address now")
                     }
                     Err(e) => tracing::warn!(error = %e, "giving projects their address failed"),
                 }

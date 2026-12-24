@@ -214,10 +214,23 @@ naming the same slug for anyone in one. Nobody in a moved organization can manag
 until an operator or the backend gives someone `admin`. `users.org` is kept but no longer read
 while organizations are on.
 
-## On the product's own hostname
+## At the project's own address
 
-A deployed site's hostname passes `/auth/v1/<its project>/…` to the auth API, so an app on
-`sac.example.com` signs in on its own origin. Another project's auth paths there are a 404.
+With `[deploys] projects_domain` set, Floor answers `/auth/v1/<project>/…` and the project's
+[live updates](realtime.md) at the project's address (`https://sac.floor-apps.example`), whatever
+is deployed there, or nothing ([gateway.md](gateway.md#project-addresses)). `GET
+/v1/projects/{slug}/auth/keys` and Auth › Keys and URLs give that address once the project has it.
+Another project's paths there are a 404.
+
+- **It starts when the project is set up for sign-in:** when it has a user, or someone in its team
+  has opened Auth › Keys and URLs. A call from an app never sets a project up.
+- **Floor's own address goes on answering,** so apps that have it built in need no change, and
+  nobody is signed out.
+- **Tokens name Floor as their issuer** (`server.public_url`) whichever address they came from.
+
+On the customer's own hostnames (`sac.example.com`) and previews, a deployed site passes the same
+paths on, so its app signs in on its own origin. An app deployed there that covers the path gets
+it instead.
 
 ## Not yet
 
