@@ -10,6 +10,7 @@
 //! GET    orgs/{org}/domains            POST, PATCH, DELETE domains/{id} (verified by the operator)
 //! GET    roles                         roles and permissions; POST a role; PATCH, DELETE roles/{key}
 //! GET    role-changes                  what changed in what roles may do; POST {id}/undo
+//! GET    role-changes/from-code        what would change if the app's code decided
 //! POST   permissions                   a `feature:action` permission; DELETE permissions/{key}
 //! GET    users/{id}/memberships        a person's organizations
 //! ```
@@ -22,9 +23,10 @@ use axum::routing::{delete, get, patch, post};
 use axum::{Extension, Json, Router};
 use floor::api::{
     AddAuthMember, AddAuthOrgDomain, AuthMember, AuthMembership, AuthOrg, AuthOrgDomain,
-    AuthOrgInvitation, AuthOrgStats, AuthOrgs, AuthPermission, AuthRole, AuthRoleChange, AuthRoles,
-    CreateAuthOrg, CreateAuthPermission, InviteAuthMember, InvitedAuthMember, SaveAuthRole,
-    SaveAuthRolePermissions, UpdateAuthMember, UpdateAuthOrg, UpdateAuthOrgDomain,
+    AuthOrgInvitation, AuthOrgStats, AuthOrgs, AuthPermission, AuthRole, AuthRoleChange,
+    AuthRoleDiff, AuthRoles, CreateAuthOrg, CreateAuthPermission, InviteAuthMember,
+    InvitedAuthMember, SaveAuthRole, SaveAuthRolePermissions, UpdateAuthMember, UpdateAuthOrg,
+    UpdateAuthOrgDomain,
 };
 use floor_core::{Error, Result};
 use floor_identity::Principal;
@@ -32,7 +34,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::orgs::{self, OrgRow};
-use crate::{AuthState, Project, users};
+use crate::{AuthState, Project, code, users};
 
 pub fn routes() -> Router<AuthState> {
     Router::new()
@@ -74,6 +76,10 @@ pub fn routes() -> Router<AuthState> {
         .route(
             "/projects/{slug}/auth/role-changes",
             get(role_changes).post(save_role_changes),
+        )
+        .route(
+            "/projects/{slug}/auth/role-changes/from-code",
+            get(changes_from_code),
         )
         .route(
             "/projects/{slug}/auth/role-changes/{id}/undo",
@@ -343,7 +349,7 @@ async fn delete_domain(
 async fn roles(State(s): State<AuthState>, Path(slug): Path<String>) -> Result<Json<AuthRoles>> {
     let p = crate::project(&s.db, &slug).await?;
     let settings = crate::settings::get(&s.db, p.id).await?;
-    Ok(Json(orgs::roles(&s.db, p.id, &settings.orgs).await?))
+    Ok(Json(code::with(&s.db, p.id, &settings.orgs).await?))
 }
 
 async fn create_role(
@@ -396,9 +402,10 @@ async fn create_permission(
     Json(r): Json<CreateAuthPermission>,
 ) -> Result<(StatusCode, Json<AuthPermission>)> {
     let p = crate::project(&s.db, &slug).await?;
+    let settings = crate::settings::get(&s.db, p.id).await?;
     Ok((
         StatusCode::CREATED,
-        Json(orgs::create_permission(&s.db, p.id, r).await?),
+        Json(orgs::create_permission(&s.db, p.id, r, &settings.orgs).await?),
     ))
 }
 
@@ -408,6 +415,17 @@ async fn role_changes(
 ) -> Result<Json<Vec<AuthRoleChange>>> {
     let p = crate::project(&s.db, &slug).await?;
     Ok(Json(orgs::role_changes(&s.db, p.id).await?))
+}
+
+/// What organization roles would get and lose if the code in production decided.
+async fn changes_from_code(
+    State(s): State<AuthState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<AuthRoleDiff>>> {
+    let p = crate::project(&s.db, &slug).await?;
+    let settings = crate::settings::get(&s.db, p.id).await?;
+    let would = code::preview(&s.db, p.id, &settings.orgs, None).await?;
+    Ok(Json(would.map(|w| w.changes).unwrap_or_default()))
 }
 
 async fn save_role_changes(
@@ -431,7 +449,7 @@ async fn undo_role_change(
     let p = crate::project(&s.db, &slug).await?;
     let settings = crate::settings::get(&s.db, p.id).await?;
     orgs::undo_role_change(&s.db, p.id, id, &settings.orgs, &who.actor()).await?;
-    Ok(Json(orgs::roles(&s.db, p.id, &settings.orgs).await?))
+    Ok(Json(code::with(&s.db, p.id, &settings.orgs).await?))
 }
 
 async fn delete_permission(

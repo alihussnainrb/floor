@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::routing::{self, Serve, To};
-use crate::{DeploysState, apps, functions, github, quotas, sites};
+use crate::{DeploysState, apps, functions, github, permissions, quotas, sites};
 
 const SELECT: &str =
     "SELECT d.id, p.slug, t.name, t.kind, d.environment, d.pr, d.branch, d.commit_sha,
@@ -135,6 +135,7 @@ pub async fn detail(s: &DeploysState, slug: &str, id: Uuid) -> Result<Deployment
             .into_iter()
             .map(|(at, level, message)| DeployEvent { at, level, message })
             .collect(),
+        permissions: permissions::changes(s, id).await?,
     })
 }
 
@@ -586,19 +587,19 @@ pub async fn create(
 }
 
 /// Everything about a deployment needed to make it serve.
-struct Plan {
-    id: Uuid,
-    project: String,
-    project_id: Uuid,
-    target_id: Uuid,
-    target: String,
+pub(crate) struct Plan {
+    pub id: Uuid,
+    pub project: String,
+    pub project_id: Uuid,
+    pub target_id: Uuid,
+    pub target: String,
     kind: DeployKind,
-    environment: String,
+    pub environment: String,
     pr: i32,
     hostname: Option<String>,
-    settings: Value,
+    pub settings: Value,
     status: String,
-    artifact: Value,
+    pub artifact: Value,
 }
 
 async fn plan(s: &DeploysState, slug: &str, id: Uuid) -> Result<Plan> {
@@ -771,6 +772,7 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
     .bind(p.id)
     .fetch_optional(&s.db)
     .await?;
+    let replaced = permissions::replaced(s, p).await?;
     let mut version = None;
     let mut to = To::Site;
     match p.kind {
@@ -842,6 +844,9 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
     // The project's events go where its requests do.
     if let Some(v) = version {
         s.functions()?.went_live(&place, route, v);
+    }
+    if p.kind == DeployKind::App && p.environment == "production" {
+        permissions::went_live(s, p, replaced).await;
     }
     if let Some((id, _)) = &previous {
         functions::gone(s, *id);
@@ -1014,7 +1019,7 @@ pub async fn deploy_app(
                 "memory_mb": m.limits.memory_mb,
             });
         }
-        Ok(())
+        permissions::keep(s, &p).await
     };
     if let Err(e) = ready.await {
         fail(s, id, &e).await;
@@ -1114,6 +1119,7 @@ pub async fn promote(
     .bind(who.actor())
     .execute(&s.db)
     .await?;
+    permissions::copy(s, id, new_id).await?;
     event(
         s,
         new_id,
@@ -1164,6 +1170,7 @@ pub async fn remove_target(s: &DeploysState, slug: &str, name: &str) -> Result<u
             apps::stop(s, c).await;
         }
     }
+    permissions::retired(s, project_id).await?;
     tracing::info!(project = %slug, target = %name, "deploy target retired");
     Ok(active.len())
 }

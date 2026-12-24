@@ -274,7 +274,10 @@ fn app() -> App {
     a.mqtt("+/events", read_event);
     a.every("sweep.sweep", 300_000, tick);
     a.cron("prune.prune", "15 3 * * *", Some("Asia/Karachi"), tick);
-    a.permissions(Permissions::new(&[("visits:read", &["admin", "guard"])]));
+    a.permissions(Permissions::new(&[(
+        "visits:read",
+        &["admin", "guard", "org:visitor"],
+    )]));
     a
 }
 
@@ -576,8 +579,8 @@ fn the_manifest_says_what_the_app_is() {
         ])
     );
     assert_eq!(
-        m["permissions"]["visits:read"]["roles"],
-        json!(["admin", "guard"])
+        m["permissions"]["visits:read"],
+        json!({ "roles": ["admin", "guard"], "org_roles": ["visitor"] })
     );
 }
 

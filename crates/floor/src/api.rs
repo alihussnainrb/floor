@@ -4331,6 +4331,44 @@ pub struct DeploymentDetail {
     #[serde(flatten)]
     pub deployment: Deployment,
     pub events: Vec<DeployEvent>,
+    /// What going live changed in who may do what.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<DeployPermissions>,
+}
+
+/// What a release changes in who may do what, against the one it replaces in production.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeployPermissions {
+    /// Project roles. A permission with a limit says so: `vehicles:edit (own)`.
+    #[serde(default)]
+    pub roles: Vec<AuthRoleDiff>,
+    /// Organization roles.
+    #[serde(default)]
+    pub org_roles: Vec<AuthRoleDiff>,
+    /// Project roles the code names and the project doesn't have: a misspelt one, usually.
+    #[serde(default)]
+    pub unknown_roles: Vec<UnknownRole>,
+    #[serde(default)]
+    pub unknown_org_roles: Vec<UnknownRole>,
+    /// The code names organization roles, but the project sets their permissions in the console:
+    /// they stay as they are, and `org_roles` is what the code would change.
+    #[serde(default)]
+    pub console: bool,
+    /// In an environment such as staging: what the release would change in the project's
+    /// production.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production: Option<Box<DeployPermissions>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnknownRole {
+    pub role: String,
+    /// What the code gives it.
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    /// A role the project has whose name is nearly the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meant: Option<String>,
 }
 
 /// A `.floor` release file Floor keeps (`GET /v1/projects/{slug}/bundles`).
@@ -5132,6 +5170,18 @@ pub struct AuthOrgSettings {
     /// Organizations may verify email domains (and invite sign-ups at them).
     #[serde(default = "yes")]
     pub domains: bool,
+    /// Who says what organization roles may do, once the app's code names them. `None` until
+    /// then: the first deploy that does chooses the code, unless they have other permissions
+    /// from the console, which stay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions_from: Option<AuthPermissionsFrom>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthPermissionsFrom {
+    Code,
+    Console,
 }
 
 fn five() -> Option<i32> {
@@ -5158,6 +5208,7 @@ impl Default for AuthOrgSettings {
             default_role: member_role(),
             required: false,
             domains: true,
+            permissions_from: None,
         }
     }
 }
@@ -5538,6 +5589,9 @@ pub struct AuthRoleDiff {
     pub lost: Vec<String>,
     /// Members who held the role then.
     pub people: i64,
+    /// In how many organizations (an organization role).
+    #[serde(default)]
+    pub orgs: i64,
 }
 
 /// `POST …/auth/role-changes`: what each named role may do from now on, saved as one change.
@@ -5563,6 +5617,36 @@ pub struct AuthRoleChange {
     pub undo_of: Option<Uuid>,
     /// Undone since.
     pub undone: bool,
+    /// The app's code made it, as this release went live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<AuthRolesRelease>,
+}
+
+/// A release whose code says what organization roles may do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthRolesRelease {
+    pub deployment: Uuid,
+    pub target: String,
+    /// `sac-1.4.2+3f2c1ab`.
+    pub release: String,
+    pub commit: String,
+    /// Where its code says it: `permissions.rs` or `permissions.ts`.
+    pub file: String,
+    /// When it went live.
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+}
+
+/// What the app's code in production says about organization roles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthRolesCode {
+    /// The code decides. Otherwise the console does (`orgs.permissions_from`).
+    pub decides: bool,
+    /// The permissions it gives organization roles, or could.
+    pub permissions: Vec<String>,
+    /// Roles it names and the project doesn't have.
+    pub unknown: Vec<UnknownRole>,
+    pub releases: Vec<AuthRolesRelease>,
 }
 
 /// The roles and permissions, for drawing a role picker (`GET /auth/v1/{project}/roles`).
@@ -5572,6 +5656,13 @@ pub struct AuthRoles {
     pub permissions: Vec<AuthPermission>,
     pub creator_role: String,
     pub default_role: String,
+    /// The console's: what the code says, when the app's code names organization roles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<AuthRolesCode>,
+    /// The console's: what checks each permission in the app that serves production, like
+    /// `POST /api/gates/{lane}/open`. `None` when nothing there says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<std::collections::BTreeMap<String, Vec<String>>>,
 }
 
 // --- SQL editor (Data > SQL editor) ---------------------------------------------------------

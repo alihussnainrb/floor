@@ -141,3 +141,12 @@ test('the manifest says who is limited, and only then', () => {
     'gates:open': { roles: ['admin', 'guard'] },
   })
 })
+
+test('an organization role is named in the manifest', () => {
+  const app = createApp({ permissions: { 'gates:open': ['admin', 'org:guard'], 'gates:read': ['org:guard'] } })
+  expect(app.manifest('dist/server.js').permissions).toEqual({
+    'gates:open': { roles: ['admin'], org_roles: ['guard'] },
+    'gates:read': { roles: [], org_roles: ['guard'] },
+  })
+  expect(() => permissions({ 'gates:open': [{ 'org:guard': 'own' }] })).toThrow("org:guard is an organization role, which can't have a limit")
+})

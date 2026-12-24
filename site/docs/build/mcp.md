@@ -17,7 +17,8 @@ Curated read tools:
 |---|---|
 | `whoami` | who you are signed in as, and what you may do |
 | `list_projects`, `get_project` | your projects, or one by slug |
-| `list_deployments`, `get_deployment` | deployments, and one with its events and build log |
+| `list_deployments`, `get_deployment` | deployments, and one with its events, build log and what it changes in who may do what |
+| `list_roles` | a project's roles and how many people hold each; with organizations on, what each organization role may do, whether your code or the console says so, and which routes check it |
 | `get_functions` | a project's [functions](/docs/build/functions): the live version, how each event handler does, the latest failures, the instances running and what they printed lately |
 | `list_devices` | a project's devices, by text, state, organization or firmware, with counts by state and firmware |
 | `get_device` | one device: state, firmware, health, whether it sends too fast, the configuration it has and should have, and whether it answers Floor Connect |
@@ -51,6 +52,7 @@ Things worth asking once it's connected:
 - "Show me every request that answered 500 in the last hour, and find the bug in this repository."
 - "Why do the functions of `shop` keep refusing events?"
 - "How far is the 1.4.2 rollout, and why did it pause?"
+- "Which roles can open the gates, and did the last deploy change that?"
 - "SL-GW-0142 keeps dropping off. Read its logs and tell me why."
 
 Two tools cover the rest: `list_api` finds the endpoint, and `call_api` calls it (method, `/v1/…` path, JSON body) - the same API as the console, in the same shape as the [handlers reference](/docs/reference/handlers).

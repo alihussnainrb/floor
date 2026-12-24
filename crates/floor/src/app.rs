@@ -40,7 +40,13 @@ struct Grants {
     roles: Vec<String>,
     /// Only on records inside one of these limits.
     limited: BTreeMap<String, Vec<String>>,
+    /// Organization roles that have it (`"org:technician"`). Floor gives it to them when this
+    /// goes live, and says so in the user's `org_permissions`.
+    org_roles: Vec<String>,
 }
+
+/// How `permissions.rs` marks an organization role: `"org:technician"`.
+const ORG: &str = "org:";
 
 impl std::fmt::Debug for Permissions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -69,9 +75,14 @@ impl Permissions {
     }
 
     /// Gives `role` a permission: on every record, or only inside `limits` when there are any.
+    /// `org:technician` is an organization role.
     pub fn allow(&mut self, perm: &str, role: &str, limits: &[&str]) {
         let g = self.map.entry(perm.to_owned()).or_default();
-        if limits.is_empty() {
+        if let Some(org) = role.strip_prefix(ORG)
+            && limits.is_empty()
+        {
+            g.org_roles.push(org.to_owned());
+        } else if limits.is_empty() {
             g.roles.push(role.to_owned());
         } else {
             g.limited
@@ -133,6 +144,20 @@ impl Permissions {
             .into_iter()
             .flat_map(|g| g.limited.iter())
             .map(|(r, l)| (r.as_str(), l.as_slice()))
+    }
+
+    /// The organization roles that have it.
+    pub fn org_roles(&self, perm: &str) -> &[String] {
+        self.map.get(perm).map_or(&[], |g| &g.org_roles)
+    }
+
+    /// An organization role with a limit. Floor gives those their permissions, and it knows
+    /// nothing of the app's records.
+    fn limited_org_role(&self) -> Option<(&str, &str)> {
+        self.map.iter().find_map(|(p, g)| {
+            let role = g.limited.keys().find(|r| r.starts_with(ORG))?;
+            Some((p.as_str(), role.as_str()))
+        })
     }
 
     /// The permissions any of `roles` has on every record, in order.
@@ -501,6 +526,12 @@ impl App {
         if let Some(p) = self.types.problems.first() {
             return Err(p.clone());
         }
+        if let Some((p, role)) = self.permissions.limited_org_role() {
+            return Err(format!(
+                "permissions.rs limits {role:?} in {p:?}, but an organization role can't have a \
+                 limit: give it the permission in full, or leave it out"
+            ));
+        }
         if let Some((p, l)) = self.permissions.undefined_limit() {
             return Err(format!(
                 "permissions.rs limits {p:?} to {l:?} but doesn't say what that is: add `; {l} = \
@@ -700,6 +731,10 @@ impl App {
                 let mut v = json!({ "permission": p, "roles": r });
                 if self.permissions.is_limited(p) {
                     v["limited"] = self.permissions.limited(p).map(|(r, l)| (r.to_owned(), json!(l))).collect::<serde_json::Map<_, _>>().into();
+                }
+                let org_roles = self.permissions.org_roles(p);
+                if !org_roles.is_empty() {
+                    v["org_roles"] = json!(org_roles);
                 }
                 v
             }).collect::<Vec<_>>(),

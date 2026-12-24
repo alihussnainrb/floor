@@ -174,6 +174,68 @@ struct FunctionsSpec {
     outbound: Option<Vec<String>>,
 }
 
+/// How long a backend may take to describe itself.
+const DESCRIBE_WITHIN: Duration = Duration::from_secs(20);
+
+/// Who may do what in the backend that was just built, for its release's `.floor/permissions.json`:
+/// asked of the backend itself (`--describe`, which starts nothing).
+async fn backend_permissions(exe: &Path) -> anyhow::Result<serde_json::Value> {
+    let run = tokio::process::Command::new(std::fs::canonicalize(exe)?)
+        .arg("--describe")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(DESCRIBE_WITHIN, run)
+        .await
+        .with_context(|| format!("--describe took over {} s", DESCRIBE_WITHIN.as_secs()))??;
+    if !out.status.success() {
+        bail!("--describe ended with {}", out.status);
+    }
+    permissions_of(&serde_json::from_slice(&out.stdout).context("what --describe printed")?)
+}
+
+/// The part of a backend's description that a deploy compares.
+fn permissions_of(described: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
+    let list = |key: &str| described[key].as_array().into_iter().flatten();
+    if !described["permissions"].is_array() {
+        bail!("it says nothing of permissions");
+    }
+    let mut permissions = serde_json::Map::new();
+    for p in list("permissions") {
+        let mut grants = p.as_object().context("a permission")?.clone();
+        let Some(serde_json::Value::String(name)) = grants.remove("permission") else {
+            bail!("a permission without a name");
+        };
+        permissions.insert(name, grants.into());
+    }
+    let mut checks = Vec::new();
+    let mut check = |what: String, access: &serde_json::Value| {
+        if access["can"].is_string() || access["roles"].is_array() {
+            let mut c = serde_json::json!({ "what": what });
+            for k in ["can", "roles"] {
+                if !access[k].is_null() {
+                    c[k] = access[k].clone();
+                }
+            }
+            checks.push(c);
+        }
+    };
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+    for r in list("routes") {
+        check(
+            format!("{} {}", text(&r["method"]), text(&r["path"])),
+            &r["auth"],
+        );
+    }
+    for w in list("websockets") {
+        check(format!("websocket {}", text(&w["path"])), &w["auth"]);
+    }
+    for c in list("channels") {
+        check(format!("channel {}", text(&c["name"])), c);
+    }
+    Ok(serde_json::json!({ "permissions": permissions, "checks": checks }))
+}
+
 /// What of the functions in `dir` a release needs: the manifest, the folder its entry is in, the
 /// migrations and whatever floor.toml names, put together in `stage`.
 ///
@@ -658,6 +720,19 @@ async fn build_release(
         std::fs::create_dir_all(&stage)?;
         std::fs::copy(&built, stage.join(&bin))
             .with_context(|| format!("copying {} (built?)", built.display()))?;
+        match backend_permissions(&built).await {
+            Ok(p) => {
+                std::fs::create_dir_all(stage.join(".floor"))?;
+                std::fs::write(stage.join(".floor/permissions.json"), p.to_string())?;
+            }
+            // Built for another machine, say. Only what the deploy shows of it is missing, unless
+            // it names organization roles.
+            Err(e) => eprintln!(
+                "  {}: can't read its permissions ({e:#}), so the deploy won't show or change \
+                 who may do what",
+                be.name
+            ),
+        }
         let file = work.join(format!("app-{}.tar.gz", be.name));
         std::fs::write(&file, pack(&stage)?)?;
         b.add(
@@ -1277,6 +1352,33 @@ mod tests {
         let typo = ok.replace("hostname =", "mount =");
         let e = toml::from_str::<Manifest>(&typo).unwrap_err().to_string();
         assert!(e.contains("mount"), "{e}");
+    }
+
+    #[test]
+    fn a_backend_says_who_may_do_what() {
+        let said = permissions_of(&serde_json::json!({
+            "routes": [
+                { "method": "POST", "path": "/api/gates/{lane}/open", "auth": { "can": "gates:open" } },
+                { "method": "GET", "path": "/api/reports", "auth": { "roles": ["admin"] } },
+                { "method": "GET", "path": "/api/health", "auth": "public" },
+            ],
+            "websockets": [{ "path": "/api/live", "auth": "signed_in" }],
+            "channels": [{ "name": "lanes", "can": "gates:open" }, { "name": "news", "can": null }],
+            "permissions": [{ "permission": "gates:open", "roles": ["admin"], "org_roles": ["guard"] }],
+        }))
+        .unwrap();
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "permissions": { "gates:open": { "roles": ["admin"], "org_roles": ["guard"] } },
+                "checks": [
+                    { "what": "POST /api/gates/{lane}/open", "can": "gates:open" },
+                    { "what": "GET /api/reports", "roles": ["admin"] },
+                    { "what": "channel lanes", "can": "gates:open" },
+                ],
+            })
+        );
+        assert!(permissions_of(&serde_json::json!({ "routes": [] })).is_err());
     }
 
     #[test]

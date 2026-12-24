@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use floor::link::TriggerSpec;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{ChannelSpec, CronSpec, Spec, check_specs};
 
@@ -47,14 +47,17 @@ pub struct Manifest {
 
 /// Who has one permission. The function checks it; unknown keys are refused, since ignoring one
 /// would show the wrong people as having it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grants {
-    /// The roles that have it on every record.
+    /// The project roles that have it on every record.
     pub roles: Vec<String>,
     /// By role: only on records inside one of these limits (`own`, or one of the app's).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub limited: BTreeMap<String, Vec<String>>,
+    /// The organization roles that have it. Floor gives it to them when the release goes live.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub org_roles: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

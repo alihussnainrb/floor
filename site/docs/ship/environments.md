@@ -75,6 +75,8 @@ git push origin staging
 
 The run's log starts with `Signed in as acme/access-control, deploying to sac-staging`. From your machine, `floor deploy --env staging` does the same with your own sign-in.
 
+From version 0.7 of the CLI (not released yet), the log also says what the release would change for people in production, before you merge it: `In production: guard would lose gates:open, 8 people`. See [`permissions.rs`](/docs/build/realtime-and-permissions#permissionsrs).
+
 In the console, the environment picker beside the project's name switches between production and each environment. An environment's pages carry a striped strip across the top, so you can tell them apart.
 
 ## Roll back
@@ -90,6 +92,7 @@ In the console, a deployment's page has **Roll back to `<commit>`** for the one 
 
 - **How it swaps.** A backend rolls back the same way it deploys: its migration step runs, it starts next to the current version, and the route switches once it answers its health path.
 - **Its variables.** It starts with the environment's variables as they are now.
+- **Who may do what.** It goes back to what that release's `permissions.rs` says. That includes [organization roles](/docs/services/sign-in#organizations-roles-and-permissions) when your code decides theirs; roles and people stay as they are.
 - **What's kept.** Floor keeps the files of each target's last 3 releases (and whatever serves), and the last 5 `.floor` files per project. Older than that, "serve again" says the files aren't kept: ship that release's `.floor` file again (CI keeps it as a run artifact for 14 days).
 - **The schema stays newer.** Migrations the database already has and the older version doesn't know are no error. So keep each release working on the next one's schema: add a column in one release, stop using the old one, drop it in a later one ([Database](/docs/build/database)).
 

@@ -648,8 +648,13 @@ fn tools(customer: bool, ui: &[UiTool]) -> Vec<ToolDefinition> {
         ),
         (
             "get_deployment",
-            "One deployment with its events and build log: why it failed, what it serves.",
+            "One deployment with its events and build log: why it failed, what it serves, and `permissions`: what its code gives each role and takes from it.",
             schema::<DeploymentParam>(),
+        ),
+        (
+            "list_roles",
+            "Who may do what in a project: its roles and how many hold each and, with organizations on, what each organization role may do, whether the app's code or the console says so, and the routes that check it.",
+            schema::<ProjectParam>(),
         ),
         (
             "get_functions",
@@ -778,6 +783,7 @@ pub fn label(name: &str, a: &Map<String, Value>) -> String {
             "Looked at deployment {}",
             short(str_arg(a, "id").unwrap_or("?"), 12)
         ),
+        "list_roles" => format!("Looked at {}'s roles", project.unwrap_or("?")),
         "get_functions" => format!("Looked at {}'s functions", project.unwrap_or("?")),
         "search_logs" => {
             let minutes = a.get("minutes").and_then(Value::as_u64).unwrap_or(60);
@@ -881,6 +887,7 @@ fn act_label(a: &Map<String, Value>) -> String {
 enum Read {
     Get(String),
     Functions(FunctionsParam),
+    Roles(ProjectParam),
     Answer(String, bool),
 }
 
@@ -908,6 +915,7 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
                 ),
             });
         }
+        "list_roles" => return Ok(Read::Roles(args(a)?)),
         "get_functions" => return Ok(Read::Functions(args(a)?)),
         "whoami" => "/v1/auth/me".into(),
         "list_projects" => "/v1/projects".into(),
@@ -1695,6 +1703,36 @@ impl Assistant {
                                 (a.text, a.ok)
                             }
                             Err(e) => (e, false),
+                        }
+                    }
+                    Ok(Read::Roles(p)) => {
+                        let mut read = Vec::new();
+                        let mut failed = None;
+                        for path in crate::roles_paths(&p.project) {
+                            match crate::send(
+                                &self.api,
+                                headers,
+                                AGENT,
+                                None,
+                                Method::GET,
+                                &path,
+                                None,
+                            )
+                            .await
+                            {
+                                Ok(reply) => read.push(reply),
+                                Err(e) => {
+                                    failed = Some(e);
+                                    break;
+                                }
+                            }
+                        }
+                        match failed {
+                            Some(e) => (e, false),
+                            None => {
+                                let a = crate::roles_answer(&read, MAX_RESULT);
+                                (a.text, a.ok)
+                            }
                         }
                     }
                     Err(why) => (why, false),
