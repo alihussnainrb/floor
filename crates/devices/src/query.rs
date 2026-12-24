@@ -299,7 +299,7 @@ pub async fn run(db: &PgPool, slug: &str, q: TelemetryQuery) -> Result<Telemetry
             let vs_usual = usual_total.get(&k).and_then(|(sum, n)| {
                 let base = sum / f64::from(*n);
                 let mean = points.iter().map(|p| p.1).sum::<f64>() / points.len().max(1) as f64;
-                (base.abs() > f64::EPSILON && !points.is_empty()).then(|| mean / base - 1.0)
+                (base.abs() > f64::EPSILON && !points.is_empty()).then_some(mean / base - 1.0)
             });
             TelemetryGroup {
                 now: nows.get(&k).cloned().unwrap_or(GroupNow {
