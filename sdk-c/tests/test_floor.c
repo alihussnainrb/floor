@@ -42,16 +42,32 @@ typedef struct {
     /* MQTT calls, as text. */
     char events[MAX_EVENTS][1600];
     int n_events;
-    int fail_connect;
+    int fail_connect, fail_publish;
+    /* mqtt_send: the last id given out, and up to which the broker has acknowledged. */
+    int sent_id, acked_id, gave_up;
+    /* Called with every publish that goes out. */
+    void (*on_publish)(const char *topic, const char *payload, size_t len);
 } fake_t;
 
 static fake_t net;
-static int64_t clock_now = 1794476500;
+static int64_t clock_now = 1794476500, clock_ms, uptime;
 
 static int64_t now_fn(void *user)
 {
     (void)user;
     return clock_now;
+}
+
+static int64_t now_ms_fn(void *user)
+{
+    (void)user;
+    return clock_ms;
+}
+
+static int64_t uptime_fn(void *user)
+{
+    (void)user;
+    return uptime;
 }
 
 static void event(const char *fmt, const char *a, const char *b, const char *c)
@@ -96,8 +112,25 @@ static int mqtt_publish(void *ctx, const char *topic, const void *payload, size_
     (void)ctx;
     snprintf(body, sizeof body, "%.*s", (int)len, (const char *)payload);
     snprintf(flags, sizeof flags, "%d%d", qos, retain);
+    if (net.fail_publish)
+        return -1;
     event("pub %s %s %s", topic, flags, body);
+    if (net.on_publish)
+        net.on_publish(topic, (const char *)payload, len);
     return 0;
+}
+
+static int mqtt_send(void *ctx, const char *topic, const void *payload, size_t len)
+{
+    if (mqtt_publish(ctx, topic, payload, len, 1, 0) != 0)
+        return -1;
+    return ++net.sent_id;
+}
+
+static int mqtt_acked(void *ctx, int id)
+{
+    (void)ctx;
+    return net.gave_up ? -1 : id <= net.acked_id;
 }
 
 static void mqtt_disconnect(void *ctx)
@@ -415,8 +448,13 @@ static void test_claim(void)
     CHECK(floor_json_find(pk.start, pk.len, "y", &v) == 1 &&
           b64url_decode(v.start, v.len, got, sizeof got) == 32 && memcmp(got, xy + 32, 32) == 0);
 
-    answer(200, "{\"device_id\":\"0192-dev\",\"status\":\"pending\",\"key_fingerprint\":\"3B\"}");
+    CHECK_STR(dev.org, ""); /* "org" missing (an older floord) */
+    answer(200, "{\"device_id\":\"0192-dev\",\"status\":\"active\",\"key_fingerprint\":\"3B\",\"org\":\"acme\"}");
+    CHECK(floor_claim(&dev) == FLOOR_OK);
+    CHECK_STR(dev.org, "acme");
+    answer(200, "{\"device_id\":\"0192-dev\",\"status\":\"pending\",\"key_fingerprint\":\"3B\",\"org\":null}");
     CHECK(floor_claim(&dev) == FLOOR_OK && dev.status == FLOOR_PENDING);
+    CHECK_STR(dev.org, "");
     answer(403, "{\"error\":{\"code\":\"forbidden\",\"message\":\"rejected\"}}");
     CHECK(floor_claim(&dev) == FLOOR_ERR_REFUSED);
     answer(409, "{\"error\":{\"code\":\"conflict\",\"message\":\"different key\"}}");
@@ -595,6 +633,562 @@ static void test_buffers(void)
     CHECK(floor_ack_command(&dev, "id", long_cmd) == FLOOR_OK);
 }
 
+static int rings;
+static floor_connect_ring_t last_ring;
+static void on_ring(floor_device_t *d, const floor_connect_ring_t *r, void *u)
+{
+    (void)d;
+    (void)u;
+    rings++;
+    last_ring = *r;
+}
+
+static void test_time_and_origin(void)
+{
+    int64_t ms = 0;
+    CHECK(floor_parse_time("2026-12-18T07:36:00Z", &ms) == 0 && ms == 1797579360000);
+    CHECK(floor_parse_time("2026-12-18T07:36:00.123456Z", &ms) == 0 && ms == 1797579360123);
+    CHECK(floor_parse_time("2026-12-18T12:36:00.5+05:00", &ms) == 0 && ms == 1797579360500);
+    CHECK(floor_parse_time("2024-02-29 23:59:59-01:30", &ms) == 0 && ms == 1709256599000);
+    CHECK(floor_parse_time("1970-01-01T00:00:00Z", &ms) == 0 && ms == 0);
+    CHECK(floor_parse_time("", &ms) != 0);
+    CHECK(floor_parse_time("2026-12-18", &ms) != 0);
+    CHECK(floor_parse_time("2026-12-18T07:36:00", &ms) != 0);
+    CHECK(floor_parse_time("2026-12-18T07:36:00+05", &ms) != 0);
+    CHECK(floor_parse_time("2026-13-18T07:36:00Z", &ms) != 0);
+    CHECK(floor_parse_time("2026-12-18T07:36:00Zx", &ms) != 0);
+
+    CHECK(floor_same_origin("https://floor.test/v1/connect/agent", "https://floor.test"));
+    CHECK(floor_same_origin("wss://Floor.test:443/v1", "https://floor.test/"));
+    CHECK(floor_same_origin("http://[::1]:8080/x", "http://[::1]:8080"));
+    CHECK(!floor_same_origin("http://floor.test/v1", "https://floor.test"));
+    CHECK(!floor_same_origin("https://floor.test:8443/v1", "https://floor.test"));
+    CHECK(!floor_same_origin("https://floor.test.evil.test/v1", "https://floor.test"));
+    CHECK(!floor_same_origin("https://floor.test@evil.test/v1", "https://floor.test"));
+    CHECK(!floor_same_origin("https://evil.test/https://floor.test", "https://floor.test"));
+    CHECK(!floor_same_origin("floor.test/v1", "https://floor.test"));
+    CHECK(!floor_same_origin("https://", "https://"));
+    CHECK(!floor_same_origin("", "https://floor.test"));
+}
+
+static void test_outbox(void)
+{
+    floor_options_t o = options();
+    static char box[256];
+    floor_outbox_stats_t st;
+    const char *e;
+    int i;
+    memset(box, 0xa5, sizeof box); /* what RTC memory holds after power-on */
+    reset_net();
+    floor_init(&dev, &o);
+    CHECK(floor_outbox_init(&dev, box, 70) == FLOOR_ERR_ARG);
+    CHECK(floor_outbox_init(&dev, box, sizeof box) == FLOOR_OK);
+    CHECK(floor_outbox_stats(&dev).queued == 0);
+
+    /* Offline: kept, stamped with ts in ms; its own ts kept as it is. */
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":1}") == FLOOR_OK);
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":2,\"ts\":1794476400}") == FLOOR_OK);
+    CHECK(floor_publish_telemetry(&dev, " {} ") == FLOOR_OK);
+    /* Only whole objects: anything else would spoil the batch it's in. */
+    CHECK(floor_publish_telemetry(&dev, "[1]") == FLOOR_ERR_ARG);
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":nan}") == FLOOR_ERR_ARG);
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":1},{\"t\":2}") == FLOOR_ERR_ARG);
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":1") == FLOOR_ERR_ARG);
+    CHECK(floor_publish_telemetry(&dev, "") == FLOOR_ERR_ARG);
+    st = floor_outbox_stats(&dev);
+    CHECK(st.queued == 3 && st.dropped_full == 0);
+
+    /* Full: the oldest goes. */
+    clock_now += 1;
+    for (i = 0; i < 6; i++)
+        CHECK(floor_publish_telemetry(&dev, "{\"pad\":\"xxxxxxxxxxxxxxxxxxxx\"}") == FLOOR_OK);
+    st = floor_outbox_stats(&dev);
+    CHECK(st.queued + st.dropped_full == 9 && st.dropped_full > 0);
+    CHECK(st.queued_bytes <= sizeof box - 1);
+
+    /* Connected: a few readings go at once, as one message. */
+    answer(200, TOKEN_OK);
+    CHECK(floor_connect(&dev) == FLOOR_OK);
+    net.n_events = 0;
+    CHECK(floor_tick(&dev) == FLOOR_OK);
+    e = find_event("pub sl/SL-GW-0142/telemetry/batch 10 [");
+    CHECK(e != NULL);
+    CHECK(e && e[strlen(e) - 1] == ']');
+    st = floor_outbox_stats(&dev);
+    CHECK(st.queued == 0 && st.sent > 0);
+
+    /* Online: out at once, acknowledged (QoS 1), stamped, on its own. */
+    net.n_events = 0;
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":3}") == FLOOR_OK);
+    e = find_event("pub sl/SL-GW-0142/telemetry 10 ");
+    CHECK(e && strstr(e, " {\"t\":3,\"ts\":") != NULL);
+    CHECK(floor_outbox_stats(&dev).queued == 0);
+
+    /* Not acknowledged: it stays, and goes again. */
+    net.fail_publish = 1;
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":5}") == FLOOR_OK);
+    CHECK(floor_outbox_stats(&dev).queued == 1);
+    net.fail_publish = 0;
+    net.n_events = 0;
+    CHECK(floor_tick(&dev) == FLOOR_OK);
+    CHECK(find_event("pub sl/SL-GW-0142/telemetry 10 {\"t\":5,") != NULL);
+    CHECK(floor_outbox_stats(&dev).queued == 0);
+
+    /* Readings older than FLOOR_OUTBOX_MAX_AGE are dropped, not sent, whatever they carry as
+     * their time. */
+    dev.connected = 0;
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":4,\"ts\":1000}") == FLOOR_OK);
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":4,\"ts\":\"2020-01-01T00:00:00Z\"}") == FLOOR_OK);
+    dev.connected = 1;
+    net.n_events = 0;
+    CHECK(floor_outbox_flush(&dev, 4) == 0);
+    CHECK(floor_outbox_stats(&dev).dropped_old == 2);
+    CHECK(find_event("pub ") == NULL);
+
+    /* More than a message holds, or the outbox, is refused rather than kept forever. */
+    {
+        static char big[FLOOR_BATCH_BYTES + 100];
+        static char large[2 * FLOOR_BATCH_BYTES];
+        memset(big, 'x', sizeof big - 1);
+        memcpy(big, "{\"b\":\"", 6);
+        memcpy(big + sizeof big - 3, "\"}", 2);
+        CHECK(floor_publish_telemetry(&dev, big) == FLOOR_ERR_TOO_BIG);
+        CHECK(floor_outbox_init(&dev, large, sizeof large) == FLOOR_OK);
+        CHECK(floor_publish_telemetry(&dev, big) == FLOOR_ERR_TOO_BIG);
+        CHECK(floor_outbox_stats(&dev).queued == 0);
+    }
+}
+
+/* The stamps of the readings in the last publish. */
+static int stamps(const char *payload, int64_t *out, int max)
+{
+    int n = 0;
+    while ((payload = strstr(payload, "\"ts\":")) != NULL && n < max) {
+        payload += 5;
+        out[n++] = strtoll(payload, NULL, 10);
+    }
+    return n;
+}
+
+static void test_stamps(void)
+{
+    floor_options_t o = options();
+    static char box[1024];
+    int64_t ts[8];
+    const char *e;
+    int i;
+    /* Whole seconds only: readings of the same second still get times of their own. Floor
+     * keeps one point per field and time. */
+    reset_net();
+    floor_init(&dev, &o);
+    memset(box, 0, sizeof box);
+    floor_outbox_init(&dev, box, sizeof box);
+    for (i = 0; i < 4; i++)
+        floor_publish_telemetry(&dev, "{\"t\":1}");
+    answer(200, TOKEN_OK);
+    floor_connect(&dev);
+    floor_tick(&dev);
+    e = find_event("pub sl/SL-GW-0142/telemetry/batch 10 ");
+    CHECK(e && stamps(e, ts, 8) == 4);
+    for (i = 0; i < 4; i++)
+        CHECK(ts[i] == clock_now * 1000 + i);
+
+    /* No clock yet, but the time since power-on is known: the readings get their real time
+     * once there is one. */
+    o.now_ms = now_ms_fn;
+    o.uptime_ms = uptime_fn;
+    clock_ms = 5000;
+    uptime = 5000;
+    reset_net();
+    floor_init(&dev, &o);
+    memset(box, 0, sizeof box);
+    floor_outbox_init(&dev, box, sizeof box);
+    floor_publish_telemetry(&dev, "{\"t\":1}");
+    uptime = 65000;
+    clock_ms = 65000;
+    floor_publish_telemetry(&dev, "{}");
+    /* SNTP: it's been 100 s since power-on. */
+    uptime = 100000;
+    clock_ms = clock_now * 1000;
+    floor_publish_telemetry(&dev, "{\"t\":3}");
+    answer(200, TOKEN_OK);
+    floor_connect(&dev);
+    floor_tick(&dev);
+    e = find_event("pub sl/SL-GW-0142/telemetry/batch 10 ");
+    CHECK(e && stamps(e, ts, 8) == 3);
+    CHECK(ts[0] == clock_ms - 95000 && ts[1] == clock_ms - 35000 && ts[2] == clock_ms);
+
+    /* It reset before the clock was set: the time since power-on starts over. What it took
+     * before counts as just before this start, in the same order and distance. */
+    floor_disconnect(&dev);
+    clock_ms = uptime = 40000;
+    floor_publish_telemetry(&dev, "{\"t\":4}");
+    clock_ms = uptime = 50000;
+    floor_publish_telemetry(&dev, "{\"t\":5}");
+    reset_net();
+    clock_ms = uptime = 200;
+    floor_init(&dev, &o);
+    CHECK(floor_outbox_init(&dev, box, sizeof box) == FLOOR_OK);
+    CHECK(floor_outbox_stats(&dev).queued == 2);
+    clock_ms = uptime = 1200;
+    floor_publish_telemetry(&dev, "{\"t\":6}");
+    uptime = 20200;
+    clock_ms = clock_now * 1000;
+    answer(200, TOKEN_OK);
+    floor_connect(&dev);
+    floor_tick(&dev);
+    e = find_event("pub sl/SL-GW-0142/telemetry/batch 10 ");
+    CHECK(e && stamps(e, ts, 8) == 3);
+    CHECK(ts[0] == clock_ms - 30000 && ts[1] == clock_ms - 20000 && ts[2] == clock_ms - 19000);
+    CHECK(e && strstr(e, "\"t\":4") < strstr(e, "\"t\":5"));
+}
+
+static char kept[1024], at_reset[1024];
+static void keep_memory(const char *topic, const char *payload, size_t len)
+{
+    (void)topic;
+    (void)payload;
+    (void)len;
+    memcpy(at_reset, kept, sizeof kept);
+}
+
+static void test_reset(void)
+{
+    floor_options_t o = options();
+    size_t i;
+    reset_net();
+    floor_init(&dev, &o);
+    memset(kept, 0, sizeof kept);
+    floor_outbox_init(&dev, kept, sizeof kept);
+    for (i = 0; i < 5; i++)
+        floor_publish_telemetry(&dev, "{\"t\":1}");
+
+    /* The memory survives a reset, and so do the readings. */
+    floor_init(&dev, &o);
+    CHECK(floor_outbox_init(&dev, kept, sizeof kept) == FLOOR_OK);
+    CHECK(floor_outbox_stats(&dev).queued == 5);
+
+    /* Also one in the middle of a publish. */
+    dev.batch_bytes = 70; /* two or three readings in a message */
+    net.on_publish = keep_memory;
+    answer(200, TOKEN_OK);
+    floor_connect(&dev);
+    floor_outbox_flush(&dev, 1);
+    CHECK(floor_outbox_stats(&dev).queued == 3);
+    net.on_publish = NULL;
+    memcpy(kept, at_reset, sizeof kept);
+    floor_init(&dev, &o);
+    CHECK(floor_outbox_init(&dev, kept, sizeof kept) == FLOOR_OK);
+    CHECK(floor_outbox_stats(&dev).queued == 5);
+    net.n_events = 0;
+    dev.connected = 1;
+    CHECK(floor_outbox_flush(&dev, 1) == 1);
+    CHECK(floor_outbox_stats(&dev).queued == 0);
+
+    /* Memory that isn't whole, wherever it went wrong, starts empty and never reads outside. */
+    for (i = 0; i < 5; i++)
+        floor_publish_telemetry(&dev, "{\"t\":1}"); /* sent at once */
+    dev.connected = 0;
+    for (i = 0; i < 5; i++)
+        floor_publish_telemetry(&dev, "{\"t\":1}");
+    memcpy(at_reset, kept, sizeof kept);
+    for (i = 0; i < 160; i++) {
+        size_t n;
+        memcpy(kept, at_reset, sizeof kept);
+        kept[i] ^= 0x41;
+        floor_init(&dev, &o);
+        CHECK(floor_outbox_init(&dev, kept, sizeof kept) == FLOOR_OK);
+        n = floor_outbox_stats(&dev).queued;
+        CHECK(n == 0 || n == 5); /* a digit or a letter changed: still readings */
+        CHECK(i >= 16 || n == 0);
+        CHECK(floor_publish_telemetry(&dev, "{\"t\":1}") == FLOOR_OK);
+        CHECK(floor_outbox_stats(&dev).queued == n + 1);
+    }
+}
+
+static void test_in_flight(void)
+{
+    floor_options_t o = options();
+    static char box[512];
+    floor_outbox_stats_t st;
+    int i, id;
+    size_t was;
+    o.transport.mqtt_send = mqtt_send;
+    CHECK(floor_init(&dev, &o) == FLOOR_ERR_ARG); /* both or neither */
+    o.transport.mqtt_acked = mqtt_acked;
+    reset_net();
+    CHECK(floor_init(&dev, &o) == FLOOR_OK);
+    memset(box, 0, sizeof box);
+    floor_outbox_init(&dev, box, sizeof box);
+    answer(200, TOKEN_OK);
+    floor_connect(&dev);
+
+    /* Sent, and still in the outbox until it's acknowledged. The next ones wait. */
+    floor_publish_telemetry(&dev, "{\"t\":1}");
+    CHECK(net.sent_id == 1);
+    floor_publish_telemetry(&dev, "{\"t\":2}");
+    floor_publish_telemetry(&dev, "{\"t\":3}");
+    floor_tick(&dev);
+    CHECK(net.sent_id == 1);
+    CHECK(floor_outbox_stats(&dev).queued == 3 && floor_outbox_stats(&dev).sent == 0);
+    net.acked_id = 1;
+    floor_tick(&dev);
+    CHECK(net.sent_id == 2);
+    st = floor_outbox_stats(&dev);
+    CHECK(st.queued == 2 && st.sent == 1);
+    CHECK(find_event("pub sl/SL-GW-0142/telemetry/batch 10 [{\"t\":2,") != NULL);
+
+    /* Full: the oldest that isn't on its way goes. */
+    for (i = 0; i < 40; i++)
+        CHECK(floor_publish_telemetry(&dev, "{\"later\":true}") == FLOOR_OK);
+    CHECK(memcmp(box + 16, ",{\"t\":2,", 8) == 0);
+    st = floor_outbox_stats(&dev);
+    CHECK(st.dropped_full > 0 && st.queued + st.dropped_full == 42);
+
+    /* The connection drops: what was on its way goes again on the next one. */
+    was = dev.batch_bytes;
+    floor_connection_lost(&dev);
+    CHECK(dev.batch_bytes == was / 2);
+    net.n_events = 0;
+    floor_connect(&dev);
+    floor_tick(&dev);
+    CHECK(net.sent_id == 3);
+    CHECK(find_event("pub sl/SL-GW-0142/telemetry/batch 10 [{\"t\":2,") != NULL);
+
+    /* The client gave up on it: again, at once. */
+    net.gave_up = 1;
+    id = net.sent_id;
+    was = floor_outbox_stats(&dev).queued;
+    floor_outbox_flush(&dev, 1);
+    CHECK(net.sent_id == id + 1);
+    CHECK(floor_outbox_stats(&dev).queued == was);
+    net.gave_up = 0;
+    floor_tick(&dev);
+
+    /* Never acknowledged: after FLOOR_ACK_TIMEOUT it's a broken connection. */
+    clock_now += FLOOR_ACK_TIMEOUT - 1;
+    floor_tick(&dev);
+    CHECK(dev.connected);
+    clock_now += 3;
+    net.n_events = 0;
+    floor_tick(&dev);
+    CHECK(!dev.connected && find_event("disconnect") != NULL);
+    CHECK(floor_outbox_stats(&dev).queued == was);
+
+    /* A backlog waits a random 0-3 s after connecting. A clock set back doesn't hold it. */
+    for (i = 0; i < 25; i++)
+        floor_publish_telemetry(&dev, "{}");
+    dev.outbox_count = dev.outbox_count < 20 ? dev.outbox_count : 20;
+    floor_connect(&dev);
+    CHECK(dev.flush_after >= clock_now * 1000 && dev.flush_after <= clock_now * 1000 + 3000);
+}
+
+/* A long life: the network, the broker and the power fail at random, and every reading arrives
+ * or is counted as dropped. */
+
+#define LIFE 40000
+static unsigned char arrived[LIFE];
+static uint32_t dice = 12345;
+
+static uint32_t roll(uint32_t n)
+{
+    dice = dice * 1664525u + 1013904223u;
+    return (dice >> 8) % n;
+}
+
+static void arrive(const char *topic, const char *p, size_t len)
+{
+    const char *end = p + len;
+    int n = 0;
+    (void)topic;
+    CHECK(floor_json_skip(p, end, NULL) == end);
+    while ((p = memchr(p, 'n', (size_t)(end - p))) != NULL && p + 3 < end) {
+        if (p[1] == '"') {
+            arrived[atoi(p + 3)] = 1;
+            n++;
+        }
+        p++;
+    }
+    CHECK(n > 0 && n <= FLOOR_BATCH_MAX);
+}
+
+static void test_long_life(void)
+{
+    floor_options_t o = options();
+    static char box[3000];
+    char reading[96];
+    uint32_t dropped = 0, got = 0;
+    int i, step;
+    o.now_ms = now_ms_fn;
+    o.uptime_ms = uptime_fn;
+    o.transport.mqtt_send = mqtt_send;
+    o.transport.mqtt_acked = mqtt_acked;
+    clock_ms = clock_now * 1000;
+    memset(box, 0x5a, sizeof box);
+    reset_net();
+    net.on_publish = arrive;
+    floor_init(&dev, &o);
+    floor_outbox_init(&dev, box, sizeof box);
+    for (i = 0, step = 0; i < LIFE || floor_outbox_stats(&dev).queued; step++) {
+        CHECK(step < 10 * LIFE);
+        if (step >= 10 * LIFE)
+            break;
+        clock_ms += 20 + roll(200);
+        uptime = clock_ms - 1700000000000;
+        clock_now = clock_ms / 1000;
+        if (i < LIFE && roll(3)) {
+            int pad = (int)roll(30);
+            snprintf(reading, sizeof reading, "{\"n\":%d,\"p\":\"%.*s\"}", i++, pad,
+                     "------------------------------");
+            floor_publish_telemetry(&dev, reading);
+        }
+        net.fail_publish = roll(20) == 0;
+        if (roll(2))
+            net.acked_id = net.sent_id;
+        net.n_events = 0;
+        net.gave_up = roll(500) == 0;
+        if (dev.connected && roll(300) == 0)
+            floor_connection_lost(&dev);
+        if (roll(2000) == 0) {
+            /* The power went, and the outbox's memory outlived it. */
+            floor_outbox_stats_t st = floor_outbox_stats(&dev);
+            dropped += st.dropped_full + st.dropped_old;
+            floor_init(&dev, &o);
+            floor_outbox_init(&dev, box, sizeof box);
+            CHECK(floor_outbox_stats(&dev).queued == st.queued);
+        }
+        if (!dev.connected && roll(60) == 0) {
+            net.next = net.answers = 0;
+            answer(200, TOKEN_OK);
+            net.fail_connect = roll(3) == 0;
+            floor_connect(&dev);
+        }
+        net.next = net.answers = 0;
+        answer(200, TOKEN_OK);
+        floor_tick(&dev);
+    }
+    dropped += floor_outbox_stats(&dev).dropped_full + floor_outbox_stats(&dev).dropped_old;
+    for (i = 0; i < LIFE; i++)
+        got += arrived[i];
+    /* One can be sent and then dropped as the oldest, so a few count twice. */
+    CHECK(got + dropped >= LIFE);
+    CHECK(got > LIFE / 2 && got < LIFE);
+    fprintf(stderr, "long life: %u of %d readings arrived, %u dropped by a full outbox\n",
+            (unsigned)got, LIFE, (unsigned)dropped);
+    net.on_publish = NULL;
+}
+
+static void test_retry_and_renewal(void)
+{
+    floor_options_t o = options();
+    uint32_t d;
+    int i, differ = 0;
+    reset_net();
+    floor_init(&dev, &o);
+    /* Failed connects back off from about 1 s to 60 s, between half and all of it. */
+    net.fail_connect = 1;
+    for (i = 1; i <= 8; i++) {
+        uint32_t full = 1000u << (i - 1 > 6 ? 6 : i - 1);
+        if (full > 60000u)
+            full = 60000u;
+        /* After every third in a row it gets a new token: the broker may not want this one. */
+        if (i % 3 == 1)
+            answer(200, TOKEN_OK);
+        CHECK(floor_connect(&dev) == FLOOR_ERR_TRANSPORT);
+        CHECK(net.next == net.answers);
+        d = floor_retry_delay_ms(&dev);
+        CHECK(d >= full / 2 && d <= full);
+    }
+    /* The token renews 5-15 minutes before it ends. */
+    CHECK(dev.renew_at >= dev.token_expires_at - 900 && dev.renew_at <= dev.token_expires_at - 300);
+    /* A connection that was up a while and dropped: back within 5 s, at different times. */
+    net.fail_connect = 0;
+    for (i = 0; i < 20; i++) {
+        uint32_t last = i ? d : 0;
+        CHECK(floor_connect(&dev) == FLOOR_OK);
+        clock_now += 61;
+        floor_connection_lost(&dev);
+        d = floor_retry_delay_ms(&dev);
+        CHECK(d <= 5000);
+        if (i && d != last)
+            differ = 1;
+    }
+    CHECK(differ);
+    /* One that never lasts backs off all the same, or floord would ban the device. */
+    for (i = 1; i <= 8; i++) {
+        CHECK(floor_connect(&dev) == FLOOR_OK);
+        clock_now += 1;
+        floor_connection_lost(&dev);
+        d = floor_retry_delay_ms(&dev);
+    }
+    CHECK(d >= 30000 && d <= 65000);
+
+    /* A renewal that fails keeps the connection, and isn't tried on every tick. */
+    CHECK(floor_connect(&dev) == FLOOR_OK);
+    clock_now = dev.renew_at;
+    net.next = net.answers = 0;
+    CHECK(floor_tick(&dev) == FLOOR_ERR_TRANSPORT);
+    CHECK(dev.connected);
+    CHECK(floor_tick(&dev) == FLOOR_OK);
+    clock_now += 60;
+    CHECK(floor_tick(&dev) == FLOOR_ERR_TRANSPORT);
+    CHECK(dev.connected);
+
+    /* A 403 that isn't Floor's (a captive portal) doesn't make it forget its claim. */
+    floor_disconnect(&dev);
+    dev.token[0] = '\0';
+    answer(403, "<html>Please sign in to the Wi-Fi</html>");
+    CHECK(floor_connect(&dev) == FLOOR_ERR_HTTP);
+    CHECK(dev.status == FLOOR_ACTIVE);
+    answer(403, "{\"error\":{\"message\":\"device revoked\"}}");
+    CHECK(floor_connect(&dev) == FLOOR_ERR_REVOKED);
+    CHECK(dev.status == FLOOR_UNCLAIMED);
+}
+
+static void test_connect_ring(void)
+{
+    floor_options_t o = options();
+    const char *ring = "{\"session\":\"01a2\",\"ticket\":\"flx_abc\","
+                       "\"url\":\"https://floor.test/v1/connect/agent\",\"kind\":\"shell\","
+                       "\"cols\":120,\"rows\":32,\"expires_at\":\"2026-12-18T07:36:00Z\"}";
+    reset_net();
+    rings = 0;
+    /* Without on_connect_ring: no subscription, and a ring is just another message. */
+    floor_init(&dev, &o);
+    answer(200, TOKEN_OK);
+    floor_connect(&dev);
+    CHECK(find_event("sub sl/SL-GW-0142/connect/ring") == NULL);
+    o.on_connect_ring = on_ring;
+    reset_net();
+    floor_init(&dev, &o);
+    answer(200, TOKEN_OK);
+    floor_connect(&dev);
+    CHECK(find_event("sub sl/SL-GW-0142/connect/ring 1") != NULL);
+    CHECK(floor_handle_message(&dev, "sl/SL-GW-0142/connect/ring", (const uint8_t *)ring,
+                               strlen(ring)) == FLOOR_OK);
+    CHECK(rings == 1);
+    CHECK_STR(last_ring.session, "01a2");
+    CHECK_STR(last_ring.ticket, "flx_abc");
+    CHECK_STR(last_ring.url, "https://floor.test/v1/connect/agent");
+    CHECK(last_ring.cols == 120 && last_ring.rows == 32);
+    CHECK(floor_handle_message(&dev, "sl/SL-GW-0142/connect/ring", (const uint8_t *)"{}", 2) ==
+          FLOOR_ERR_PROTOCOL);
+    CHECK(rings == 1);
+    /* Not to another server, whoever sent it. */
+    {
+        const char *away = "{\"session\":\"01a2\",\"ticket\":\"flx_abc\","
+                           "\"url\":\"https://evil.test/v1/connect/agent\",\"kind\":\"shell\"}";
+        CHECK(floor_handle_message(&dev, "sl/SL-GW-0142/connect/ring", (const uint8_t *)away,
+                                   strlen(away)) == FLOOR_ERR_REFUSED);
+        CHECK(rings == 1);
+    }
+    /* Nor an old one: nobody is waiting on the other side any more. */
+    clock_now = 1797579361;
+    CHECK(floor_handle_message(&dev, "sl/SL-GW-0142/connect/ring", (const uint8_t *)ring,
+                               strlen(ring)) == FLOOR_OK);
+    CHECK(rings == 1);
+}
+
 int main(void)
 {
     char path[] = "/tmp/floor-test-key-XXXXXX";
@@ -626,6 +1220,14 @@ int main(void)
     test_token();
     test_connect_and_messages();
     test_buffers();
+    test_time_and_origin();
+    test_outbox();
+    test_stamps();
+    test_reset();
+    test_in_flight();
+    test_long_life();
+    test_retry_and_renewal();
+    test_connect_ring();
 
     floor_openssl_free(&key);
     printf("%d checks, %d failed\n", checks, failures);

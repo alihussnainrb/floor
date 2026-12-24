@@ -1,9 +1,9 @@
 ---
 title: "Device SDK for Rust"
-description: "Run Floor's device protocol on Linux devices and gateways: an async Rust crate for the claim, token renewal, MQTT, commands, settings and updates, and for gateways speaking for the devices behind them."
+description: "Run Floor's device protocol on Linux devices and gateways: an async Rust crate for the claim, token renewal, MQTT, readings that survive an outage, commands, settings and updates, and for gateways speaking for the devices behind them."
 ---
 
-The Rust SDK is the device side of Floor for Linux: gateways, single-board computers, edge boxes. You give it a key and a few settings. It claims the device, gets the one-hour token, connects to Floor's MQTT broker over TLS, renews the token before it ends and connects again after a drop. You get a stream of events: commands, settings and release offers. A **gateway** does the same for several devices at once, such as nodes behind a radio, each with its own identity in Floor.
+The Rust SDK is the device side of Floor for Linux: gateways, single-board computers, edge boxes. You give it a key and a few settings. It claims the device, gets the one-hour token, connects to Floor's MQTT broker over TLS, renews the token before it ends and connects again after a drop. Every reading waits in an outbox until Floor has stored it. You get a stream of events: commands, settings and release offers. A **gateway** does the same for several devices at once, such as nodes behind a radio, each with its own identity in Floor.
 
 It runs on tokio. It lives in Floor's repository under [`sdk-device-rs/`](https://github.com/alihussnainrb/floor/tree/main/sdk-device-rs) and isn't on crates.io yet. [Devices and MQTT](/docs/services/devices-and-mqtt) explains the protocol it speaks.
 
@@ -21,7 +21,7 @@ The crate is called `usefloor-device`; in code it's `floor_device`.
 ## 2. Claim and connect
 
 ```rust
-use floor_device::{Config, Device, DeviceKey, Event};
+use floor_device::{Config, Device, DeviceKey, Event, Outbox};
 use serde_json::json;
 
 #[tokio::main]
@@ -30,10 +30,12 @@ async fn main() -> floor_device::Result<()> {
     let (key, _) = DeviceKey::load_or_create("/var/lib/floor/device.key")?;
 
     let device = Device::new(
-        Config::new("https://app.usefloor.dev", "sl", "SL-GW-0142")
+        // Your project's address: copy it from the console.
+        Config::new("https://sl.floor.example", "sl", "SL-GW-0142")
             .claim_code("K4M7-77Q2-X9AB")      // from the label; leave it out to wait for approval
             .kind("sl-gateway")
-            .firmware_version("3.0.11"),
+            .firmware_version("3.0.11")
+            .outbox(Outbox::new().spool("/var/lib/floor/outbox")),   // readings survive a power cut
         key,
     )?;
 
@@ -58,24 +60,44 @@ async fn main() -> floor_device::Result<()> {
 ```
 
 - **`connect_when_approved`** asks for a token every two minutes while the device waits for an operator (`Config::approval_retry` changes that). `connect` returns `Error::Pending` instead.
-- **The connection** subscribes to `cmd`, `config` and `ota`. It gets a new token 5 minutes before the old one ends and reconnects with it. After a drop it reconnects with a backoff of 1 to 60 seconds. `Event::Connected` and `Event::Disconnected` tell you when.
+- **The connection** subscribes to `cmd`, `config` and `ota`. It gets a new token 5 to 15 minutes before the old one ends and reconnects with it. After a drop it reconnects within 5 seconds, then with a backoff of 1 to 60 seconds, all at random moments so a fleet doesn't come back at once. `Event::Connected` and `Event::Disconnected` tell you when.
 - **`Event::Revoked`** means an operator revoked the device. The connection stops; the device needs a new key and a new claim (a factory reset).
-- **The MQTT address** comes from the URL: `mqtts://<host>:8883` for `https`, `mqtt://<host>:1883` for `http`. Set it with `Config::mqtt` when the broker is elsewhere. TLS checks the broker's certificate against the public web roots.
+- **The MQTT address** comes from the URL: `mqtts://<host>:8883` for `https`, `mqtt://<host>:1883` for `http`. Set it with `Config::mqtt` when the broker is elsewhere, or to `wss://<host>/mqtt` (MQTT over WebSocket) where the network only lets HTTPS out. TLS checks the broker's certificate against the public web roots.
 - **The key file** is the same format `floor devices simulate` keeps. To keep the key in a TPM or secure element instead, use `DeviceKey::from_bytes` and `to_bytes`.
 
 ## 3. Publish
 
 ```rust
+// Kept until Floor has stored it, online or not:
 conn.telemetry(&json!({ "temp_c": 21.5, "lamps_on": 4 })).await?;
-conn.health(&json!({ "uptime_s": 86400, "rssi": -71 })).await?;
+conn.publisher().event(&json!({ "id": "door-831", "door": "forced" })).await?;
 
-// Anything else under the device's own topics:
+// For right now only:
+conn.health(&json!({ "uptime_s": 86400, "rssi_dbm": -71 })).await?;
 conn.publish("app/display", b"hello".to_vec(), floor_device::QoS::AtLeastOnce, false).await?;
 ```
 
-Nothing is queued. While the connection is down, publishing fails with `Error::NotConnected`; check `conn.is_connected()` first, or keep readings yourself if they must survive an outage.
-
 `conn.publisher()` is a cheap handle you can clone into other tasks to publish from them while one task reads events.
+
+### Readings survive an outage
+
+**`telemetry` stamps each reading** with the time it was taken (`ts`) and puts it in the outbox. Online it leaves at once. It stays in the outbox until Floor has stored it, because a connection that just died can look alive for a minute. After an outage the backlog goes in batches of up to 500, and Floor files each reading at its own time.
+
+```rust
+Outbox::new()
+    .capacity(200_000)                        // default 50,000 readings
+    .max_bytes(64 * 1024 * 1024)              // default 8 MiB
+    .spool("/var/lib/floor/outbox")           // also in a file; one for each device
+```
+
+- **Full,** the outbox drops the oldest reading first. It drops readings over 6 days old too, because Floor files a reading at its own time only up to 7 days back.
+- **`spool`** keeps it in a file, so readings survive a restart. New readings are added to the file every 5 seconds while they wait, the most a power cut can lose. Nothing is written while the device keeps up, so an SD card lasts.
+- **`conn.publisher().outbox()`** says how many readings wait, were sent and were dropped. Put the numbers in `health` to see them in the console.
+- **Events,** command answers, reported settings and update progress wait in the outbox too, ahead of the readings. An event can arrive twice when a connection breaks at the wrong moment, so give it an `id` if that matters. A reading sent twice is stored once.
+- **`telemetry_batch`** takes readings the device collected itself, such as a sensor's buffer. Give each its own `ts`.
+- **A clock that's set late** is fine: readings taken before it was right move to their correct time.
+
+`health` and `publish` aren't kept. While the connection is down they fail with `Error::NotConnected`. `Config::no_outbox` does the same for telemetry.
 
 ## 4. Commands, settings and updates
 
@@ -88,16 +110,30 @@ use floor_device::{OtaState, VerifyingKey};
 
 Event::Ota(Some(offer)) => {
     offer.report(OtaState::Downloading(Some(0))).await?;
-    let image = offer.download().await?;            // checks the size and SHA-256
-    offer.verify(&image, &RELEASE_KEY)?;            // the signing key built into your firmware
+    let image = std::path::Path::new("/var/lib/floor/update.img");
+    let digest = offer.download_file(image, |_done, _size| {}).await?;   // checks the size and SHA-256
+    offer.verify_digest(&digest, &RELEASE_KEY)?;    // the signing key built into your firmware
     offer.report(OtaState::Installing).await?;
-    install_to_spare_partition(&image)?;
+    install_to_spare_partition(image)?;
     // After the new image boots:
     offer.report(OtaState::Installed(offer.version.clone())).await?;
 }
 ```
 
-`download` reads the whole file into memory. For big images, stream `offer.url` to disk yourself and call `verify` on what you wrote. Report `OtaState::Failed` or `OtaState::RolledBack` when it doesn't take. [Releases](https://github.com/alihussnainrb/floor/blob/main/docs/releases.md) has the rollout side.
+`download_file` streams the image to disk and goes on where it stopped after a broken link, a restart or a power cut. `download_to` streams into anything you can write to, such as a partition, and `download` keeps a small file in memory. Report `OtaState::Failed` or `OtaState::RolledBack` when it doesn't take. [Releases](https://github.com/alihussnainrb/floor/blob/main/docs/releases.md) has the rollout side.
+
+## A shell from Floor
+
+With the crate's `connect` feature, a person on your team can open a shell on the device from Floor: **Connect** on the device's page, or `floor connect sl/SL-GW-0142`. The device dials out, so it needs no open port. It's off unless the device asks for it:
+
+```rust
+use floor_device::ConnectPolicy;
+
+Config::new("https://sl.floor.example", "sl", "SL-GW-0142")
+    .connect(ConnectPolicy::shell("/usr/sbin/runuser").args(["-l", "floor"]).max_sessions(2))
+```
+
+The shell runs as the user you choose and gets a clean environment, so secrets in your program's variables don't reach it. `Event::Connect` tells you when a session starts, ends or is refused.
 
 ## Gateways
 
@@ -109,7 +145,7 @@ use serde_json::json;
 
 let mut gw = Gateway::new("/var/lib/floor/keys");    // one key file per device, made on first add
 for node in ["SL-SW-0001", "SL-SW-0002"] {
-    gw.add(Config::new("https://app.usefloor.dev", "sl", node).kind("sl-switch")).await?;
+    gw.add(Config::new("https://sl.floor.example", "sl", node).kind("sl-switch")).await?;
 }
 
 // Publish as one of them:
@@ -141,12 +177,13 @@ A device added without a claim code waits for approval, sending `Event::Waiting`
 | `Refused(reason)` | The project rejected this key or certificate (claim 403) |
 | `Conflict(reason)` | The hardware ID is registered with another key (claim 409) |
 | `Unauthorized` | The assertion was refused: check the clock and the URL |
-| `NotConnected` | Publishing while the connection is down |
+| `NotConnected` | `health` or `publish` while the connection is down |
+| `Reading(reason)` | A reading that isn't a JSON object, or is over 64 KiB |
 | `Api { status, code, message }` | Any other answer from Floor |
 
-The URL must be Floor's public URL, the one it knows itself by, because the device signs its token request for `<url>/v1/devices/token`. The device's clock must be within a minute of Floor's.
+The URL must be your project's address (copy it from the project's settings in the console; `sl.floor.example` stands for it here), or the public URL of a Floor you run yourself. The device signs its token request for `<url>/v1/devices/token`, so an IP address or another name is refused. The device's clock must be within a minute of Floor's.
 
-MQTT over WebSocket isn't supported yet: use the broker's TCP port.
+If that Floor's certificate comes from a CA of your own, give the CA to the device: `Config::root_certificate(pem)`.
 
 ## Examples and tests
 
@@ -157,8 +194,9 @@ FLOOR_PROJECT=sl FLOOR_HARDWARE_ID=SL-GW-0901 FLOOR_CLAIM_CODE=K4M7-77Q2-X9AB \
 
 - **`sensor`** is one device. It publishes telemetry and health, answers `relay.set` and `ping`, applies `telemetry_interval_s`, and acts out updates.
 - **`gateway`** speaks for the devices in `FLOOR_NODES` (comma-separated).
+- **`fleet`** is a thousand devices at once. Stop your Floor or cut the network while it runs; at the end it counts what Floor has against what the devices made.
 
-Both default to a Floor on your machine (`FLOOR_URL`, `http://127.0.0.1:8080`).
+They default to a Floor on your machine (`FLOOR_URL`, `http://127.0.0.1:8080`).
 
 The end-to-end tests run against a Floor with an operator token. They claim, get a token, publish, take commands and settings, and for a gateway approve and revoke its devices:
 

@@ -52,6 +52,8 @@ struct DeviceRow {
     type_version: Option<i32>,
     org_id: Option<Uuid>,
     org: Option<String>,
+    address: Option<String>,
+    mqtt_host: Option<String>,
 }
 
 impl From<DeviceRow> for Device {
@@ -84,6 +86,8 @@ impl From<DeviceRow> for Device {
             type_version: r.type_version,
             org_id: r.org_id,
             org: r.org,
+            address: r.address,
+            mqtt_host: r.mqtt_host,
         }
     }
 }
@@ -95,7 +99,8 @@ macro_rules! select_devices {
                     d.labels, d.claim_code_hint, d.claim_code_id IS NOT NULL AS claim_code_registered,
                     d.firmware_version, d.claimed_at, d.approved_at, d.approved_by, d.last_token_at,
                     d.token_count, d.online, d.connected_at, d.last_seen_at, d.client_ip,
-                    d.health, d.health_at, d.type_version, d.org_id, o.slug AS org
+                    d.health, d.health_at, d.type_version, d.org_id, o.slug AS org,
+                    d.address, d.mqtt_host
              FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
              LEFT JOIN auth.orgs o ON o.id = d.org_id ",
             $tail

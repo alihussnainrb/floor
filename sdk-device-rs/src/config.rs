@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use crate::outbox::Outbox;
 use crate::{Error, Result};
 
 /// Who the device is and where Floor is.
@@ -11,16 +12,22 @@ pub struct Config {
     pub(crate) hardware_id: String,
     pub(crate) claim_code: Option<String>,
     pub(crate) certificate_chain: Option<String>,
+    pub(crate) root_certificates: Vec<String>,
     pub(crate) kind: Option<String>,
     pub(crate) firmware_version: Option<String>,
     pub(crate) subscribe: Vec<String>,
     pub(crate) keep_alive: Duration,
     pub(crate) approval_retry: Duration,
+    pub(crate) outbox: Option<Outbox>,
+    pub(crate) reconnect_spread: Duration,
+    #[cfg(feature = "connect")]
+    pub(crate) connect: Option<crate::connect::ConnectPolicy>,
 }
 
 impl Config {
-    /// `url` is Floor's public URL (`https://usefloor.dev`): the device signs its assertions for
-    /// `<url>/v1/devices/token`, so it must be the URL Floor knows itself by.
+    /// `url` is the project's address (`https://sl.floor.example`), or the public URL of a Floor you
+    /// run yourself. The device signs its assertions for `<url>/v1/devices/token`, so an address
+    /// Floor doesn't know (an IP, a second name) is refused.
     pub fn new(
         url: impl Into<String>,
         project: impl Into<String>,
@@ -33,15 +40,21 @@ impl Config {
             hardware_id: hardware_id.into(),
             claim_code: None,
             certificate_chain: None,
+            root_certificates: Vec::new(),
             kind: None,
             firmware_version: None,
             subscribe: Vec::new(),
             keep_alive: Duration::from_secs(30),
             approval_retry: Duration::from_secs(120),
+            outbox: Some(Outbox::default()),
+            reconnect_spread: Duration::from_secs(5),
+            #[cfg(feature = "connect")]
+            connect: None,
         }
     }
 
-    /// The broker: `mqtts://host:8883` or `mqtt://host:1883`. By default it follows `url`:
+    /// The broker: `mqtts://host:8883`, `mqtt://host:1883`, or MQTT over WebSocket,
+    /// `wss://host/mqtt` (for networks that only let HTTPS out). By default it follows `url`:
     /// MQTT over TLS on port 8883 for https, plain MQTT on 1883 for http (a Floor on your
     /// machine).
     pub fn mqtt(mut self, url: impl Into<String>) -> Self {
@@ -60,6 +73,13 @@ impl Config {
     /// its common name), for enrollment groups that trust the factory's CA.
     pub fn certificate_chain(mut self, pem: impl Into<String>) -> Self {
         self.certificate_chain = Some(pem.into());
+        self
+    }
+
+    /// Trust this CA too (PEM, one or more certificates), beside the public web's: for a Floor you
+    /// run yourself with a certificate of your own.
+    pub fn root_certificate(mut self, pem: impl Into<String>) -> Self {
+        self.root_certificates.push(pem.into());
         self
     }
 
@@ -90,6 +110,36 @@ impl Config {
     /// How often a device waiting for approval asks again (2 minutes by default).
     pub fn approval_retry(mut self, every: Duration) -> Self {
         self.approval_retry = every;
+        self
+    }
+
+    /// How telemetry is kept while offline ([`Outbox::default`] unless you change it).
+    pub fn outbox(mut self, outbox: Outbox) -> Self {
+        self.outbox = Some(outbox);
+        self
+    }
+
+    /// Keep nothing while offline: [`Publisher::telemetry`](crate::Publisher::telemetry) fails
+    /// with [`Error::NotConnected`] then, as in 0.1.
+    pub fn no_outbox(mut self) -> Self {
+        self.outbox = None;
+        self
+    }
+
+    /// After a connection drops, wait a random time up to this before connecting again (5 s by
+    /// default). When floord restarts, every device drops at once; spreading them over 5 s
+    /// turns 1,000 gateways into about 200 sign-ins a second instead of 1,000 in the same
+    /// instant. Later retries back off from 1 s to 60 s, each with jitter.
+    pub fn reconnect_spread(mut self, spread: Duration) -> Self {
+        self.reconnect_spread = spread;
+        self
+    }
+
+    /// Answer Floor Connect rings with a shell ([`ConnectPolicy`](crate::ConnectPolicy)). Off
+    /// unless you call this: floord can ring, but only the device decides to answer.
+    #[cfg(feature = "connect")]
+    pub fn connect(mut self, policy: crate::connect::ConnectPolicy) -> Self {
+        self.connect = Some(policy);
         self
     }
 
@@ -172,9 +222,20 @@ impl Config {
                 let (host, port) = host_port(8883)?;
                 Ok(Endpoint::Tls { host, port })
             }
-            "ws" | "wss" => Err(Error::Config(
-                "MQTT over WebSocket isn't supported yet: use mqtts://<host>:8883".into(),
-            )),
+            "ws" | "wss" => {
+                let tls = scheme == "wss";
+                let (host, port) = host_port(if tls { 443 } else { 80 })?;
+                let path = match rest.find('/') {
+                    Some(i) => &rest[i..],
+                    None => "/mqtt",
+                };
+                let url = format!("{scheme}://{host}:{port}{path}");
+                Ok(if tls {
+                    Endpoint::Wss { url, port }
+                } else {
+                    Endpoint::Ws { url, port }
+                })
+            }
             other => Err(Error::Config(format!("unknown MQTT scheme {other:?}"))),
         }
     }
@@ -182,8 +243,23 @@ impl Config {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Endpoint {
-    Tcp { host: String, port: u16 },
-    Tls { host: String, port: u16 },
+    Tcp {
+        host: String,
+        port: u16,
+    },
+    Tls {
+        host: String,
+        port: u16,
+    },
+    /// MQTT over WebSocket: the whole URL, e.g. `wss://sl.floor.example:443/mqtt`.
+    Ws {
+        url: String,
+        port: u16,
+    },
+    Wss {
+        url: String,
+        port: u16,
+    },
 }
 
 fn host_of(rest: &str) -> String {
@@ -224,14 +300,14 @@ mod tests {
 
     #[test]
     fn mqtt_follows_floors_url() {
-        let c = Config::new("https://usefloor.dev/", "sl", "GW-1");
-        assert_eq!(c.url, "https://usefloor.dev");
-        assert_eq!(c.token_url(), "https://usefloor.dev/v1/devices/token");
+        let c = Config::new("https://sl.floor.example/", "sl", "GW-1");
+        assert_eq!(c.url, "https://sl.floor.example");
+        assert_eq!(c.token_url(), "https://sl.floor.example/v1/devices/token");
         assert_eq!(c.prefix(), "sl/GW-1/");
         assert_eq!(
             c.mqtt_endpoint().unwrap(),
             Endpoint::Tls {
-                host: "usefloor.dev".into(),
+                host: "sl.floor.example".into(),
                 port: 8883
             }
         );
@@ -252,9 +328,29 @@ mod tests {
             }
         );
         assert!(c.clone().mqtt("mqtts://x").mqtt_endpoint().is_ok());
+        assert_eq!(
+            c.clone()
+                .mqtt("wss://sl.floor.example/mqtt")
+                .mqtt_endpoint()
+                .unwrap(),
+            Endpoint::Wss {
+                url: "wss://sl.floor.example:443/mqtt".into(),
+                port: 443
+            }
+        );
+        assert_eq!(
+            c.clone()
+                .mqtt("ws://127.0.0.1:8080")
+                .mqtt_endpoint()
+                .unwrap(),
+            Endpoint::Ws {
+                url: "ws://127.0.0.1:8080/mqtt".into(),
+                port: 8080
+            }
+        );
         assert!(c.clone().mqtt("gopher://x").validate().is_err());
         assert!(
-            Config::new("usefloor.dev", "sl", "GW-1")
+            Config::new("sl.floor.example", "sl", "GW-1")
                 .validate()
                 .is_err()
         );

@@ -200,3 +200,117 @@ int floor_valid_hardware_id(const char *id)
             return 0;
     return 1;
 }
+
+static int digits(const char *s, size_t n, int *out)
+{
+    int v = 0;
+    size_t i;
+    for (i = 0; i < n; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return -1;
+        v = v * 10 + (s[i] - '0');
+    }
+    *out = v;
+    return 0;
+}
+
+int floor_parse_time(const char *s, int64_t *ms)
+{
+    int y, mo, d, h, mi, se, frac = 0, scale = 100, ahead = 0;
+    int64_t era, yoe, doy, doe;
+    /* Each check stops at the string's end, so nothing past it is read. */
+    if (!s || digits(s, 4, &y) || s[4] != '-' || digits(s + 5, 2, &mo) || s[7] != '-' ||
+        digits(s + 8, 2, &d) || (s[10] != 'T' && s[10] != 't' && s[10] != ' ') ||
+        digits(s + 11, 2, &h) || s[13] != ':' || digits(s + 14, 2, &mi) || s[16] != ':' ||
+        digits(s + 17, 2, &se))
+        return -1;
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60)
+        return -1;
+    s += 19;
+    if (*s == '.') {
+        for (s++; *s >= '0' && *s <= '9'; s++) {
+            frac += (*s - '0') * scale;
+            scale /= 10;
+        }
+    }
+    if (*s == '+' || *s == '-') {
+        int oh, om, sign = *s == '-' ? -1 : 1;
+        if (digits(s + 1, 2, &oh) || s[3] != ':' || digits(s + 4, 2, &om) || s[6])
+            return -1;
+        ahead = sign * (oh * 60 + om);
+    } else if ((*s != 'Z' && *s != 'z') || s[1]) {
+        return -1;
+    }
+    /* Days from civil (Howard Hinnant). */
+    if (mo <= 2)
+        y--;
+    era = y / 400;
+    yoe = y - era * 400;
+    doy = (153 * ((mo + 9) % 12) + 2) / 5 + d - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    *ms = ((era * 146097 + doe - 719468) * 86400 + h * 3600 + (int64_t)(mi - ahead) * 60 + se) *
+              1000 +
+          frac;
+    return 0;
+}
+
+static int lower(int c)
+{
+    return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
+
+/* The scheme as "is it TLS", and where the host and port sit. Returns 0 on success. */
+static int split_url(const char *u, int *tls, const char **host, size_t *host_len, int *port)
+{
+    static const struct {
+        const char *name;
+        int tls;
+    } schemes[] = {{"https://", 1}, {"http://", 0}, {"wss://", 1}, {"ws://", 0}};
+    const char *end, *p, *colon = NULL;
+    size_t i, k;
+    for (i = 0; i < sizeof schemes / sizeof schemes[0]; i++) {
+        const char *n = schemes[i].name;
+        for (k = 0; n[k] && lower((unsigned char)u[k]) == n[k]; k++)
+            ;
+        if (!n[k])
+            break;
+    }
+    if (i == sizeof schemes / sizeof schemes[0])
+        return -1;
+    *tls = schemes[i].tls;
+    u += k;
+    for (end = u; *end && *end != '/' && *end != '?' && *end != '#' && *end != '\\'; end++) {
+        /* "https://floor@elsewhere": nobody writes that in good faith. */
+        if (*end == '@')
+            return -1;
+    }
+    for (p = u; p < end; p++) {
+        if (*p == ':')
+            colon = p;
+        else if (*p == ']')
+            colon = NULL;
+    }
+    *host = u;
+    *host_len = (size_t)((colon ? colon : end) - u);
+    *port = *tls ? 443 : 80;
+    if (colon && colon + 1 < end) {
+        if (end - colon > 6 || digits(colon + 1, (size_t)(end - colon - 1), port))
+            return -1;
+    }
+    return *host_len ? 0 : -1;
+}
+
+int floor_same_origin(const char *a, const char *b)
+{
+    int ta, tb, pa, pb;
+    const char *ha, *hb;
+    size_t la, lb, i;
+    if (!a || !b || split_url(a, &ta, &ha, &la, &pa) || split_url(b, &tb, &hb, &lb, &pb))
+        return 0;
+    if (ta != tb || pa != pb || la != lb)
+        return 0;
+    for (i = 0; i < la; i++)
+        if (lower((unsigned char)ha[i]) != lower((unsigned char)hb[i]))
+            return 0;
+    return 1;
+}

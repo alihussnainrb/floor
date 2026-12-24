@@ -1,8 +1,9 @@
 /*
  * A Floor device on Linux: paho.mqtt.c for MQTT, the POSIX port for HTTPS, a key file.
  *
- * It claims itself, waits for approval if it has to, connects, publishes telemetry and health,
- * answers commands, applies settings and reports what it runs, and acts out firmware updates.
+ * It claims itself, waits for approval if it has to, connects, publishes telemetry (kept in a file
+ * until Floor has it) and health, answers commands, applies settings and reports what it runs,
+ * and acts out firmware updates.
  *
  *   FLOOR_URL          Floor's URL                    (http://127.0.0.1:8080)
  *   FLOOR_MQTT         the broker: tcp://host:1883 or ssl://host:8883   (tcp://127.0.0.1:1883)
@@ -10,6 +11,7 @@
  *   FLOOR_HARDWARE_ID  this device's hardware ID      (required)
  *   FLOOR_CLAIM_CODE   the code on its label          (optional)
  *   FLOOR_KEY          where its key lives            (./<hardware id>.key)
+ *   FLOOR_OUTBOX       where readings wait for Floor  (./<hardware id>.outbox)
  *   FLOOR_RUN_SECONDS  stop after this long           (0: run until killed)
  */
 #define _POSIX_C_SOURCE 200809L
@@ -20,10 +22,12 @@
 
 #include <MQTTClient.h>
 
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -80,6 +84,32 @@ static int paho_publish(void *ctx, const char *topic, const void *payload, size_
     if (qos > 0 && MQTTClient_waitForCompletion(p->client, token, 5000) != MQTTCLIENT_SUCCESS)
         return -1;
     return 0;
+}
+
+/* The outbox's messages: handed over here, and acknowledged while MQTTClient_receive runs. */
+static int paho_send(void *ctx, const char *topic, const void *payload, size_t len)
+{
+    paho_t *p = (paho_t *)ctx;
+    MQTTClient_deliveryToken token;
+    if (MQTTClient_publish(p->client, topic, (int)len, payload, 1, 0, &token) !=
+        MQTTCLIENT_SUCCESS)
+        return -1;
+    return token;
+}
+
+static int paho_acked(void *ctx, int id)
+{
+    paho_t *p = (paho_t *)ctx;
+    MQTTClient_deliveryToken *pending = NULL;
+    int i, waiting = 0;
+    if (MQTTClient_getPendingDeliveryTokens(p->client, &pending) != MQTTCLIENT_SUCCESS)
+        return 0;
+    for (i = 0; pending && pending[i] != -1; i++)
+        if (pending[i] == id)
+            waiting = 1;
+    MQTTClient_free(pending);
+    /* A dropped connection forgets what was pending: that's not an acknowledgment. */
+    return !waiting && MQTTClient_isConnected(p->client);
 }
 
 static void paho_disconnect(void *ctx)
@@ -168,16 +198,72 @@ static void on_ota(floor_device_t *d, const floor_ota_offer_t *offer, void *user
     floor_report_ota(d, offer->release, "installed", -1, offer->version, NULL);
 }
 
+static int64_t now_ms(void *user)
+{
+    struct timespec t;
+    (void)user;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* Milliseconds since power-on, for readings taken before the clock is set. */
+static int64_t uptime_ms(void *user)
+{
+    struct timespec t;
+    (void)user;
+    clock_gettime(CLOCK_BOOTTIME, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* Memory for the outbox: a file, so the readings outlive a restart of this program. */
+static void *outbox_file(const char *path, size_t size)
+{
+    void *p = MAP_FAILED;
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        if (ftruncate(fd, (off_t)size) == 0)
+            p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        close(fd);
+    }
+    return p == MAP_FAILED ? NULL : p;
+}
+
 static void on_signal(int sig)
 {
     (void)sig;
     stop = 1;
 }
 
-static void sleep_s(int s)
+/* One attempt to get online: claim (harmless when it's claimed already with this key), then
+ * connect. Returns how long to wait before the next one in ms, or -1 to give up. */
+static int64_t get_online(void)
 {
-    while (s-- > 0 && !stop)
-        sleep(1);
+    int rc;
+    if (dev.status == FLOOR_UNCLAIMED) {
+        rc = floor_claim(&dev);
+        if (rc != FLOOR_OK) {
+            fprintf(stderr, "claim: %s (HTTP %d)\n", floor_strerror(rc), dev.http_status);
+            if (rc == FLOOR_ERR_REFUSED || rc == FLOOR_ERR_CONFLICT)
+                return -1;
+            return floor_retry_delay_ms(&dev);
+        }
+        printf("claimed %s/%s: %s, key %s\n", dev.opt.project, dev.opt.hardware_id,
+               dev.status == FLOOR_ACTIVE ? "active" : "waiting for approval",
+               dev.key_fingerprint);
+    }
+    rc = floor_connect(&dev);
+    if (rc == FLOOR_OK) {
+        printf("connected as %s; %zu readings wait\n", dev.username,
+               floor_outbox_stats(&dev).queued);
+        return 0;
+    }
+    if (rc == FLOOR_ERR_PENDING) {
+        printf("waiting for approval: approve %s/%s in Floor\n", dev.opt.project,
+               dev.opt.hardware_id);
+        return 15000;
+    }
+    fprintf(stderr, "connect: %s (HTTP %d)\n", floor_strerror(rc), dev.http_status);
+    return rc == FLOOR_ERR_REVOKED ? -1 : (int64_t)floor_retry_delay_ms(&dev);
 }
 
 int main(void)
@@ -185,12 +271,14 @@ int main(void)
     const char *project = getenv("FLOOR_PROJECT");
     const char *hardware_id = getenv("FLOOR_HARDWARE_ID");
     const char *run_for = env("FLOOR_RUN_SECONDS", "0");
-    char key_path[256];
+    char key_path[256], outbox_path[256];
     floor_openssl_key_t key;
     floor_options_t opt;
     paho_t paho;
-    int rc, created, backoff = 1;
-    int64_t started, next_telemetry = 0, next_health = 0, deadline;
+    int rc, created, failed = 0;
+    int64_t started, next_telemetry = 0, next_health = 0, next_try = 0, deadline;
+    size_t outbox_size = 1 << 20; /* about 15,000 of this example's readings */
+    void *outbox;
     unsigned long n = 0;
 
     if (!project || !hardware_id) {
@@ -223,8 +311,12 @@ int main(void)
     opt.transport.mqtt_subscribe = paho_subscribe;
     opt.transport.mqtt_publish = paho_publish;
     opt.transport.mqtt_disconnect = paho_disconnect;
+    opt.transport.mqtt_send = paho_send;
+    opt.transport.mqtt_acked = paho_acked;
     opt.signer = floor_openssl_signer(&key);
     opt.now = now_s;
+    opt.now_ms = now_ms;
+    opt.uptime_ms = uptime_ms;
     opt.on_command = on_command;
     opt.on_config = on_config;
     opt.on_ota = on_ota;
@@ -234,15 +326,14 @@ int main(void)
         return 1;
     }
 
-    /* Claim (harmless when it's claimed already with this key). */
-    while ((rc = floor_claim(&dev)) != FLOOR_OK) {
-        fprintf(stderr, "claim: %s (HTTP %d)\n", floor_strerror(rc), dev.http_status);
-        if (rc == FLOOR_ERR_REFUSED || rc == FLOOR_ERR_CONFLICT || stop)
-            return 1;
-        sleep_s(10);
+    snprintf(outbox_path, sizeof outbox_path, "%s", env("FLOOR_OUTBOX", ""));
+    if (!outbox_path[0])
+        snprintf(outbox_path, sizeof outbox_path, "./%s.outbox", hardware_id);
+    outbox = outbox_file(outbox_path, outbox_size);
+    if (!outbox || floor_outbox_init(&dev, outbox, outbox_size) != FLOOR_OK) {
+        fprintf(stderr, "can't keep readings in %s\n", outbox_path);
+        return 1;
     }
-    printf("claimed %s/%s: %s, key %s\n", project, hardware_id,
-           dev.status == FLOOR_ACTIVE ? "active" : "waiting for approval", dev.key_fingerprint);
 
     started = now_s(NULL);
     deadline = atoi(run_for) > 0 ? started + atoi(run_for) : 0;
@@ -252,39 +343,16 @@ int main(void)
         MQTTClient_message *msg = NULL;
         int64_t now = now_s(NULL);
 
-        if (!dev.connected) {
-            rc = floor_connect(&dev);
-            if (rc == FLOOR_ERR_PENDING) {
-                printf("waiting for approval: approve %s/%s in Floor\n", project, hardware_id);
-                sleep_s(15);
-                continue;
+        if (!dev.connected && uptime_ms(NULL) >= next_try) {
+            int64_t wait = get_online();
+            if (wait < 0) {
+                failed = 1;
+                break;
             }
-            if (rc != FLOOR_OK) {
-                fprintf(stderr, "connect: %s (HTTP %d); again in %d s\n", floor_strerror(rc),
-                        dev.http_status, backoff);
-                if (rc == FLOOR_ERR_REVOKED)
-                    return 1;
-                sleep_s(backoff);
-                backoff = backoff < 60 ? backoff * 2 : 60;
-                continue;
-            }
-            backoff = 1;
-            printf("connected as %s\n", dev.username);
+            next_try = uptime_ms(NULL) + wait;
         }
 
-        rc = MQTTClient_receive(paho.client, &topic, &topic_len, &msg, 500);
-        if (msg) {
-            floor_handle_message(&dev, topic, (const uint8_t *)msg->payload,
-                                 (size_t)msg->payloadlen);
-            MQTTClient_freeMessage(&msg);
-            MQTTClient_free(topic);
-        }
-        if (rc == MQTTCLIENT_DISCONNECTED || !MQTTClient_isConnected(paho.client)) {
-            fprintf(stderr, "connection lost\n");
-            floor_connection_lost(&dev);
-            continue;
-        }
-
+        /* Readings are taken online or not: they wait in the outbox until Floor has them. */
         if (now >= next_telemetry) {
             char buf[96];
             floor_jw_t w;
@@ -297,6 +365,11 @@ int main(void)
                 printf("telemetry %s\n", buf);
             next_telemetry = now + telemetry_every;
         }
+        if (!dev.connected) {
+            struct timespec half = {0, 500 * 1000 * 1000};
+            nanosleep(&half, NULL);
+            continue;
+        }
         if (now >= next_health) {
             char buf[96];
             snprintf(buf, sizeof buf, "{\"uptime_s\":%lld,\"firmware\":\"%s\"}",
@@ -304,15 +377,31 @@ int main(void)
             floor_publish_health(&dev, buf);
             next_health = now + 60;
         }
-        rc = floor_tick(&dev); /* a new token and a new connection, 5 minutes before it ends */
-        if (rc != FLOOR_OK)
+
+        /* Hear Floor; not for long while the outbox has a backlog to send. */
+        rc = MQTTClient_receive(paho.client, &topic, &topic_len, &msg,
+                                floor_outbox_stats(&dev).queued ? 20 : 500);
+        if (msg) {
+            floor_handle_message(&dev, topic, (const uint8_t *)msg->payload,
+                                 (size_t)msg->payloadlen);
+            MQTTClient_freeMessage(&msg);
+            MQTTClient_free(topic);
+        }
+        if (rc == MQTTCLIENT_DISCONNECTED || !MQTTClient_isConnected(paho.client)) {
+            fprintf(stderr, "connection lost\n");
+            floor_connection_lost(&dev);
+        } else if ((rc = floor_tick(&dev)) != FLOOR_OK) {
             fprintf(stderr, "renewing the token: %s\n", floor_strerror(rc));
+        }
+        if (!dev.connected)
+            next_try = uptime_ms(NULL) + floor_retry_delay_ms(&dev);
     }
 
     floor_disconnect(&dev);
     if (paho.created)
         MQTTClient_destroy(&paho.client);
     floor_openssl_free(&key);
+    munmap(outbox, outbox_size);
     printf("stopped\n");
-    return 0;
+    return failed;
 }

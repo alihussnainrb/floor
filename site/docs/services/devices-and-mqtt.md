@@ -27,7 +27,7 @@ Devices with a certificate from your factory's CA can join without codes: in **F
 floor devices simulate sac --hardware-id GATE-07 --stay 60 --health-every 5
 ```
 
-`--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware. Firmware can also use the [C SDK](/docs/services/device-sdk-c) on microcontrollers or the [Rust SDK](/docs/services/device-sdk-rust) on Linux devices and gateways, which speak the whole protocol for it.
+`--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware. For firmware there are SDKs that speak the whole protocol: [ESP32](/docs/services/device-sdk-esp32) with ESP-IDF or Arduino, the [C SDK](/docs/services/device-sdk-c) on other microcontrollers, and the [Rust SDK](/docs/services/device-sdk-rust) on Linux devices and gateways.
 
 ## 3. Approve the device
 
@@ -48,10 +48,12 @@ floor devices revoke sac/GATE-07      # no new tokens; it's disconnected from MQ
 
 **First boot.** Make a P-256 key pair and keep the private key (NVS on an ESP32, a root-only file on Linux). Make a new one only on factory reset. The device also needs its **hardware id** (1 to 64 letters, digits, `.`, `_` or `-`; it becomes part of its topics), the **project** slug, and optionally its **claim code**.
 
+The firmware talks to your **project's address**. Copy yours from the project's settings in the console; the examples here use `sac.floor.example`. The address starts answering devices once the project has a claim code, a device type or an enrollment group, so make one of those before the first device calls; its certificate takes a minute or two. On a Floor you run yourself without project addresses, use its public URL.
+
 **Claim** once, and again after a factory reset:
 
 ```http
-POST https://app.usefloor.dev/v1/devices/claim
+POST https://sac.floor.example/v1/devices/claim
 Content-Type: application/json
 
 {
@@ -75,12 +77,12 @@ Content-Type: application/json
 
 ```json
 header:  { "alg": "ES256", "typ": "JWT" }
-payload: { "iss": "sac/GATE-07", "aud": "https://app.usefloor.dev/v1/devices/token",
+payload: { "iss": "sac/GATE-07", "aud": "https://sac.floor.example/v1/devices/token",
            "iat": <now>, "exp": <now + 120> }
 ```
 
 ```http
-POST https://app.usefloor.dev/v1/devices/token
+POST https://sac.floor.example/v1/devices/token
 Content-Type: application/json
 
 { "assertion": "<jwt>", "firmware_version": "3.0.11" }
@@ -101,8 +103,8 @@ A `403` means the device is still waiting for approval or was revoked: retry eve
 
 **Connect to MQTT** with username `mqtt_username` and password `access_token`:
 
-- MQTT over TLS on port 8883 of Floor's MQTT host;
-- or MQTT over WebSocket at `wss://app.usefloor.dev/mqtt` (subprotocol `mqtt`), for devices that can only reach HTTPS.
+- MQTT over TLS at `mqtts://sac.floor.example:8883`;
+- or MQTT over WebSocket at `wss://sac.floor.example/mqtt` (subprotocol `mqtt`), for devices that can only reach HTTPS.
 
 The broker closes the connection when the token expires, so fetch a new token a few minutes before `expires_in` runs out and reconnect with it.
 
@@ -114,11 +116,14 @@ A device may publish and subscribe only under `<project>/<hardware id>/`. Everyt
 |---|---|---|
 | `sac/GATE-07/health` | device → Floor | JSON: `rssi_dbm`, `uptime_s`, `free_heap_kb`, `temp_c`, any other short fields; once a minute is plenty |
 | `sac/GATE-07/events`, `telemetry`, `logs` | device → Floor | product data |
+| `sac/GATE-07/telemetry/batch` | device → Floor | a JSON array of up to 500 readings, each with its own `ts` |
 | `sac/GATE-07/config` | Floor → device | desired config, retained |
 | `sac/GATE-07/state` | device → Floor | the config it runs now, retained |
 | `sac/GATE-07/cmd` | Floor → device | commands |
 | `sac/GATE-07/cmd/ack` | device → Floor | answers to commands |
 | `sac/GATE-07/app/…` | either | anything product-specific |
+
+**Readings that must arrive** go at QoS 1. Floor acknowledges a reading or a batch once it has stored it, so a device can keep its copy until then and send it again on the next connection. Floor stores a reading once however often it comes, by device, field and `ts`. It files a reading at its `ts` when that's within the last 7 days. The SDKs do all of this.
 
 Firmware needs nothing for online and offline: Floor sees connects and disconnects in the broker itself. A `status` topic is optional.
 

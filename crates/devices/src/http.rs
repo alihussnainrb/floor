@@ -11,7 +11,7 @@ use floor::api::{
     QuarantinedDevice, RejectDevice, UpdateCertificateAuthority, UpdateDevice,
     UpdateEnrollmentGroup,
 };
-use floor_core::Result;
+use floor_core::{ProjectAddress, Result};
 use floor_identity::{IdentityState, Principal};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -303,16 +303,29 @@ async fn delete_code(
 
 async fn claim(
     State(s): State<IdentityState>,
+    at: Option<Extension<ProjectAddress>>,
     Json(body): Json<DeviceClaim>,
 ) -> Result<Json<DeviceClaimResponse>> {
+    if let Some(Extension(at)) = at
+        && at.project != body.project
+    {
+        return Err(floor_core::Error::invalid(format!(
+            "{} is another project's address; claim at {:?}'s own",
+            at.hostname, body.project
+        )));
+    }
     Ok(Json(protocol::claim(&s.db, body).await?))
 }
 
 async fn token(
     State(s): State<IdentityState>,
+    at: Option<Extension<ProjectAddress>>,
     Json(body): Json<DeviceTokenRequest>,
 ) -> Result<Json<DeviceToken>> {
-    Ok(Json(protocol::token(&s, body).await?))
+    Ok(Json(match at {
+        Some(Extension(at)) => protocol::token_at(&s, body, &at).await?,
+        None => protocol::token(&s, body).await?,
+    }))
 }
 
 #[derive(Debug, Deserialize)]

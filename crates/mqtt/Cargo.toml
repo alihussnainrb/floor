@@ -11,6 +11,7 @@ publish.workspace = true
 anyhow.workspace = true
 bytes.workspace = true
 floor-core.workspace = true
+futures-util = { workspace = true, features = ["std"] }
 metrics.workspace = true
 rumqttc.workspace = true
 serde_json.workspace = true

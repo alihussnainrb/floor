@@ -28,7 +28,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use floor_core::{Error, Result};
+use floor_core::addresses::CONNECT_AGENT;
+use floor_core::{Error, ProjectAddress, Result};
 use floor_identity::Principal;
 use floor_identity::auth::{Access, Area, project_access};
 use futures_util::{SinkExt, StreamExt};
@@ -214,15 +215,15 @@ async fn start(
         return Err(Error::invalid("a session's kind is shell"));
     }
     let (cols, rows) = (body.cols.clamp(20, 500), body.rows.clamp(5, 200));
-    let device: Option<(Uuid, Uuid, String, bool)> = sqlx::query_as(
-        "SELECT d.id, p.id, d.status, d.online FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
+    let device: Option<(Uuid, Uuid, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT d.id, p.id, d.status, d.online, d.address FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
           WHERE p.slug = $1 AND d.hardware_id = $2",
     )
     .bind(&slug)
     .bind(&hw)
     .fetch_optional(&s.identity.db)
     .await?;
-    let Some((device_id, project_id, status, online)) = device else {
+    let Some((device_id, project_id, status, online, address)) = device else {
         return Err(Error::not_found(format!("no device {hw} in {slug}")));
     };
     if status != "active" {
@@ -299,9 +300,13 @@ async fn start(
         });
     }
 
+    // At the address the device signed in at: it opens a session nowhere else.
     let url = format!(
-        "{}/v1/connect/agent",
-        s.identity.issuer.trim_end_matches('/')
+        "{}{CONNECT_AGENT}",
+        address
+            .as_deref()
+            .unwrap_or(&s.identity.issuer)
+            .trim_end_matches('/')
     );
     let ring = json!({
         "session": id,
@@ -350,9 +355,19 @@ struct ClientQuery {
 
 async fn agent(
     State(s): State<RealtimeState>,
+    at: Option<Extension<ProjectAddress>>,
     Query(q): Query<AgentQuery>,
     ws: WebSocketUpgrade,
 ) -> Response {
+    if let Some(Extension(at)) = at {
+        let open = s.connect.open.lock().expect("connect lock");
+        if open
+            .get(&q.session)
+            .is_some_and(|o| o.project != at.project)
+        {
+            return bad_ticket();
+        }
+    }
     come(s, q.session, Side::Device, &q.ticket, ws)
 }
 
@@ -363,6 +378,14 @@ async fn client(
     ws: WebSocketUpgrade,
 ) -> Response {
     come(s, id, Side::Person, &q.ticket, ws)
+}
+
+fn bad_ticket() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        "this session's ticket is wrong, used or expired; start the session again",
+    )
+        .into_response()
 }
 
 /// One side arrives: check its ticket (once), then wait for the other side or pipe to it.
@@ -384,11 +407,7 @@ fn come(s: RealtimeState, id: Uuid, side: Side, ticket: &str, ws: WebSocketUpgra
             }
         });
         if !ok {
-            return (
-                StatusCode::UNAUTHORIZED,
-                "this session's ticket is wrong, used or expired; start the session again",
-            )
-                .into_response();
+            return bad_ticket();
         }
     }
     ws.max_frame_size(MAX_FRAME)

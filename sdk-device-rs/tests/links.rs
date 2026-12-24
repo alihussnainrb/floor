@@ -1,0 +1,484 @@
+//! The device on bad links: against floord's own broker, through a proxy that dies, crawls or
+//! goes silent. No running Floor needed.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use floor_device::{Config, Connection, Device, DeviceKey, Event, Outbox};
+use floor_mqtt::{At, AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Rule, Taking};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+
+const DEVICE: &str = "sl/GW-1/";
+
+struct Everyone;
+
+impl Authenticator for Everyone {
+    fn authenticate(
+        &self,
+        _: &str,
+        username: Option<&str>,
+        _: Option<&[u8]>,
+        _: &At,
+    ) -> AuthFuture {
+        let username = username.unwrap_or_default().to_owned();
+        Box::pin(async move {
+            Ok(Grant {
+                username,
+                rules: vec![Rule {
+                    allow: true,
+                    publish: true,
+                    subscribe: true,
+                    topic: "#".into(),
+                    ..Rule::default()
+                }],
+                expires_at: None,
+            })
+        })
+    }
+}
+
+/// What Floor has: readings by their `v` and how often each came, other messages in order.
+#[derive(Default)]
+struct Stored {
+    readings: Mutex<BTreeMap<u64, u32>>,
+    messages: Mutex<Vec<(String, Value)>>,
+    connects: AtomicUsize,
+    /// Publishes with readings in them.
+    batches: AtomicU64,
+    /// The database is away: nothing is stored, so nothing is acknowledged.
+    away: AtomicBool,
+}
+
+impl Stored {
+    fn count(&self) -> usize {
+        self.readings.lock().unwrap().len()
+    }
+
+    fn missing(&self, made: u64) -> Vec<u64> {
+        let have = self.readings.lock().unwrap();
+        (0..made).filter(|v| !have.contains_key(v)).collect()
+    }
+
+    fn twice(&self) -> usize {
+        self.readings
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|n| **n > 1)
+            .count()
+    }
+
+    fn of(&self, subtopic: &str) -> Vec<Value> {
+        self.messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(t, _)| t.strip_prefix(DEVICE) == Some(subtopic))
+            .map(|(_, v)| v.clone())
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Link {
+    Good,
+    /// Bytes a second towards Floor.
+    Slow(usize),
+    /// Connections stay open and nothing gets through: a cable pulled behind the modem.
+    Silent,
+    /// Connections drop and new ones are refused.
+    Cut,
+}
+
+struct Site {
+    floor: Arc<Stored>,
+    broker: Broker,
+    link: watch::Sender<Link>,
+    url: String,
+    mqtt: String,
+}
+
+async fn listen() -> (TcpListener, u16) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    (l, port)
+}
+
+impl Site {
+    async fn new() -> Self {
+        let floor = Arc::new(Stored::default());
+        let (taken, heard, met) = (floor.clone(), floor.clone(), floor.clone());
+        let hooks = Hooks {
+            take: Some(Arc::new(move |m: &Message| {
+                let batch = m.topic == format!("{DEVICE}telemetry/batch");
+                if !batch && (m.qos == 0 || m.topic != format!("{DEVICE}telemetry")) {
+                    return None;
+                }
+                let v: Value = serde_json::from_slice(&m.payload).unwrap();
+                let readings = if batch {
+                    v.as_array().unwrap().clone()
+                } else {
+                    vec![v]
+                };
+                let floor = taken.clone();
+                floor.batches.fetch_add(1, Ordering::SeqCst);
+                Some(Taking {
+                    units: readings.len() as u32,
+                    done: Box::pin(async move {
+                        while floor.away.load(Ordering::SeqCst) {
+                            tokio::time::sleep(Duration::from_millis(20)).await;
+                        }
+                        let mut have = floor.readings.lock().unwrap();
+                        for r in readings {
+                            assert!(r["ts"].as_i64().unwrap() > 1_700_000_000_000);
+                            *have.entry(r["v"].as_u64().unwrap()).or_default() += 1;
+                        }
+                        true
+                    }),
+                })
+            })),
+            message: Some(Arc::new(move |m: &Message| {
+                let v = serde_json::from_slice(&m.payload).unwrap_or(Value::Null);
+                heard.messages.lock().unwrap().push((m.topic.clone(), v));
+            })),
+            connected: Some(Arc::new(move |_: &str, _: &str, _| {
+                met.connects.fetch_add(1, Ordering::SeqCst);
+            })),
+            disconnected: None,
+        };
+        let broker = Broker::new(
+            floor_mqtt::Config::default(),
+            Arc::new(Everyone),
+            hooks,
+            None,
+        );
+        let (l, broker_port) = listen().await;
+        let b = broker.clone();
+        tokio::spawn(async move { b.serve(l).await });
+
+        let (link, state) = watch::channel(Link::Good);
+        let (l, port) = listen().await;
+        tokio::spawn(async move {
+            loop {
+                let (near, _) = l.accept().await.unwrap();
+                if *state.borrow() == Link::Cut {
+                    continue;
+                }
+                tokio::spawn(carry(near, broker_port, state.clone()));
+            }
+        });
+
+        let (l, http) = listen().await;
+        tokio::spawn(async move {
+            loop {
+                let (s, _) = l.accept().await.unwrap();
+                tokio::spawn(give_token(s));
+            }
+        });
+        Self {
+            floor,
+            broker,
+            link,
+            url: format!("http://127.0.0.1:{http}"),
+            mqtt: format!("mqtt://127.0.0.1:{port}"),
+        }
+    }
+
+    fn config(&self) -> Config {
+        Config::new(&self.url, "sl", "GW-1")
+            .mqtt(&self.mqtt)
+            .keep_alive(Duration::from_secs(1))
+            .reconnect_spread(Duration::from_millis(100))
+    }
+
+    async fn connect(&self, config: Config) -> Connection {
+        Device::new(config, DeviceKey::generate().unwrap())
+            .unwrap()
+            .connect()
+            .await
+            .unwrap()
+    }
+
+    /// Wait until Floor has `n` different readings.
+    async fn until(&self, n: u64, within: Duration) {
+        let end = Instant::now() + within;
+        while (self.floor.count() as u64) < n {
+            assert!(
+                Instant::now() < end,
+                "{} of {n} after {within:?}; missing {:?}…",
+                self.floor.count(),
+                self.floor.missing(n).iter().take(5).collect::<Vec<_>>()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+/// One connection through the link, both ways.
+async fn carry(near: TcpStream, port: u16, mut state: watch::Receiver<Link>) {
+    // One made while it's silent gets through once it isn't, as TCP's retries do.
+    let _ = state.wait_for(|l| *l != Link::Silent).await;
+    let Ok(far) = TcpStream::connect(("127.0.0.1", port)).await else {
+        return;
+    };
+    let (nr, nw) = near.into_split();
+    let (fr, fw) = far.into_split();
+    tokio::select! {
+        () = pass(nr, fw, state.clone(), true) => {}
+        () = pass(fr, nw, state, false) => {}
+    }
+}
+
+async fn pass(
+    mut from: tokio::net::tcp::OwnedReadHalf,
+    mut to: tokio::net::tcp::OwnedWriteHalf,
+    mut state: watch::Receiver<Link>,
+    up: bool,
+) {
+    let mut buf = vec![0; 2048];
+    loop {
+        let link = *state.borrow_and_update();
+        match link {
+            Link::Cut => return,
+            // What was on its way when it went silent is lost with it: this connection never
+            // carries anything again.
+            Link::Silent => std::future::pending::<()>().await,
+            Link::Good | Link::Slow(_) => {}
+        }
+        let n = tokio::select! {
+            r = from.read(&mut buf) => match r {
+                Ok(0) | Err(_) => return,
+                Ok(n) => n,
+            },
+            _ = state.changed() => continue,
+        };
+        if let Link::Slow(rate) = link
+            && up
+        {
+            tokio::time::sleep(Duration::from_secs_f64(n as f64 / rate as f64)).await;
+        }
+        if *state.borrow() == Link::Silent {
+            continue;
+        }
+        if to.write_all(&buf[..n]).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// `POST /v1/devices/token`, for anyone.
+async fn give_token(mut s: TcpStream) {
+    let mut buf = vec![0; 8192];
+    let _ = s.read(&mut buf).await;
+    let body = json!({
+        "access_token": "t", "token_type": "Bearer", "expires_in": 3600,
+        "mqtt_username": "sl:GW-1", "mqtt_topics": "sl/GW-1/#", "media_path": "sl/GW-1",
+    })
+    .to_string();
+    let _ = s
+        .write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await;
+    let _ = s.shutdown().await;
+}
+
+async fn connected(conn: &mut Connection) {
+    let wait = async {
+        loop {
+            if let Event::Connected = conn.next().await.expect("the connection stopped") {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), wait)
+        .await
+        .expect("no connection");
+}
+
+/// Keep reading events, as firmware does.
+fn listen_on(mut conn: Connection) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move { while conn.next().await.is_some() {} })
+}
+
+/// The link goes silent while readings, an event, a settings report and a command's answer are
+/// on their way. The device can't know for a keep-alive or two; nothing may be lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_that_goes_silent_loses_nothing() {
+    let site = Site::new().await;
+    let mut conn = site.connect(site.config()).await;
+    connected(&mut conn).await;
+    let p = conn.publisher();
+    let listening = listen_on(conn);
+    let mut v = 0;
+    for i in 0..250 {
+        if i == 40 {
+            site.link.send_replace(Link::Silent);
+        }
+        if i == 50 {
+            // The device still believes it's connected.
+            assert!(p.is_connected());
+            p.event(&json!({ "door": "forced" })).await.unwrap();
+            p.ack("01c", json!({ "on": true })).await.unwrap();
+            for version in 1..=3 {
+                p.report_state(version, &serde_json::Map::new())
+                    .await
+                    .unwrap();
+            }
+        }
+        if i == 200 {
+            site.link.send_replace(Link::Good);
+        }
+        p.telemetry(&json!({ "v": v })).await.unwrap();
+        v += 1;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    site.until(v, Duration::from_secs(20)).await;
+    assert_eq!(p.outbox().unwrap().dropped_full, 0);
+    let events = site.floor.of("events");
+    assert_eq!(events.last().unwrap()["door"], "forced");
+    assert!(events[0]["ts"].is_i64());
+    assert_eq!(site.floor.of("cmd/ack").last().unwrap()["id"], "01c");
+    assert_eq!(site.floor.of("state").last().unwrap()["version"], 3);
+    listening.abort();
+}
+
+/// 6 KB/s, a poor 2G link, and 3,000 readings waiting. Big batches would time out, be sent
+/// again and time out again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_link_drains_a_backlog_without_starting_over() {
+    let site = Site::new().await;
+    site.link.send_replace(Link::Slow(12_000));
+    let conn = site
+        .connect(site.config().keep_alive(Duration::from_secs(5)))
+        .await;
+    let p = conn.publisher();
+    let listening = listen_on(conn);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let backlog: Vec<Value> = (0..3_000)
+        .map(|v| json!({ "v": v, "ts": now - 3_000_000 + v * 1_000 }))
+        .collect();
+    p.telemetry_batch(&backlog).await.unwrap();
+    site.until(3_000, Duration::from_secs(40)).await;
+    assert_eq!(site.floor.connects.load(Ordering::SeqCst), 1);
+    assert_eq!(site.floor.twice(), 0);
+    listening.abort();
+}
+
+/// floord's database is away: what's sent waits unacknowledged, nothing is sent twice, and it
+/// all arrives once the database is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_floor_that_cant_store_is_waited_for() {
+    let site = Site::new().await;
+    let mut conn = site.connect(site.config()).await;
+    connected(&mut conn).await;
+    let p = conn.publisher();
+    let listening = listen_on(conn);
+    site.floor.away.store(true, Ordering::SeqCst);
+    for v in 0..200 {
+        p.telemetry(&json!({ "v": v })).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(site.floor.count(), 0);
+    assert_eq!(site.floor.batches.load(Ordering::SeqCst), 1);
+    assert_eq!(p.outbox().unwrap().queued, 200);
+    site.floor.away.store(false, Ordering::SeqCst);
+    site.until(200, Duration::from_secs(10)).await;
+    assert_eq!(site.floor.twice(), 0);
+    assert_eq!(site.floor.connects.load(Ordering::SeqCst), 1);
+    listening.abort();
+}
+
+/// Hours offline, and the power goes before the link comes back. What was in the spool file
+/// arrives after the restart, once each, in order.
+#[test]
+fn an_outage_with_a_power_cut_loses_seconds_at_most() {
+    let dir = std::env::temp_dir().join(format!("floor-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let after = tokio::runtime::Runtime::new().unwrap();
+    let site = after.block_on(Site::new());
+    let outbox = Outbox::new()
+        .spool(dir.join("outbox"))
+        .save_every(Duration::from_millis(400));
+    let config = site.config().outbox(outbox);
+    site.link.send_replace(Link::Cut);
+
+    let before = tokio::runtime::Runtime::new().unwrap();
+    before.block_on(async {
+        let conn = site.connect(config.clone()).await;
+        for v in 0..5_000 {
+            conn.telemetry(&json!({ "v": v })).await.unwrap();
+        }
+        // Two saves pass; then the last readings before the power goes.
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        for v in 5_000..5_010 {
+            conn.telemetry(&json!({ "v": v })).await.unwrap();
+        }
+    });
+    // Everything stops where it is.
+    before.shutdown_timeout(Duration::from_millis(500));
+
+    after.block_on(async {
+        site.link.send_replace(Link::Good);
+        let conn = site.connect(config).await;
+        let kept = conn.publisher().outbox().unwrap().queued;
+        assert!(kept >= 5_000, "{kept}");
+        site.until(5_000, Duration::from_secs(20)).await;
+        assert_eq!(site.floor.twice(), 0);
+        conn.close().await;
+    });
+    // Sent, so gone from the file too.
+    let left = std::fs::read_to_string(dir.join("outbox")).unwrap();
+    assert!(left.lines().last().unwrap().starts_with("d\tr\t0\t") || !left.contains("\nr\t"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `close()` right after the last readings: they still arrive. And with floord gone it doesn't
+/// wait for ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_gives_the_last_readings_a_moment() {
+    let site = Site::new().await;
+    let mut conn = site.connect(site.config()).await;
+    connected(&mut conn).await;
+    for v in 0..100 {
+        conn.telemetry(&json!({ "v": v })).await.unwrap();
+    }
+    conn.close().await;
+    assert_eq!(site.floor.count(), 100);
+
+    let mut conn = site.connect(site.config()).await;
+    connected(&mut conn).await;
+    site.floor.away.store(true, Ordering::SeqCst);
+    conn.telemetry(&json!({ "v": 100 })).await.unwrap();
+    let t = Instant::now();
+    conn.close().await;
+    assert!(t.elapsed() < Duration::from_secs(8), "{:?}", t.elapsed());
+}
+
+/// A broker that keeps throwing the device out isn't hammered.
+#[tokio::test(flavor = "multi_thread")]
+async fn being_thrown_out_backs_off() {
+    let site = Site::new().await;
+    let conn = site.connect(site.config()).await;
+    let listening = listen_on(conn);
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        site.broker.disconnect_username("sl:GW-1");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let connects = site.floor.connects.load(Ordering::SeqCst);
+    assert!((2..=7).contains(&connects), "{connects}");
+    listening.abort();
+}
