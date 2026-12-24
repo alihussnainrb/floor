@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, BufReader};
 use tokio::process::Command;
@@ -21,8 +21,6 @@ const TEMPLATE: &str = "/etc/systemd/system/floor-fn@.service";
 const SANDBOX_MB: u32 = 96;
 /// The bundle's config, by the name `runsc` looks for. It has the function's variables.
 pub(crate) const CONFIG: &str = "config.json";
-/// How long `runsc` has to end after its sandbox was killed.
-const FORGET_WITHIN: Duration = Duration::from_secs(2);
 /// The longest line kept of what a function prints.
 const MAX_LINE: usize = 8 * 1024;
 
@@ -361,24 +359,7 @@ impl Child {
         match &self.kind {
             Kind::Process => {}
             Kind::Gvisor { runsc, state } => {
-                // `runsc` takes away its record of the sandbox as it ends. Cut short, it leaves it,
-                // and the next instance with this number wouldn't start. While it's still making
-                // the sandbox there's nothing to kill yet, so it's asked again.
-                let until = Instant::now() + FORGET_WITHIN;
-                while Instant::now() < until {
-                    let _ = signal(runsc, state, &self.id, "KILL").await;
-                    let gone = self.process.wait();
-                    if tokio::time::timeout(FORGET_WITHIN / 20, gone).await.is_ok() {
-                        return;
-                    }
-                }
-                let _ = self.process.kill().await;
-                let _ = clean(runsc)
-                    .args(sandbox::base_flags(state))
-                    .args(["delete", "--force", &self.id])
-                    .output()
-                    .await;
-                return;
+                let _ = signal(runsc, state, &self.id, "KILL").await;
             }
             Kind::Unit { .. } => {
                 let _ = systemctl(&["kill", "--signal=KILL", &unit(&self.id)]).await;

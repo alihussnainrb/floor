@@ -63,9 +63,6 @@ Smaller things seen on the way:
 - **The Rust framework sends the link's own calls** (`POST /v1/call`, postcard) instead of a JSON
   twin for each: `Cx` has about 50, the JSON bindings 20, and two spellings of one call drift apart.
 
-- **`runsc run` must end by itself.** Killed right after its sandbox, it leaves its record of it,
-  and the next instance with that number doesn't start ("container already exists"). Only where
-  floord runs gVisor itself: a unit has that record in its own `/tmp`.
 - **An instance that can't start must not cost an event its tries.** Otherwise a bad deploy or a
   full server loses every event that arrives meanwhile. The engine tells "never reached the
   function" (`Unreachable`, a failed start) from "the function failed".
