@@ -416,23 +416,53 @@ pub async fn fail(s: &JobsState, slug: &str, id: Uuid, input: FailJob) -> Result
     job(&s.db, slug, id).await
 }
 
-/// How long a job handed back by [`release`] waits before it can be claimed again.
-const RELEASED_SECS: f64 = 1.0;
-
-/// Hand back a claimed job that nothing ran: it's ready again in a moment, and the claim doesn't
-/// count as one of its attempts.
-pub async fn release(s: &JobsState, slug: &str, id: Uuid, lease_token: Uuid) -> Result<()> {
+/// Fail a claimed job for good, whatever attempts it has left: its handler refused it, and would
+/// again. It can still be retried by hand.
+pub async fn reject(s: &JobsState, slug: &str, id: Uuid, lease: Uuid, why: &str) -> Result<()> {
+    let why: String = why.chars().take(2000).collect();
     let done = sqlx::query(
-        "UPDATE jobs.jobs j SET state = 'waiting', attempts = greatest(j.attempts - 1, 0),
-                run_at = now() + make_interval(secs => $4), lease_token = NULL, lease_until = NULL
+        "UPDATE jobs.jobs j SET state = 'failed', finished_at = now(), last_error = $4,
+                lease_token = NULL, lease_until = NULL
          FROM core.projects p
          WHERE p.id = j.project_id AND p.slug = $1 AND j.id = $2 AND j.state = 'running'
            AND j.lease_token = $3",
     )
     .bind(slug)
     .bind(id)
-    .bind(lease_token)
-    .bind(RELEASED_SECS)
+    .bind(lease)
+    .bind(why)
+    .execute(&s.db)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(lease_problem(s, slug, id).await);
+    }
+    Ok(())
+}
+
+/// Hand a claimed job back as if it hadn't been claimed (nothing could run it): the attempt isn't
+/// counted, and it may be claimed again after `after`.
+pub async fn release(
+    s: &JobsState,
+    slug: &str,
+    id: Uuid,
+    lease: Uuid,
+    after: Duration,
+    why: &str,
+) -> Result<()> {
+    let why: String = why.chars().take(2000).collect();
+    let done = sqlx::query(
+        "UPDATE jobs.jobs j SET state = 'waiting', attempts = greatest(j.attempts - 1, 0),
+                run_at = now() + make_interval(secs => $4), last_error = $5,
+                lease_token = NULL, lease_until = NULL
+         FROM core.projects p
+         WHERE p.id = j.project_id AND p.slug = $1 AND j.id = $2 AND j.state = 'running'
+           AND j.lease_token = $3",
+    )
+    .bind(slug)
+    .bind(id)
+    .bind(lease)
+    .bind(after.as_secs_f64())
+    .bind(why)
     .execute(&s.db)
     .await?;
     if done.rows_affected() == 0 {

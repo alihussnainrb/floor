@@ -8,7 +8,7 @@ use floor_core::{Error, Result, projects};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::DeploysState;
+use crate::{DeploysState, functions};
 
 fn check_env(e: &str) -> Result<()> {
     if matches!(e, "production" | "preview" | "all") {
@@ -92,6 +92,7 @@ pub async fn put(
     .bind(secret)
     .fetch_one(&s.db)
     .await?;
+    functions::changed(s, slug);
     Ok(DeployVariable {
         environment: environment.into(),
         name: name.into(),
@@ -163,6 +164,7 @@ pub async fn delete(s: &DeploysState, slug: &str, environment: &str, name: &str)
     if n == 0 {
         return Err(Error::not_found("no such variable"));
     }
+    functions::changed(s, slug);
     Ok(())
 }
 

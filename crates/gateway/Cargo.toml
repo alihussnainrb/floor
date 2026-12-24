@@ -39,6 +39,7 @@ x509-parser.workspace = true
 reqwest.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 reqwest.workspace = true
 
 [lints]

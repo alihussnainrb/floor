@@ -229,6 +229,23 @@ others, so floord never needs root. The sandbox:
 - `MemoryMax` (floor.toml's `memory_mb`), a CPU cap and 256 tasks;
 - the engine's socket, `/run/floor/link.sock`, for framework backends.
 
+## Functions
+
+Projects' functions ([functions.md](functions.md)) run as instances of `floor-fn@.service`, with a
+gVisor sandbox in each. `install-functions.sh`, which install.sh runs, sets up what they need:
+
+- **gVisor, passt** (the sandbox's network) **and Bun**, pinned and checked, in
+  `/usr/local/lib/floor`: about 120 MB of downloads the first time;
+- **`floor-fn@.service`**, a throwaway user per instance with memory and processor limits, and
+  **`floorfn.slice`**, which holds all of them together to 60% of the server's memory;
+- **`/run/floorfn`**, a folder in memory for their sockets and settings;
+- on Ubuntu, an AppArmor profile that lets gVisor make its sandboxes.
+
+It needs no KVM, so it works on ordinary cloud servers, amd64 and arm64. When it fails, install.sh
+goes on and floord starts with functions off, which its log says; run the script again by hand.
+`[functions]` in `floord.toml` has the settings: `enabled`, `memory_mb` for all instances together,
+and `starts` at the same time.
+
 Podman stays only for Garage, the image Floor runs but doesn't build ([deploys.md](deploys.md)).
 
 **A server that ran OpenWA** (WhatsApp numbers before December 2026) keeps `openwa.service`, its

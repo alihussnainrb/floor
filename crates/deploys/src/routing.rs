@@ -2,11 +2,14 @@
 //! pull request), which deploys creates, changes and removes itself. Preview hostnames are added
 //! to the project's hostnames while the preview exists.
 
-use floor::api::{CreateRoute, DeployKind, RouteKind, UpdateRoute};
+use std::sync::Arc;
+
+use floor::api::{CreateRoute, RouteKind};
 use floor_core::{Error, Result};
+use floor_engine::functions::Version;
 use uuid::Uuid;
 
-use crate::{DeploysState, sites};
+use crate::{DeploysState, functions, sites};
 
 /// The note on routes deploys manages; routes without it are an operator's, never touched.
 pub const NOTE_PREFIX: &str = "Deploys: ";
@@ -58,18 +61,25 @@ pub struct Serve<'a> {
     pub project_id: Uuid,
     pub target_id: Uuid,
     pub target: &'a str,
-    pub kind: DeployKind,
+    pub to: To<'a>,
     pub environment: &'a str,
     pub pr: i32,
     pub deployment: Uuid,
     /// `host` or `host/path` (see [`split_mount`]).
     pub hostname: &'a str,
-    /// Apps: where the container answers.
-    pub upstream: Option<String>,
 }
 
-/// Route `hostname` to this deployment, replacing whatever deployment served it.
-pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
+/// What answers a target's requests.
+pub enum To<'a> {
+    /// floord itself, with the site's files.
+    Site,
+    /// The app, at this address.
+    App(String),
+    Functions(&'a Arc<Version>),
+}
+
+/// Route `hostname` to this deployment, replacing whatever deployment served it; the route's id.
+pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<Uuid> {
     if v.environment == "preview" {
         // The project owns its preview hostnames while they exist.
         let owner: Option<Uuid> = sqlx::query_scalar(
@@ -102,16 +112,10 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
     .await?;
     // The old route goes only once the new one serves (below): if the new hostname turns out
     // to be taken, production keeps serving where it was.
-    let (kind, upstreams) = match v.kind {
-        DeployKind::Site => (RouteKind::Floor, Vec::new()),
-        DeployKind::App => (
-            RouteKind::Upstream,
-            vec![
-                v.upstream
-                    .clone()
-                    .ok_or_else(|| Error::invalid("an app needs an upstream"))?,
-            ],
-        ),
+    let (kind, upstreams) = match &v.to {
+        To::Site => (RouteKind::Floor, Vec::new()),
+        To::App(upstream) => (RouteKind::Upstream, vec![upstream.clone()]),
+        To::Functions(_) => (RouteKind::Functions, Vec::new()),
     };
     let (host, prefix) = split_mount(v.hostname)?;
     let existing = floor_gateway::routes::list(&s.gateway, Some(v.project))
@@ -134,26 +138,22 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
                 r.note.trim_start_matches(NOTE_PREFIX)
             )));
         }
-        Some(r) if r.kind == kind => {
-            floor_gateway::routes::update(
-                &s.gateway,
-                r.id,
-                UpdateRoute {
-                    upstreams: (kind == RouteKind::Upstream).then_some(upstreams),
-                    enabled: Some(true),
-                    note: Some(note),
-                    ..UpdateRoute::default()
-                },
-            )
-            .await?;
+        // Also when an app has become functions, or the other way around.
+        Some(r) => {
+            if let To::Functions(version) = &v.to {
+                s.functions()?.serve(r.id, version);
+            }
+            floor_gateway::routes::go_to(&s.gateway, r.id, kind, &upstreams).await?;
             r.id
         }
-        other => {
-            if let Some(r) = other {
-                floor_gateway::routes::delete(&s.gateway, r.id).await?;
+        None => {
+            let id = Uuid::now_v7();
+            if let To::Functions(version) = &v.to {
+                s.functions()?.serve(id, version);
             }
-            floor_gateway::routes::create(
+            floor_gateway::routes::create_as(
                 &s.gateway,
+                id,
                 CreateRoute {
                     hostname: host.to_owned(),
                     // The app sees the whole path (`/api/visits`), as its routes name it.
@@ -205,23 +205,24 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
         }
     }
     sites::reload(s).await?;
-    Ok(())
+    Ok(route_id)
 }
 
 /// Stop serving a target's environment: its route goes, and a preview's hostname too.
 pub async fn unserve(s: &DeploysState, target_id: Uuid, environment: &str, pr: i32) -> Result<()> {
-    let row: Option<(Option<Uuid>, String)> = sqlx::query_as(
+    let row: Option<(Uuid, Option<Uuid>, String)> = sqlx::query_as(
         "DELETE FROM deploys.active WHERE target_id = $1 AND environment = $2 AND pr = $3
-         RETURNING route_id, hostname",
+         RETURNING deployment_id, route_id, hostname",
     )
     .bind(target_id)
     .bind(environment)
     .bind(pr)
     .fetch_optional(&s.db)
     .await?;
-    let Some((route_id, hostname)) = row else {
+    let Some((deployment, route_id, hostname)) = row else {
         return Ok(());
     };
+    functions::gone(s, deployment);
     if let Some(id) = route_id {
         match floor_gateway::routes::delete(&s.gateway, id).await {
             Ok(()) | Err(Error::NotFound(_)) => {}

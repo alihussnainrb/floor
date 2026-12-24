@@ -30,7 +30,9 @@ use std::time::Duration;
 
 use floor_core::{Result, SecretBox};
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use tokio::sync::Notify;
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct WebhooksState {
@@ -48,9 +50,12 @@ pub struct WebhooksState {
     live: tokio::sync::broadcast::Sender<Arc<LiveEvent>>,
 }
 
-/// An event as it's emitted: its project, type and data.
+/// An event as it's emitted: its project, type and data, with the id and time its webhook
+/// deliveries carry.
 #[derive(Debug, Clone)]
 pub struct LiveEvent {
+    pub id: Uuid,
+    pub at: OffsetDateTime,
     pub project: String,
     pub kind: String,
     pub data: serde_json::Value,
@@ -107,14 +112,17 @@ impl WebhooksState {
     /// Record an event for `project` and queue it for every matching endpoint. Returns how many
     /// deliveries were queued. Failures are logged, not returned: the caller's work stands.
     pub async fn emit(&self, project: &str, kind: &str, data: serde_json::Value) -> usize {
+        let id = Uuid::now_v7();
         if self.live.receiver_count() > 0 {
             let _ = self.live.send(Arc::new(LiveEvent {
+                id,
+                at: OffsetDateTime::now_utc(),
                 project: project.to_owned(),
                 kind: kind.to_owned(),
                 data: data.clone(),
             }));
         }
-        match deliver::emit(self, project, kind, data, None).await {
+        match deliver::emit(self, id, project, kind, data, None).await {
             Ok(n) => n,
             Err(e) => {
                 tracing::warn!(%project, event = %kind, error = %e, "queueing webhook event failed");

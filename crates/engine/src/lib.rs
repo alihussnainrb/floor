@@ -13,8 +13,12 @@
 //!   and the one before is told to drain (it finishes what it has; its acks still count);
 //! - **answers its calls** in process, for its own project only: realtime, MQTT publish, device
 //!   commands, KV, queues, secrets ([`services`]).
+//!
+//! Functions (docs/functions.md) get the same triggers as signed HTTP requests and make the same
+//! calls over a socket of their own: [`functions`].
 
 pub(crate) mod conn;
+pub mod functions;
 pub mod http;
 pub mod services;
 mod token;
@@ -33,6 +37,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 pub use conn::{handle, serve};
+pub use functions::ProjectEvent;
 pub use services::{ClaimedJob, FloorServices, Services};
 
 /// Triggers a backend may have in flight before more wait.
@@ -47,6 +52,8 @@ const TICK_CHECK: Duration = Duration::from_millis(20);
 const WAITING_CHECK: Duration = Duration::from_millis(100);
 /// How often a job loop looks again while its team's function calls are stopped.
 const STOPPED_CHECK: Duration = Duration::from_secs(1);
+/// How long a job handed back to its queue waits there before it can be claimed again.
+const RELEASED_FOR: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
@@ -54,6 +61,7 @@ pub struct EngineConfig {
     pub listen: String,
     pub max_inflight: usize,
     pub max_parked: usize,
+    pub functions: functions::FunctionsConfig,
 }
 
 impl EngineConfig {
@@ -62,6 +70,7 @@ impl EngineConfig {
             listen: listen.into(),
             max_inflight: DEFAULT_MAX_INFLIGHT,
             max_parked: DEFAULT_MAX_PARKED,
+            functions: functions::FunctionsConfig::default(),
         }
     }
 }
@@ -222,6 +231,10 @@ struct Inner {
     next_trigger: AtomicU64,
     /// Told of each trigger for a project (idle backends sleep and wake).
     activity: std::sync::RwLock<Option<TriggerActivity>>,
+    functions: functions::Functions,
+    /// Held while a project's schedules and channels are written: the last writer has read
+    /// what's live last.
+    syncing: tokio::sync::Mutex<()>,
 }
 
 /// A trigger (not a tick) for this project's backend: note it. A future comes back when the
@@ -244,8 +257,11 @@ impl EngineState {
         services: Arc<dyn Services>,
         config: EngineConfig,
     ) -> Self {
+        let functions = functions::Functions::new(services.clone(), config.functions.clone());
         let me = Self {
             inner: Arc::new(Inner {
+                functions,
+                syncing: tokio::sync::Mutex::default(),
                 db,
                 secrets,
                 services,
@@ -335,10 +351,13 @@ impl EngineState {
         }
     }
 
-    /// Whether `n` more messages on `topic` can wait for the project's backend without pushing
-    /// others out. True when nothing there wants them one by one, and when no backend is up
-    /// (they wait, and the oldest go, as ever).
+    /// Whether `n` more messages on `topic` can wait for the project's backend and its functions
+    /// without pushing others out. True when nothing there wants them one by one, and when no
+    /// backend is up (they wait, and the oldest go, as ever).
     pub fn has_mqtt_room(&self, topic: &str, n: usize) -> bool {
+        if !self.inner.functions.has_mqtt_room(topic, n) {
+            return false;
+        }
         let Some(project) = topic.split('/').next() else {
             return true;
         };
@@ -354,11 +373,13 @@ impl EngineState {
             || slot.parked.len() + n <= self.inner.config.max_parked
     }
 
-    /// An MQTT message: to the project's live backend if one of its filters matches.
+    /// An MQTT message: to the project's live backend if one of its filters matches, and to its
+    /// functions.
     pub fn on_mqtt(&self, topic: &str, payload: &[u8], retain: bool) {
         if floor_realtime::connect::is_ring(topic) {
             return;
         }
+        self.inner.functions.on_mqtt(topic, payload, retain);
         let Some(project) = topic.split('/').next() else {
             return;
         };
@@ -742,32 +763,8 @@ impl EngineState {
                     new_queues.push(queue.clone());
                 }
             }
-            let crons: Vec<CronSpec> = specs
-                .iter()
-                .filter_map(|s| match s {
-                    Spec::Cron(c) => Some(c.clone()),
-                    _ => None,
-                })
-                .collect();
-            let channels: Vec<ChannelSpec> = specs
-                .iter()
-                .filter_map(|s| match s {
-                    Spec::Channel(c) => Some(c.clone()),
-                    _ => None,
-                })
-                .collect();
-            let services = self.inner.services.clone();
-            let p = project.to_owned();
-            // The live version's schedules and channels become the project's: new ones added,
-            // changed ones updated, ones it dropped removed.
-            tokio::spawn(async move {
-                if let Err(e) = services.sync_cron(&p, &crons).await {
-                    tracing::warn!(project = %p, error = %e, "keeping the backend's cron entries failed");
-                }
-                if let Err(e) = services.sync_channels(&p, &channels).await {
-                    tracing::warn!(project = %p, error = %e, "keeping the backend's realtime channels failed");
-                }
-            });
+            // The live version's schedules and channels become the project's.
+            self.sync_declared(project);
             slot.specs = specs;
             self.pump(project, slot);
             let start = wants_devices && !slot.devices_listening;
@@ -796,11 +793,41 @@ impl EngineState {
             let me = self.clone();
             let project = project.to_owned();
             tokio::spawn(async move {
-                while let Some((kind, json)) = rx.recv().await {
-                    me.on_event(&project, &kind, json);
+                while let Some(e) = rx.recv().await {
+                    me.on_event(&project, &e.kind, e.json);
                 }
             });
         }
+    }
+
+    /// Makes the project's schedules and channels what its live backend and functions declare:
+    /// new ones added, changed ones updated, ones they dropped removed.
+    pub(crate) fn sync_declared(&self, project: &str) {
+        let (me, project) = (self.clone(), project.to_owned());
+        tokio::spawn(async move {
+            let _one = me.inner.syncing.lock().await;
+            let (mut crons, mut channels) = me.inner.functions.declared(&project);
+            if let Some(slot) = me.inner.projects.lock().expect("engine lock").get(&project) {
+                for s in &slot.specs {
+                    match s {
+                        Spec::Cron(c) if crons.iter().all(|o| o.name != c.name) => {
+                            crons.push(c.clone());
+                        }
+                        Spec::Channel(c) if channels.iter().all(|o| o.name != c.name) => {
+                            channels.push(c.clone());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let services = &me.inner.services;
+            if let Err(e) = services.sync_cron(&project, &crons).await {
+                tracing::warn!(%project, error = %e, "keeping the backend's cron entries failed");
+            }
+            if let Err(e) = services.sync_channels(&project, &channels).await {
+                tracing::warn!(%project, error = %e, "keeping the backend's realtime channels failed");
+            }
+        });
     }
 
     pub(crate) fn ack(&self, project: &str, conn: u64, id: u64, error: Option<String>) {
@@ -852,7 +879,10 @@ impl EngineState {
     fn release_job(&self, project: &str, job: JobRef) {
         let services = self.inner.services.clone();
         let project = project.to_owned();
-        tokio::spawn(async move { services.release_job(&project, job).await });
+        tokio::spawn(async move {
+            let why = "no backend could take it".to_owned();
+            services.release_job(&project, job, RELEASED_FOR, why).await
+        });
     }
 
     /// Waits until one more function call may run for `project`: at once, unless its team is
@@ -1061,11 +1091,13 @@ impl EngineState {
 
     /// What's connected for `project`, for the console and the CLI.
     pub fn status(&self, project: &str) -> ProjectBackends {
+        let functions = self.inner.functions.status(project);
         let projects = self.inner.projects.lock().expect("engine lock");
         let Some(slot) = projects.get(project) else {
             return ProjectBackends {
                 project: project.to_owned(),
                 max_waiting: self.inner.config.max_parked,
+                functions,
                 ..Default::default()
             };
         };
@@ -1106,6 +1138,7 @@ impl EngineState {
             batched_messages: slot.batched_messages,
             gathering: slot.batches.values().map(|b| b.messages.len()).sum(),
             max_waiting: self.inner.config.max_parked,
+            functions,
         }
     }
 }
@@ -1329,6 +1362,9 @@ pub struct ProjectBackends {
     pub gathering: usize,
     /// How many may wait before the oldest are dropped.
     pub max_waiting: usize,
+    /// The project's functions, when it has any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub functions: Option<functions::FunctionsStatus>,
 }
 
 #[derive(Debug, Serialize)]
