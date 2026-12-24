@@ -6,10 +6,10 @@ frameworks implement it (`@usefloor/functions` for TypeScript in [`sdk-functions
 self-hosted floord or another platform can drive the same code. The plan behind it is
 [framework v2](https://claude.ai/artifact/MJJkuMGnLWRoBo6Gmwbj9c); Linear YAR-176.
 
-**Status:** the TypeScript framework implements this page, and so does floord: events and the
-bindings socket (`crates/engine/src/functions`), sandboxes started on demand and callers' requests
-(`crates/functions`), and deploys (`crates/deploys/src/functions.rs`). Functions mode for Rust is
-next (YAR-179). Framework backends keep the [Floor link](engine.md) meanwhile.
+**Status:** both frameworks implement this page, and so does floord: events and the bindings
+socket (`crates/engine/src/functions`), sandboxes started on demand and callers' requests
+(`crates/functions`), and deploys (`crates/deploys/src/functions.rs`). A Rust app can be functions
+([below](#rust)) or a backend on the [Floor link](engine.md), which `usefloor` 0.7 still has.
 
 ## The idea
 
@@ -66,7 +66,8 @@ project = "gate"
 
 [functions]
 # mount = "gate.example.com/api"   # default: /api on the project's own address
-# build = "bun install --frozen-lockfile && bun run build"   # the default
+# build = "bun install --frozen-lockfile && bun run build"   # the default; with a Cargo.toml and
+#                                  # no package.json, "cargo build --release --locked"
 # include = ["templates"]          # files it reads as it runs, besides what's built
 # memory_mb = 256                  # 64 to 8192; over the manifest's `limits`, like `idle`
 # cpu = 1
@@ -262,6 +263,11 @@ Delivery is at least once: a handler must tolerate seeing an event twice. Use
 | `POST /v1/messages` | as `POST /v1/projects/{slug}/messages` | the message |
 | `GET /v1/secrets/{name}` | | `{ value }`, or 404 |
 | `GET /v1/jwks` | | the project's public signing keys now |
+| `POST /v1/call` | one of the [link](engine.md)'s calls (`floor::link::Call`), in postcard | its `Reply`, in postcard; errors as above |
+
+`/v1/call` is how the Rust framework calls Floor: everything `Cx` does on a linked backend, in the
+link's own words. A call there is under the same rules and rates as its JSON twin. Subscriptions
+aren't: their messages need a connection that stays.
 
 Keys and names are URL-encoded path segments. Publishing on a channel the manifest declares with
 `org: true` needs `org`: without it the message would go to nobody or to everybody, so it's
@@ -270,6 +276,30 @@ refused.
 Each project has a rate per kind of call, and double that in a burst: KV 2,000 a second; realtime
 and MQTT 1,000; devices, queues, locks and rate limits 500; commands and files 100; secrets 50;
 messages 20. At most 64 calls run at once. Beyond that a call gets 429 (`too_many`).
+
+## Rust
+
+An app on the [Rust framework](framework.md) becomes functions by `[functions]` in `floor.toml` in
+place of `[backend]`. Its files, attributes and `Cx` stay as they are;
+[`examples/functions/gate-rust`](../examples/functions/gate-rust) is one.
+
+`floor deploy` builds the crate, asks the binary for its manifest (`--functions-manifest`), and
+ships the two with the migrations. In the sandbox Floor sets `FLOOR_LISTEN`, and `floor::run` then
+serves requests and events there instead of linking.
+
+What needs a process that stays, functions can't have, and the build refuses it with the reason:
+
+| | Instead |
+|---|---|
+| `#[ws]`, `cx.subscribe` | a realtime channel: its connections are Floor's (`cx.subscribe` fails when it's called, the build can't see it) |
+| `#[background]` | `#[cron]` or `#[job]` |
+| `#[every("30s")]` | whole minutes that divide an hour, or hours that divide a day: they become a schedule, on the clock and not from the start |
+| Rust files in `db/migrations` | SQL, or a `#[job]` to run once |
+
+What a handler's error means for its event: `Error::BadRequest`, or a body that isn't what the
+handler takes, refuses it for good. Any other error is tried again, as a linked backend's jobs are.
+`#[mqtt]` and `#[device]` events are tried again too, which the link doesn't do. Two handlers on
+overlapping MQTT filters each get the message, where a linked backend's first one gets it.
 
 ## The manifest
 

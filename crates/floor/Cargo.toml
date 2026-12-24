@@ -3,7 +3,7 @@
 # says `use floor::…`. Published on its own versions.
 name = "usefloor"
 description = "Floor in one crate: the framework for product backends, the floor CLI, and Floor's API client and types"
-version = "0.6.2"
+version = "0.7.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -35,7 +35,10 @@ app = [
     "dep:serde_urlencoded",
     "dep:serde_html_form",
     "dep:base64",
+    "dep:hex",
+    "dep:hmac",
     "dep:memchr",
+    "dep:p256",
     "dep:sha2",
     "dep:sqlx",
     "dep:tokio-tungstenite",
@@ -123,7 +126,7 @@ http = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 humantime-serde = { workspace = true, optional = true }
 iana-time-zone = { version = "0.1.65", optional = true }
-hyper = { workspace = true, features = ["http1", "server"], optional = true }
+hyper = { workspace = true, features = ["http1", "client", "server"], optional = true }
 hyper-util = { workspace = true, features = ["server-graceful", "http1", "tokio"], optional = true }
 matchit = { workspace = true, optional = true }
 p256 = { workspace = true, optional = true }

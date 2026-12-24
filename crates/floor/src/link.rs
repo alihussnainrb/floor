@@ -705,6 +705,12 @@ pub fn encode<T: Serialize>(msg: &T) -> Result<Vec<u8>> {
     Ok(frame)
 }
 
+/// A message's postcard bytes without a frame, for an HTTP body (`POST /v1/call` of the bindings,
+/// docs/functions.md); [`decode`] reads them.
+pub fn to_bytes<T: Serialize>(msg: &T) -> Result<Vec<u8>> {
+    Ok(postcard::to_stdvec(msg)?)
+}
+
 pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     Ok(postcard::from_bytes(body)?)
 }

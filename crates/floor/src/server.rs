@@ -9,6 +9,11 @@
 //! | `FLOOR_LOG` | log filter, default `info,sqlx=warn` |
 //! | `FLOOR_LOG_FORMAT` | `text` or `json`; by default text in a terminal, else JSON |
 //!
+//! | `FLOOR_LISTEN` | set by Floor where the app runs as functions (docs/functions.md): `floor::run` then serves requests and events there, and needs none of the above but `DATABASE_URL` and the log's |
+//!
+//! `--functions-manifest <entry>` prints `.floor/manifest.json` for functions whose binary is
+//! `<entry>` in the release, and exits (`floor deploy` asks for it).
+//!
 //! `--describe` prints the backend's manifest and exits. `--migrate` applies `db/migrations` to
 //! `DATABASE_URL`, prints each one it applied, and exits: a deploy's migration step.
 
@@ -37,7 +42,8 @@ const DRAIN_WITHIN: Duration = Duration::from_secs(30);
 
 /// Runs the backend until floord drains it or it's told to stop.
 pub fn run(app: App) -> ExitCode {
-    crate::logs::init();
+    let function = crate::functions::Config::from_env();
+    crate::logs::init(function.is_some());
     if std::env::args().any(|a| a == "--describe") {
         println!(
             "{}",
@@ -47,6 +53,21 @@ pub fn run(app: App) -> ExitCode {
     }
     if std::env::args().any(|a| a == "--migrate") {
         return migrate_only(&app);
+    }
+    if let Some(entry) = std::env::args()
+        .skip_while(|a| a != "--functions-manifest")
+        .nth(1)
+    {
+        return match crate::functions::manifest(&app, &entry) {
+            Ok(m) => {
+                println!("{}", serde_json::to_string_pretty(&m).unwrap_or_default());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("floor: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     // The dashboard's side: `--ts web/src/floor.gen.ts`, `--openapi openapi.json`, `--zod …`.
     let args: Vec<String> = std::env::args().collect();
@@ -70,7 +91,11 @@ pub fn run(app: App) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match rt.block_on(serve(app)) {
+    let served = match function {
+        Some(config) => rt.block_on(crate::functions::serve(app, config)),
+        None => rt.block_on(serve(app)),
+    };
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = format!("{e:#}"), "the backend stopped");
@@ -379,12 +404,17 @@ async fn serve(app: App) -> anyhow::Result<()> {
             std::env::var("PORT").unwrap_or_else(|_| "3000".into())
         ),
     };
-    let listener = tokio::net::TcpListener::bind(&addr)
+    let listener = Listener::bind(&addr)
         .await
         .with_context(|| format!("listening on {addr}"))?;
     tracing::info!(%addr, project, backend = %name, "serving");
     let (stop_tx, stop_rx) = watch::channel(false);
-    let http = tokio::spawn(serve_http(rt.clone(), listener, stop_rx.clone()));
+    let http = tokio::spawn(serve_http(
+        rt.clone(),
+        listener,
+        stop_rx.clone(),
+        DRAIN_WITHIN,
+    ));
 
     // Background tasks run in the live version only: after ready, until drained.
     let in_flight = Arc::new(AtomicUsize::new(0));
@@ -497,7 +527,7 @@ async fn reconnect(
 }
 
 /// Becomes true once SIGTERM or Ctrl-C arrives.
-fn stop_signal() -> watch::Receiver<bool> {
+pub(crate) fn stop_signal() -> watch::Receiver<bool> {
     let (tx, rx) = watch::channel(false);
     tokio::spawn(async move {
         terminated().await;
@@ -507,7 +537,7 @@ fn stop_signal() -> watch::Receiver<bool> {
 }
 
 /// Returns once it's time to stop (at once if it already is).
-async fn stopped(signal: &mut watch::Receiver<bool>) {
+pub(crate) async fn stopped(signal: &mut watch::Receiver<bool>) {
     let _ = signal.wait_for(|s| *s).await;
 }
 
@@ -527,10 +557,42 @@ async fn terminated() {
     }
 }
 
-async fn serve_http(
+/// Where HTTP is served.
+pub(crate) enum Listener {
+    Tcp(tokio::net::TcpListener),
+    #[cfg(unix)]
+    Unix(tokio::net::UnixListener),
+}
+
+impl Listener {
+    /// `<host>:<port>`, or `unix:<path>`.
+    pub async fn bind(at: &str) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        if let Some(path) = at.strip_prefix("unix:") {
+            return Ok(Self::Unix(tokio::net::UnixListener::bind(path)?));
+        }
+        Ok(Self::Tcp(tokio::net::TcpListener::bind(at).await?))
+    }
+
+    async fn accept(&self) -> std::io::Result<Box<dyn crate::ws::Io>> {
+        Ok(match self {
+            Self::Tcp(l) => {
+                let (s, _) = l.accept().await?;
+                let _ = s.set_nodelay(true);
+                Box::new(s)
+            }
+            #[cfg(unix)]
+            Self::Unix(l) => Box::new(l.accept().await?.0),
+        })
+    }
+}
+
+/// Serves until told to stop; then what's being answered has `drain` to finish.
+pub(crate) async fn serve_http(
     rt: Arc<Runtime>,
-    listener: tokio::net::TcpListener,
+    listener: Listener,
     mut stop: watch::Receiver<bool>,
+    drain: Duration,
 ) {
     // Each connection finishes what it's doing when told to stop (WebSockets need upgrades,
     // which hyper-util's graceful helper doesn't take, so this is the same by hand).
@@ -539,8 +601,11 @@ async fn serve_http(
         while conns.try_join_next().is_some() {}
         tokio::select! {
             r = listener.accept() => {
-                let Ok((stream, _)) = r else { continue };
-                let _ = stream.set_nodelay(true);
+                let Ok(stream) = r else {
+                    // Out of file descriptors, say: again at once would be a busy loop.
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
+                };
                 let rt = rt.clone();
                 let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
                     let rt = rt.clone();
@@ -565,10 +630,7 @@ async fn serve_http(
         }
     }
     drop(listener);
-    let _ = tokio::time::timeout(DRAIN_WITHIN, async {
-        while conns.join_next().await.is_some() {}
-    })
-    .await;
+    let _ = tokio::time::timeout(drain, async { while conns.join_next().await.is_some() {} }).await;
 }
 
 async fn handle(
@@ -579,6 +641,16 @@ async fn handle(
         return upgrade(rt, req).await;
     }
     let (parts, body) = req.into_parts();
+    if let Some(events) = &rt.events
+        && let Some(name) = parts.uri.path().strip_prefix(crate::functions::PATH)
+        && parts.method == http::Method::POST
+    {
+        let limited = Limited::new(body, crate::functions::MAX_BODY);
+        return to_hyper(match limited.collect().await {
+            Ok(b) => events.deliver(rt, name, &parts.headers, b.to_bytes()).await,
+            Err(_) => crate::Response::new(413, "the event is too large, or was cut off"),
+        });
+    }
     // The route's own limit, before the body is read.
     let max = rt.body_limit(&parts.method, parts.uri.path());
     let body = match Limited::new(body, max).collect().await {

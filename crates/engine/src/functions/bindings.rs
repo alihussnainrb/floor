@@ -167,6 +167,18 @@ impl Caller {
             .await
             .map_err(Refusal::from_call)
     }
+
+    /// Refuses a message to everybody on a channel that's per organization: every organization
+    /// would hear it. An event from a device that's in no organization is the usual way to get
+    /// here.
+    fn needs_org(&self, channel: &str) -> Result<(), Refusal> {
+        if self.channels.iter().any(|c| c.name == channel && c.org) {
+            return Err(Refusal::invalid(format!(
+                "channel {channel:?} is per organization: say which with `org`"
+            )));
+        }
+        Ok(())
+    }
 }
 
 fn read<T: DeserializeOwned>(body: &Bytes) -> Result<T, Refusal> {
@@ -218,14 +230,10 @@ async fn realtime(State(s): S, body: Bytes) -> Answer {
                 .await
                 .map_err(Refusal::from_call)?,
         ),
-        // Without one, every organization would hear it. An event from a device that's in no
-        // organization is the usual way to get here.
-        None if s.channels.iter().any(|c| c.name == name && c.org) => {
-            return Err(Refusal::invalid(format!(
-                "channel {name:?} is per organization: say which with `org`"
-            )));
+        None => {
+            s.needs_org(name)?;
+            None
         }
-        None => None,
     };
     let (channel, json) = (format!("app:{name}"), p.data.to_string());
     let call = match org {
@@ -607,6 +615,109 @@ async fn jwks(State(s): S) -> Answer {
     ok(&s.services.jwks().await.map_err(Refusal::from_call)?)
 }
 
+// --- the link's calls --------------------------------------------------------------------------
+
+/// The path of [`linked`], which counts against its call's own rate and not one for all of them.
+const CALL: &str = "/v1/call";
+
+/// Which rate a call counts against and what the metrics say it was, put on its answer.
+#[derive(Clone, Copy)]
+struct Kind(&'static str);
+
+/// The kind of one of the link's calls: the same as its JSON twin's, where it has one. `None` is
+/// a call that needs a link: a subscription's messages have nowhere to go here, and a function
+/// checks tokens itself.
+fn kind_of(c: &Call) -> Option<&'static str> {
+    Some(match c {
+        Call::Subscribe { .. } | Call::Unsubscribe { .. } | Call::VerifyUser { .. } => return None,
+        Call::RealtimePublish { .. } | Call::RealtimePublishIn { .. } => "realtime",
+        Call::MqttPublish { .. } => "mqtt",
+        Call::DeviceCommand { .. } => "commands",
+        Call::KvGet { .. }
+        | Call::KvSet { .. }
+        | Call::KvSetNx { .. }
+        | Call::KvCas { .. }
+        | Call::KvIncr { .. }
+        | Call::KvDelete { .. } => "kv",
+        Call::Lock { .. } | Call::LockRenew { .. } | Call::Unlock { .. } => "locks",
+        Call::RateLimit { .. } => "rate-limits",
+        Call::Enqueue { .. } => "queues",
+        Call::Secret { .. } => "secrets",
+        Call::Notify { .. } => "messages",
+        Call::BlobUploadUrl { .. }
+        | Call::BlobDownloadUrl { .. }
+        | Call::BlobDelete { .. }
+        | Call::BlobGet { .. }
+        | Call::BlobPut { .. }
+        | Call::BlobHead { .. }
+        | Call::MediaInfo { .. }
+        | Call::MediaRead { .. } => "files",
+        Call::DeviceGet { .. }
+        | Call::DeviceConfig { .. }
+        | Call::DeviceList { .. }
+        | Call::DeviceListIn { .. }
+        | Call::DeviceSetOrg { .. }
+        | Call::DeviceApprove { .. }
+        | Call::DeviceRevoke { .. }
+        | Call::DeviceClaimCodes { .. }
+        | Call::DeviceClaim { .. }
+        | Call::DeviceToken { .. } => "devices",
+        _ => "other",
+    })
+}
+
+/// One of the link's calls as it is on the link, in postcard, and its reply the same way: how
+/// the Rust framework calls Floor, so that everything a linked backend can do, a function can.
+async fn linked(State(s): S, body: Bytes) -> Response {
+    let call: Call = match floor::link::decode(&body) {
+        Ok(c) => c,
+        Err(_) => {
+            return Refusal {
+                status: StatusCode::NOT_FOUND,
+                code: "no_such_call",
+                message: "this Floor doesn't know that call: it's older than the framework".into(),
+            }
+            .into_response();
+        }
+    };
+    let Some(kind) = kind_of(&call) else {
+        return Refusal::invalid("functions don't have this call").into_response();
+    };
+    let answer = if s.project.limits.take(kind, Instant::now()) {
+        run_linked(&s, call).await
+    } else {
+        Err(over(kind))
+    };
+    let mut res = answer.into_response();
+    res.extensions_mut().insert(Kind(kind));
+    res
+}
+
+async fn run_linked(s: &Caller, mut call: Call) -> Answer {
+    match &mut call {
+        Call::RealtimePublish { channel, .. } => {
+            s.needs_org(channel.strip_prefix("app:").unwrap_or(channel))?;
+        }
+        // By its slug too: as an id it'd be nobody's, and the message would go nowhere.
+        Call::RealtimePublishIn { org, .. } => {
+            let id = s.services.org_id(&s.who, org).await;
+            *org = id.map_err(Refusal::from_call)?;
+        }
+        _ => {}
+    }
+    let reply = s.call(call).await?;
+    let bytes = floor::link::to_bytes(&reply)
+        .map_err(|e| Refusal::from_call(format!("the reply can't be sent: {e}")))?;
+    Ok(([(header::CONTENT_TYPE, "application/x-postcard")], bytes).into_response())
+}
+
+fn over(kind: &'static str) -> Refusal {
+    Refusal::busy(format!(
+        "over {} {kind} calls a second for this project",
+        per_second(kind)
+    ))
+}
+
 // --- the socket --------------------------------------------------------------------------------
 
 /// The kind of call, for its rate and the metrics.
@@ -631,8 +742,10 @@ fn kind(path: &str) -> &'static str {
 
 /// Every call goes through here: its rate, its place among those running, its count.
 async fn admit(State(s): S, req: Request<Body>, next: Next) -> Response {
-    let kind = kind(req.uri().path());
-    let res = if s.project.limits.take(kind, Instant::now()) {
+    let path = req.uri().path();
+    let kind = kind(path);
+    // What a call of the link's is, its body says: `linked` counts it.
+    let res = if path == CALL || s.project.limits.take(kind, Instant::now()) {
         match tokio::time::timeout(OPEN_WAIT, s.project.limits.open.acquire()).await {
             Ok(Ok(_open)) => next.run(req).await,
             _ => Refusal::busy(format!(
@@ -641,12 +754,9 @@ async fn admit(State(s): S, req: Request<Body>, next: Next) -> Response {
             .into_response(),
         }
     } else {
-        Refusal::busy(format!(
-            "over {} {kind} calls a second for this project",
-            per_second(kind)
-        ))
-        .into_response()
+        over(kind).into_response()
     };
+    let kind = res.extensions().get::<Kind>().map_or(kind, |k| k.0);
     metrics::counter!("floor_functions_bindings_total",
     "project" => s.who.project.clone(), "call" => kind,
     "outcome" => match res.status().as_u16() {
@@ -678,6 +788,7 @@ fn router(caller: Arc<Caller>) -> Router {
         .route("/v1/messages", post(message))
         .route("/v1/secrets/{name}", get(secret))
         .route("/v1/jwks", get(jwks))
+        .route(CALL, post(linked))
         // Not `not_found`: a function would take that for a key or a device that isn't there.
         .fallback(async || Refusal {
             status: StatusCode::NOT_FOUND,

@@ -18,6 +18,7 @@ members = [
     "crates/floor",
     "crates/floor-macros",
     "examples/backends/gate",
+    "examples/functions/gate-rust",
     "crates/media",
     "crates/releases",
     "crates/ai",
@@ -53,7 +54,7 @@ floor-gateway = { path = "crates/gateway" }
 floor-engine = { path = "crates/engine" }
 floor-functions = { path = "crates/functions" }
 # The one crate products use: features pick its parts (crates/floor/Cargo.toml).
-floor = { path = "crates/floor", version = "0.6.2", package = "usefloor", default-features = false }
+floor = { path = "crates/floor", version = "0.7.0", package = "usefloor", default-features = false }
 floor-macros = { path = "crates/floor-macros", version = "0.6.2", package = "usefloor-macros" }
 floor-media = { path = "crates/media" }
 floor-releases = { path = "crates/releases" }

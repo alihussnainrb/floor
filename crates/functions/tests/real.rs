@@ -1,11 +1,12 @@
-//! The gate (`examples/functions/gate`, built by the TypeScript framework) as Floor runs it: a
-//! device publishes plates to Floor's broker, the functions write visits to the project's own
+//! The gate (`examples/functions/gate`, on the TypeScript framework, and `gate-rust`) as Floor
+//! runs it: a device publishes plates to Floor's broker, the functions write visits to the project's own
 //! Postgres and answer over MQTT, realtime and a queue.
 //!
 //! These need what `cargo test` alone doesn't have, so they only run when asked for
 //! (`--ignored`; CI's `functions` job does, once per runner):
 //!
-//! - the example built: `bun run build` there;
+//! - the examples built: `bun run build` in `gate`, and what `floor deploy` does for Rust in
+//!   `gate-rust` (`build.sh` there);
 //! - `FLOOR_TEST_RUNNER`: `process` (default), `gvisor` or `systemd`;
 //! - gVisor, passt and Bun where `deploy/server/install-functions.sh` puts them, or elsewhere:
 //!   `FLOOR_TEST_RUNSC`, `FLOOR_TEST_PASST` and `FLOOR_TEST_BUN`;
@@ -389,8 +390,20 @@ impl Floor {
 #[sqlx::test(migrator = "MIGRATOR")]
 #[ignore = "needs the example's build and Bun: see the top of this file"]
 async fn plates_become_visits(db: PgPool) {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/functions/gate");
-    let app = app.canonicalize().unwrap();
+    a_day_at_the_gate(db, "gate").await;
+}
+
+/// The same with the Rust framework's gate: a program of its own, and no Bun.
+#[sqlx::test(migrator = "MIGRATOR")]
+#[ignore = "needs the example's build: see the top of this file"]
+async fn plates_become_visits_in_rust(db: PgPool) {
+    a_day_at_the_gate(db, "gate-rust").await;
+}
+
+/// `example` of `examples/functions`, from its first plate to being replaced in a rush.
+async fn a_day_at_the_gate(db: PgPool, example: &str) {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/functions");
+    let app = app.join(example).canonicalize().unwrap();
     let f = Floor::start(db, &app, true, None).await;
     let mine = {
         let it = floor_data::databases::reveal(&f.data, &f.project)
@@ -425,8 +438,7 @@ async fn plates_become_visits(db: PgPool) {
     .await
     .unwrap();
 
-    let manifest =
-        std::fs::read(app.join(".floor/manifest.json")).expect("bun run build, in the example");
+    let manifest = std::fs::read(app.join(".floor/manifest.json")).expect("the example's build");
     f.engine.activate_functions(f.version("v1", &manifest));
     let mut heard = f.realtime.hub.subscribe(&f.project);
     let (cam, mut barrier) = f.device("cam-1").await;

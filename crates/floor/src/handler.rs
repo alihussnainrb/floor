@@ -657,14 +657,13 @@ impl FromTrigger for MqttBatchRaw {
     }
 }
 
-pub(crate) type TriggerFn =
-    Arc<dyn Fn(Cx, &str, &Trigger) -> BoxFuture<Result<(), String>> + Send + Sync>;
-pub(crate) type TickFn = Arc<dyn Fn(Cx) -> BoxFuture<Result<(), String>> + Send + Sync>;
+pub(crate) type TriggerFn = Arc<dyn Fn(Cx, &str, &Trigger) -> BoxFuture<Result<()>> + Send + Sync>;
+pub(crate) type TickFn = Arc<dyn Fn(Cx) -> BoxFuture<Result<()>> + Send + Sync>;
 pub(crate) type BackgroundFn = Arc<dyn Fn(Cx, Stop) -> BoxFuture<Result<(), String>> + Send + Sync>;
 
 /// An `async fn(Cx, Mqtt<T> | MqttRaw | Job<T> | DeviceEvent) -> Result<()>`.
 pub trait TriggerHandler<A>: Clone + Send + Sync + 'static {
-    fn call(self, cx: Cx, project: &str, t: &Trigger) -> BoxFuture<Result<(), String>>;
+    fn call(self, cx: Cx, project: &str, t: &Trigger) -> BoxFuture<Result<()>>;
 }
 
 impl<F, Fut, A> TriggerHandler<A> for F
@@ -673,18 +672,15 @@ where
     Fut: Future<Output = Result<()>> + Send + 'static,
     A: FromTrigger + Send + 'static,
 {
-    fn call(self, cx: Cx, project: &str, t: &Trigger) -> BoxFuture<Result<(), String>> {
+    fn call(self, cx: Cx, project: &str, t: &Trigger) -> BoxFuture<Result<()>> {
         let arg = A::from_trigger(project, t);
-        Box::pin(async move {
-            let arg = arg.map_err(|e| e.to_string())?;
-            (self)(cx, arg).await.map_err(|e| e.to_string())
-        })
+        Box::pin(async move { (self)(cx, arg?).await })
     }
 }
 
 /// An `async fn(Cx) -> Result<()>`: a tick.
 pub trait TickHandler: Clone + Send + Sync + 'static {
-    fn call(self, cx: Cx) -> BoxFuture<Result<(), String>>;
+    fn call(self, cx: Cx) -> BoxFuture<Result<()>>;
 }
 
 impl<F, Fut> TickHandler for F
@@ -692,8 +688,8 @@ where
     F: Fn(Cx) -> Fut + Clone + Send + Sync + 'static,
     Fut: Future<Output = Result<()>> + Send + 'static,
 {
-    fn call(self, cx: Cx) -> BoxFuture<Result<(), String>> {
-        Box::pin(async move { (self)(cx).await.map_err(|e| e.to_string()) })
+    fn call(self, cx: Cx) -> BoxFuture<Result<()>> {
+        Box::pin((self)(cx))
     }
 }
 

@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! my-backend/
-//! ├── Cargo.toml          floor = { package = "usefloor", version = "0.6" }; the same in build-dependencies with features = ["build"]
+//! ├── Cargo.toml          floor = { package = "usefloor", version = "0.7" }; the same in build-dependencies with features = ["build"]
 //! ├── build.rs            fn main() { floor::build::generate() }
 //! ├── src/lib.rs          floor::app!();  (and the crate's own modules)
 //! ├── src/main.rs         fn main() -> std::process::ExitCode { floor::run(my_backend::app()) }
@@ -48,6 +48,8 @@ mod codegen;
 mod cx;
 #[cfg(feature = "app")]
 mod error;
+#[cfg(feature = "app")]
+mod functions;
 #[cfg(feature = "app")]
 mod handler;
 #[cfg(feature = "app")]

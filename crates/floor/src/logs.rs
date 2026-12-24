@@ -12,13 +12,14 @@ use tracing::Span;
 /// Whether lines are JSON, so that fields are worth adding. In a terminal they'd only be noise.
 static JSON: AtomicBool = AtomicBool::new(false);
 
-/// Reads `FLOOR_LOG` (the filter) and `FLOOR_LOG_FORMAT` (`json` or `text`).
-pub(crate) fn init() {
+/// Reads `FLOOR_LOG` (the filter) and `FLOOR_LOG_FORMAT` (`json` or `text`). A `function`'s lines
+/// are shown to people as they're printed, so they're text unless asked otherwise.
+pub(crate) fn init(function: bool) {
     let filter = std::env::var("FLOOR_LOG").unwrap_or_else(|_| "info,sqlx=warn".into());
     let json = match std::env::var("FLOOR_LOG_FORMAT").as_deref() {
         Ok("json") => true,
         Ok("text") => false,
-        _ => !std::io::stdout().is_terminal(),
+        _ => !function && !std::io::stdout().is_terminal(),
     };
     let lines = tracing_subscriber::fmt().with_env_filter(filter);
     let set = if json {
