@@ -1,4 +1,4 @@
-Floor Connect now shows a Linux device's screen: live, with its mouse and keyboard, or as a picture. floor-agent takes the picture itself, so there's nothing else to install.
+Floor Connect now shows a Linux device's screen: live, with its mouse and keyboard, or as a picture. floor-agent takes the picture itself, so there's nothing else to install. The SDKs also say when they drop a message they can't read, and the Rust one can wait until a message has really left.
 
 | For | Get |
 |---|---|
@@ -14,6 +14,8 @@ Floor Connect now shows a Linux device's screen: live, with its mouse and keyboa
 - **It's on after an update** if Floor Connect is on, for everyone in your team who can already open a shell on the device. Nothing on the device tells the person in front of it that somebody is looking. To keep the screen private, add `screen = false` under `[connect]` in `/etc/floor/agent.toml` right before you run the new version's `install`. Older versions don't know that line and won't start with it.
 - **AI tools** can take a screenshot, only where a team owner has turned on **AI tools can control devices**.
 - **Rust:** `ConnectPolicy::screen` names the command that shows the screen. Without it your program behaves as before.
-- **C and Arduino:** only the version number changed.
+- **Messages that aren't in Floor's format** (a command whose `id` is a number, for example) are logged with their topic and what's wrong, by the Rust SDK and on ESP-IDF and Arduino. They used to disappear without a word. In your own C firmware, log what `floor_handle_message` returns.
+- **Rust:** `Publisher::publish_and_wait` returns once Floor has the message. Use it to send only the newest of something big, such as a camera's preview, on a slow link.
+- **Moving a device that already talks MQTT to Floor?** There's now [a guide](https://usefloor.dev/docs/services/move-a-device).
 
 **What it was tested on.** floor-agent was run from end to end against Floor on x86-64 Linux, with openbox on X11 and with sway and labwc on Wayland, on displays without a real monitor. The screen hasn't been tried on ARM64, a real Raspberry Pi or a Jetson yet.

@@ -13,6 +13,7 @@ import { fieldLabel, reading } from '@/components/devices/typeText'
 import { ConnectActivity, ConnectRail } from '@/components/devices/ConnectActivity'
 import { DevicePositionCard } from '@/components/devices/PositionCards'
 import { DeviceStatusBadge, site } from '@/components/devices/shared'
+import { TooFast } from '@/components/devices/TooFast'
 import { DetailState } from '@/components/layout/DetailState'
 import { LoadError } from '@/components/layout/LoadError'
 import { RailRow } from '@/components/layout/Rail'
@@ -418,6 +419,7 @@ export function DeviceDetail() {
 
         {d.status === 'active' ? (
           <>
+            <TooFast device={d} />
             <section aria-labelledby="dd-health" className="flex flex-col gap-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h2 id="dd-health" className="m-0 text-[14px] font-medium text-heading">

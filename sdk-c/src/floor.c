@@ -1091,7 +1091,7 @@ const char *floor_strerror(int err)
     case FLOOR_ERR_TOO_BIG: return "a buffer is too small (raise FLOOR_*_MAX)";
     case FLOOR_ERR_TRANSPORT: return "the network call failed";
     case FLOOR_ERR_CRYPTO: return "the signer failed";
-    case FLOOR_ERR_PROTOCOL: return "Floor's answer wasn't understood";
+    case FLOOR_ERR_PROTOCOL: return "an answer or a message that isn't in Floor's format";
     case FLOOR_ERR_PENDING: return "waiting for approval";
     case FLOOR_ERR_REVOKED: return "the device was revoked; it must claim again";
     case FLOOR_ERR_REFUSED: return "the project refused this key or certificate";

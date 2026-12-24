@@ -74,6 +74,7 @@ agent = [
 ]
 
 [dev-dependencies]
+tracing-subscriber.workspace = true
 # floord's own broker, for tests/links.rs. (A path without a version: cargo leaves it out when
 # this crate is published.)
 floor-mqtt = { path = "../crates/mqtt" }

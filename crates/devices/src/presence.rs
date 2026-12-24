@@ -129,6 +129,36 @@ pub async fn disconnected(
     Ok(Some(c))
 }
 
+/// A device published faster than the broker takes messages from one client: `slowed` of its
+/// messages were made to wait, `dropped` (QoS 0) were not taken.
+pub async fn too_fast(
+    db: &PgPool,
+    username: &str,
+    at: OffsetDateTime,
+    slowed: u32,
+    dropped: u32,
+) -> Result<()> {
+    let Some((project, hw)) = parse_username(username) else {
+        return Ok(());
+    };
+    sqlx::query(
+        "UPDATE devices.devices d
+            SET slowed_at = CASE WHEN $4 > 0 THEN $3 ELSE d.slowed_at END,
+                dropped_at = CASE WHEN $5 > 0 THEN $3 ELSE d.dropped_at END,
+                dropped_messages = d.dropped_messages + $5
+         FROM core.projects p
+         WHERE p.id = d.project_id AND p.slug = $1 AND d.hardware_id = $2",
+    )
+    .bind(project)
+    .bind(hw)
+    .bind(at)
+    .bind(i64::from(slowed))
+    .bind(i64::from(dropped))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Devices that sent something: (project, hardware_id, when). Written in one statement.
 pub async fn touch(db: &PgPool, seen: &[(String, String, OffsetDateTime)]) -> Result<()> {
     if seen.is_empty() {

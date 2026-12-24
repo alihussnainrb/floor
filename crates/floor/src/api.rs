@@ -597,6 +597,16 @@ pub struct Device {
     /// The hostname it last connected to MQTT at.
     #[serde(default)]
     pub mqtt_host: Option<String>,
+    /// When it last published faster than Floor takes messages from one device, and so was made
+    /// to wait. Its QoS 1 messages arrive later; none is lost.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub slowed_at: Option<OffsetDateTime>,
+    /// When Floor last dropped a QoS 0 message of its for the same reason.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub dropped_at: Option<OffsetDateTime>,
+    /// How many it has dropped in all.
+    #[serde(default)]
+    pub dropped_messages: i64,
 }
 
 /// Puts a device in one of the project's Auth organizations (by id or slug), or takes it out.

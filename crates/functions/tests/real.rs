@@ -33,7 +33,7 @@ use floor_realtime::RealtimeState;
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
@@ -123,6 +123,14 @@ struct Floor {
 
 impl Floor {
     async fn start(db: PgPool, app: &Path, with_database: bool, outbound: Option<&str>) -> Self {
+        // Its own connections, which `end` closes. The test's pool shares 20 with the other tests
+        // and gets them back only once every copy of it is gone: the engine and the functions'
+        // pool have each other, so theirs never are.
+        let db = PgPoolOptions::new()
+            .max_connections(5)
+            .connect_with(PgConnectOptions::clone(&db.connect_options()))
+            .await
+            .unwrap();
         // Its database is on the server the other tests use too.
         let project = format!("gate{}", &Uuid::now_v7().simple().to_string()[24..]);
         let secrets =
@@ -383,6 +391,7 @@ impl Floor {
             .collect();
         assert!(left.is_empty(), "instances left {left:?} behind");
         let _ = floor_data::databases::delete(&self.data, &self.project, "test").await;
+        self.db.close().await;
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -722,6 +731,32 @@ async fn a_sandbox_keeps_its_function_in(db: PgPool) {
     tokio::net::TcpStream::connect(("127.0.0.1", free))
         .await
         .unwrap_err();
+
+    drop(i);
+    f.end().await;
+}
+
+/// A start that Floor gives up on is gone for good: the next instance gets its number.
+#[sqlx::test(migrator = "MIGRATOR")]
+#[ignore = "needs Bun: see the top of this file"]
+async fn a_start_given_up_isnt_in_the_way(db: PgPool) {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/probe");
+    let f = Floor::start(db, &app, false, None).await;
+    let manifest = |entry: &str| {
+        json!({ "protocol": 1, "runtime": "bun", "entry": entry })
+            .to_string()
+            .into_bytes()
+    };
+    let crowded = Arc::new(f.version("v1", &manifest("crowded.js")));
+    let Err(why) = f.pool.get(&crowded).await else {
+        panic!("it started with a file beside its socket");
+    };
+    assert!(why.contains("fn.sock.x"), "{why}");
+
+    let i = f
+        .probe(&Arc::new(f.version("v2", &manifest("server.js"))))
+        .await;
+    assert!(ask(&i.at, "/env", "").await.contains("FLOOR_LISTEN"));
 
     drop(i);
     f.end().await;
