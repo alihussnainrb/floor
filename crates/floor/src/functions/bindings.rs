@@ -30,8 +30,8 @@ const MAX_ORGS: usize = 10_000;
 enum Target {
     #[cfg(unix)]
     Unix(std::path::PathBuf),
-    /// `floor dev`.
-    Tcp(String),
+    /// `floor dev`: an address, and what comes before each call's path.
+    Tcp(String, String),
 }
 
 type Conn = SendRequest<Full<Bytes>>;
@@ -58,7 +58,11 @@ impl Bindings {
             #[cfg(unix)]
             b if b.starts_with("unix:") => Some(Target::Unix(b["unix:".len()..].into())),
             b => match b.strip_prefix("http://") {
-                Some(at) => Some(Target::Tcp(at.trim_end_matches('/').to_owned())),
+                Some(url) => {
+                    let url = url.trim_end_matches('/');
+                    let (at, base) = url.split_at(url.find('/').unwrap_or(url.len()));
+                    Some(Target::Tcp(at.to_owned(), base.to_owned()))
+                }
                 None => bail!("FLOOR_BINDINGS = {b:?}: unix:<path> or http://<host>:<port>"),
             },
         };
@@ -95,7 +99,7 @@ impl Inner {
         let io: Box<dyn Io> = match to {
             #[cfg(unix)]
             Target::Unix(path) => Box::new(tokio::net::UnixStream::connect(path).await?),
-            Target::Tcp(at) => {
+            Target::Tcp(at, _) => {
                 let s = tokio::net::TcpStream::connect(at).await?;
                 let _ = s.set_nodelay(true);
                 Box::new(s)
@@ -127,10 +131,14 @@ impl Inner {
         path: &str,
         body: Bytes,
     ) -> anyhow::Result<(StatusCode, Bytes)> {
+        let path = match &self.to {
+            Some(Target::Tcp(_, base)) => format!("{base}{path}"),
+            _ => path.to_owned(),
+        };
         let request = || {
             Request::builder()
                 .method(method.clone())
-                .uri(path)
+                .uri(&path)
                 .header(header::HOST, "floor")
                 .header(header::CONTENT_TYPE, "application/x-postcard")
                 .body(Full::new(body.clone()))
@@ -258,5 +266,27 @@ fn refusal(status: StatusCode, body: &[u8]) -> String {
         ) => format!("{code}: {message}"),
         Some(_) => message.to_owned(),
         None => format!("Floor answered {status}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_url_may_have_a_path() {
+        let to = |b: &str| {
+            let c = Config {
+                bindings: b.into(),
+                ..Config::default()
+            };
+            match Bindings::new(&c).unwrap().0.to.as_ref() {
+                Some(Target::Tcp(at, base)) => (at.clone(), base.clone()),
+                _ => panic!("{b} isn't a URL"),
+            }
+        };
+        let at = "127.0.0.1:7801".to_owned();
+        assert_eq!(to("http://127.0.0.1:7801/"), (at.clone(), String::new()));
+        assert_eq!(to("http://127.0.0.1:7801/a1"), (at, "/a1".into()));
     }
 }

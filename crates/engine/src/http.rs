@@ -3,9 +3,9 @@
 //! reach floord's API.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use floor_core::{Error, Result};
 use futures_util::{SinkExt, StreamExt};
@@ -21,9 +21,16 @@ pub fn operator_router(state: EngineState) -> Router {
         .with_state(state)
 }
 
-/// `/link`: no operator needed, the link token in the backend's hello says who it is.
+/// `/link`: no operator needed, the link token in the backend's hello says who it is. The same
+/// for `/functions/dev`, where `floor dev` runs a project's functions.
 pub fn public_router(state: EngineState) -> Router {
-    Router::new().route("/link", get(link)).with_state(state)
+    Router::new()
+        .route("/link", get(link))
+        .route("/functions/dev", get(dev))
+        .route("/functions/dev/{session}/v1/{*call}", any(dev_call))
+        // The bindings have a limit of their own.
+        .layer(DefaultBodyLimit::disable())
+        .with_state(state)
 }
 
 async fn list(
@@ -81,6 +88,22 @@ async fn link(State(s): State<EngineState>, ws: WebSocketUpgrade) -> Response {
     }
     ws.max_message_size(floor::link::MAX_FRAME + 64 * 1024)
         .on_upgrade(move |socket| bridge(s, socket))
+}
+
+async fn dev(State(s): State<EngineState>, ws: WebSocketUpgrade) -> Response {
+    if s.config().listen.is_empty() {
+        return Error::conflict("the engine is off on this Floor").into_response();
+    }
+    ws.max_message_size(crate::functions::dev::MAX_MESSAGE)
+        .on_upgrade(move |socket| s.serve_dev(socket))
+}
+
+async fn dev_call(
+    State(s): State<EngineState>,
+    Path((session, _)): Path<(String, String)>,
+    req: Request,
+) -> Response {
+    s.dev_call(&session, req).await
 }
 
 /// Carries the link's bytes between the WebSocket and the engine's connection handler.

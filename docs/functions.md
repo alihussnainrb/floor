@@ -28,7 +28,7 @@ socket (`crates/engine/src/functions`), sandboxes started on demand and callers'
 | Variable | Value |
 |---|---|
 | `FLOOR_LISTEN` | where to serve: `unix:/run/floor/fn.sock` in a sandbox, `127.0.0.1:<port>` locally |
-| `FLOOR_BINDINGS` | the bindings: `unix:/run/floor/bindings.sock`, or a URL in `floor dev` |
+| `FLOOR_BINDINGS` | the bindings: `unix:/run/floor/bindings.sock`, or a URL in `floor dev` (`http://127.0.0.1:<port>/<path>`; calls go to `<url>/v1/…`) |
 | `FLOOR_PROJECT`, `FLOOR_ENV`, `FLOOR_DEPLOYMENT` | who it is |
 | `FLOOR_EVENT_SECRET` | the deployment's key for checking event signatures |
 | `FLOOR_JWKS` | the project's public signing keys (a JWKS document), for checking callers' tokens offline; `GET /v1/jwks` has the current ones |
@@ -56,6 +56,47 @@ limits are in the [bindings](#the-bindings).
   and, with an `outbound` list, after an hour, so that the next one looks the hosts up again. A
   version that was replaced has 5 minutes to finish what it's doing. A deleted project's instances
   are killed at once.
+
+## While you write them
+
+```
+$ floor new shop --ts            # or --functions, for a Rust crate
+$ cd shop && floor new mqtt events && floor new route orders/
+$ floor dev
+floor dev: shop for shop
+  http      http://127.0.0.1:3000
+  database  127.0.0.1:5432/shop_dev
+
+Floor sends the project's events here.
+✓ ready in 0.2 s (build 0.0 s)
+```
+
+`floor dev` runs the project's functions on your machine, against a Floor anywhere, and builds and
+starts them again on every save. They run as this page says, with the same variables; `FLOOR_ENV`
+is `development` and `FLOOR_DEPLOYMENT` is `dev`.
+
+- **Requests** go to the local address.
+- **Events are the project's real ones**, over a WebSocket (`/v1/functions/dev`) that `floor dev`
+  opens. While the functions start again, or don't start, events wait. When the connection is lost
+  it's made again.
+- **The project's deployed functions keep its events** while it has any. `floor dev --events` takes
+  them for as long as it runs, its schedules included. Of several `floor dev`s, the latest gets the
+  events. A new deploy doesn't take them back from `--events`.
+- **Calls to Floor are real too:** its KV, devices, queues and messages are the project's own. Give
+  a project with customers another one to develop in (`floor dev --project shop-dev`). Its
+  realtime channels are added to the project's while it runs.
+- **The database is a local one:** `<name>_dev` on the local Postgres (`FLOOR_DEV_POSTGRES`) unless
+  `--database-url` or `DATABASE_URL` says otherwise, with `db/migrations` applied at every build.
+- **What it doesn't do:** the sandbox and its limits, the project's variables (a `.env` file next to
+  `package.json` works for TypeScript), and callers' requests at the project's own address.
+- **It isn't billed** as function calls: the code runs on your machine.
+
+How it works: `floor dev` gets a link token for the project (`POST
+/v1/projects/<project>/backends/tokens`), says hello on the WebSocket with it and the manifest
+(`floor::api::FromDev` and `ToDev`), and posts the events it gets to the local server, signed with a
+key made for that run. `FLOOR_BINDINGS` is a local address that passes calls on to
+`/v1/functions/dev/<session>/v1/…` with the token; it has a secret in its path, so that a web page
+open on the same machine can't make them.
 
 ## Deploying
 

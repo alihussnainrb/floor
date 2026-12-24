@@ -6,6 +6,7 @@ mod connect;
 mod data;
 mod deploys;
 mod dev;
+mod dev_functions;
 mod devices;
 mod gateway;
 mod identity;
@@ -14,6 +15,7 @@ mod jobs;
 mod logs;
 mod media;
 mod messaging;
+mod new_ts;
 mod providers;
 mod push;
 mod realtime;
@@ -209,8 +211,8 @@ enum Command {
     Server(server::ServerCmd),
     /// Make a backend on the Floor framework, or add a route, job or MQTT handler to one.
     New(dev::NewArgs),
-    /// Run the backend in this folder against Floor: rebuild, restart and regenerate its
-    /// dashboard's client on every save.
+    /// Run the backend or functions in this folder against Floor: rebuild, restart and regenerate
+    /// a dashboard's client on every save.
     Dev(dev::DevArgs),
     /// Check the backend's `query!` SQL against its migrated dev database and keep what the
     /// builds need in .sqlx/ (commit it): deploys and CI then check it offline.

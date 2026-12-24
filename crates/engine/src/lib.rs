@@ -1030,6 +1030,7 @@ impl EngineState {
     /// A deleted project: ends its backends' links (they're refused when they come back) and
     /// lets go of what waits for them.
     pub fn forget_project(&self, project: &str) {
+        self.inner.functions.end_devs(project);
         let mut projects = self.inner.projects.lock().expect("engine lock");
         // The slot itself stays: tasks that listen for this project go by it, and would be
         // started a second time if its team used the name again.
