@@ -2,7 +2,7 @@
 name = "usefloor-device"
 description = "Floor's device SDK for Linux devices and gateways: claim, device tokens, MQTT, telemetry with an offline outbox, commands, settings, updates and Floor Connect"
 readme = "README.md"
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

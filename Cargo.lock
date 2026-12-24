@@ -5794,7 +5794,7 @@ dependencies = [
 
 [[package]]
 name = "usefloor"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -5846,7 +5846,7 @@ dependencies = [
 
 [[package]]
 name = "usefloor-device"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -5878,7 +5878,7 @@ dependencies = [
 
 [[package]]
 name = "usefloor-macros"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "proc-macro2",
  "quote",
