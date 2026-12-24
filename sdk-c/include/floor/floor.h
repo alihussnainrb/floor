@@ -75,7 +75,7 @@ enum {
     FLOOR_ERR_TOO_BIG = -2,      /* didn't fit a buffer: raise the FLOOR_*_MAX it names */
     FLOOR_ERR_TRANSPORT = -3,    /* the HTTP or MQTT call failed (network, TLS, broker) */
     FLOOR_ERR_CRYPTO = -4,       /* the signer failed */
-    FLOOR_ERR_PROTOCOL = -5,     /* Floor answered something unexpected */
+    FLOOR_ERR_PROTOCOL = -5,     /* an answer or a message that isn't in Floor's format */
     FLOOR_ERR_PENDING = -6,      /* waiting for an operator's approval: retry in a few minutes */
     FLOOR_ERR_REVOKED = -7,      /* revoked: no tokens until it claims again */
     FLOOR_ERR_REFUSED = -8,      /* claim 403: the project rejected this key or certificate */
@@ -318,7 +318,11 @@ int floor_outbox_flush(floor_device_t *dev, int max_batches);
 void floor_disconnect(floor_device_t *dev);
 
 /* Hand every MQTT message your client receives to this. It calls on_command, on_config,
- * on_ota or on_message. Messages for other topics are ignored. */
+ * on_ota or on_message. Messages for other topics are ignored.
+ *
+ * Log what it returns when that isn't FLOOR_OK: the message was dropped. FLOOR_ERR_PROTOCOL
+ * means a command, settings or offer that isn't in Floor's format (a command whose "id" is a
+ * number, say), FLOOR_ERR_TOO_BIG one that didn't fit. The ESP-IDF port logs it for you. */
 int floor_handle_message(floor_device_t *dev, const char *topic, const uint8_t *payload,
                          size_t len);
 

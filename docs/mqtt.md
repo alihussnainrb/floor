@@ -79,8 +79,9 @@ change. Floor's tokens allow `<project>/<hardware_id>/#` and nothing else.
 - **Per device:** 20 connections and 20 sessions for one username at once. Its own client id
   again is a takeover, not one more.
 - `max_packet_bytes`: 256 KiB. That allows Smart Access Control's preview frames, up to 200 KB.
-- `publish_rate`: 50 messages a second per client, with bursts of 4× that. Past it, messages are
-  dropped and counted.
+- `publish_rate`: 50 messages a second per client, with bursts of 4× that. Past it floord reads
+  the client's connection no faster than that, so a QoS 1 or 2 sender slows down and loses nothing
+  (`floor_mqtt_slowed_total`). QoS 0 messages are dropped and counted.
 - 100 subscriptions per client, and up to 100 filters in one SUBSCRIBE.
 - **Retained messages:** 100,000 and 64 MiB in all, 40,000 and 24 MiB per project, and 100 per
   username. A client's message past that is delivered and not kept; a backend's `mqtt_publish` is
@@ -97,9 +98,12 @@ change. Floor's tokens allow `<project>/<hardware_id>/#` and nothing else.
 - **Packet ids** never reuse one still waiting for its acknowledgement.
 
 **By design:**
-- **Rate-limited messages are acknowledged.** A QoS 1 message dropped for the rate limit still
-  gets its PUBACK. 3.1.1 has no way to say no, and an unacknowledged message would only come
-  back.
+- **An acknowledgment means floord has the message**, but for two kinds it won't take: one on a
+  topic the client may not use, and one past a billing limit. 3.1.1 has no way to say no, and
+  unacknowledged they would only come back. Being too fast isn't one of them: such a client waits.
+- **A device that's too fast shows it.** The broker tells floord at most every 5 seconds for a
+  connection (`Hooks::too_fast`), and the device keeps `slowed_at`, `dropped_at` and
+  `dropped_messages`. Its page says so for a day after.
 - **Resending happens on reconnect.** Unacknowledged messages are resent then, as 3.1.1 says
   (§4.4), not again within the same connection.
 
@@ -134,6 +138,7 @@ Metrics, on floord's metrics port:
 - `floor_mqtt_connections`;
 - `floor_mqtt_messages_in_total`;
 - `floor_mqtt_dropped_total`;
+- `floor_mqtt_slowed_total`;
 - `floor_mqtt_denied_total`;
 - `floor_mqtt_auth_failures_total`.
 

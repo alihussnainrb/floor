@@ -52,6 +52,7 @@ connect = ["dep:futures-util", "dep:portable-pty", "dep:rustix", "dep:tokio-tung
 agent = ["connect", "dep:clap", "dep:toml", "dep:tracing-subscriber", "rustix/fs", "tokio/macros", "tokio/signal"]
 
 [dev-dependencies]
+tracing-subscriber.workspace = true
 # floord's own broker, for tests/links.rs. (A path without a version: cargo leaves it out when
 # this crate is published.)
 floor-mqtt = { path = "../crates/mqtt" }

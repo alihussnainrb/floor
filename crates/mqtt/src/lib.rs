@@ -122,6 +122,16 @@ impl std::fmt::Debug for Taking {
 type TakeHook = Arc<dyn Fn(&Message) -> Option<Taking> + Send + Sync>;
 type MessageHook = Arc<dyn Fn(&Message) + Send + Sync>;
 type ClientHook = Arc<dyn Fn(&str, &str, Option<SocketAddr>) + Send + Sync>;
+type TooFastHook = Arc<dyn Fn(&str, TooFast) + Send + Sync>;
+
+/// How often a client went past [`Config::publish_rate`] since it was last told.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TooFast {
+    /// QoS 1 and 2 messages the client was made to wait for. None is lost.
+    pub slowed: u32,
+    /// QoS 0 messages dropped.
+    pub dropped: u32,
+}
 
 /// What floord hears from the broker.
 #[derive(Default, Clone)]
@@ -136,6 +146,9 @@ pub struct Hooks {
     pub connected: Option<ClientHook>,
     /// A client's connection ended: (client id, username, address).
     pub disconnected: Option<ClientHook>,
+    /// A client publishes faster than it may: (username, how often). Told at most every
+    /// 5 seconds for a connection, and when it ends.
+    pub too_fast: Option<TooFastHook>,
 }
 
 #[derive(Debug, Clone)]
@@ -154,7 +167,9 @@ pub struct Config {
     /// `mqtt_proxy_protocol` is on). Off: no client may claim another address.
     pub proxy_protocol: bool,
     pub max_subscriptions: usize,
-    /// Messages a client may publish per second (and in a burst).
+    /// Messages a client may publish per second (and in a burst), at least 1. Past it nothing
+    /// more is read from the client until its QoS 1 message is paid for, so it slows down and
+    /// loses nothing. QoS 0 messages, which nobody acknowledges, are dropped.
     pub publish_rate: u32,
     pub publish_burst: u32,
     /// Units a client may have taken per second ([`Taking::units`]), and in a burst: past it
@@ -214,7 +229,7 @@ pub struct Stats {
     pub connections: AtomicU64,
     pub messages_in: AtomicU64,
     pub messages_out: AtomicU64,
-    /// Dropped: a client's queue was full, or it published faster than its rate.
+    /// Dropped: a client's queue was full, or it published QoS 0 faster than its rate.
     pub dropped: AtomicU64,
     pub auth_failures: AtomicU64,
     /// Publishes and subscriptions refused by the client's access rules.

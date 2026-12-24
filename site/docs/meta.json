@@ -29,6 +29,7 @@
     "./services/device-sdk-esp32",
     "./services/device-sdk-c",
     "./services/device-sdk-rust",
+    "./services/move-a-device",
     "./services/floor-connect",
     "./services/maps-and-geofences",
     "./services/files",

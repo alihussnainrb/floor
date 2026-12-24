@@ -382,8 +382,10 @@ int main(void)
         rc = MQTTClient_receive(paho.client, &topic, &topic_len, &msg,
                                 floor_outbox_stats(&dev).queued ? 20 : 500);
         if (msg) {
-            floor_handle_message(&dev, topic, (const uint8_t *)msg->payload,
-                                 (size_t)msg->payloadlen);
+            int bad = floor_handle_message(&dev, topic, (const uint8_t *)msg->payload,
+                                           (size_t)msg->payloadlen);
+            if (bad != FLOOR_OK)
+                fprintf(stderr, "dropped a message on %s: %s\n", topic, floor_strerror(bad));
             MQTTClient_freeMessage(&msg);
             MQTTClient_free(topic);
         }

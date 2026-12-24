@@ -700,6 +700,12 @@ export interface Device {
   address?: string | null
   /** The hostname it last connected to MQTT at. */
   mqtt_host?: string | null
+  /** When it last sent faster than Floor takes messages, and was made to wait. */
+  slowed_at?: string | null
+  /** When Floor last dropped a QoS 0 message of its for that reason. */
+  dropped_at?: string | null
+  /** How many it has dropped in all. */
+  dropped_messages?: number
 }
 
 // --- device types and telemetry ---

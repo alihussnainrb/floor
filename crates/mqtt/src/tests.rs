@@ -55,6 +55,7 @@ struct Heard {
     connected: StdMutex<Vec<String>>,
     addresses: StdMutex<Vec<Option<std::net::SocketAddr>>>,
     disconnected: StdMutex<Vec<String>>,
+    too_fast: StdMutex<Vec<(String, TooFast)>>,
 }
 
 async fn broker() -> (Broker, u16, Arc<Heard>) {
@@ -68,6 +69,7 @@ async fn broker_with(config: Config) -> (Broker, u16, Arc<Heard>) {
 async fn broker_taking(config: Config, take: Option<TakeHook>) -> (Broker, u16, Arc<Heard>) {
     let heard = Arc::new(Heard::default());
     let (h1, h2, h3) = (heard.clone(), heard.clone(), heard.clone());
+    let h4 = heard.clone();
     let hooks = Hooks {
         take,
         message: Some(Arc::new(move |m: &Message| {
@@ -82,6 +84,9 @@ async fn broker_taking(config: Config, take: Option<TakeHook>) -> (Broker, u16, 
         })),
         disconnected: Some(Arc::new(move |_c: &str, u: &str, _a| {
             h3.disconnected.lock().unwrap().push(u.to_owned());
+        })),
+        too_fast: Some(Arc::new(move |u: &str, n| {
+            h4.too_fast.lock().unwrap().push((u.to_owned(), n));
         })),
     };
     let b = Broker::new(config, Arc::new(TestAuth), hooks, None);
@@ -853,6 +858,80 @@ async fn a_backlog_is_slowed_and_bounded() {
     assert!(heard.messages.lock().unwrap().len() <= 4);
     let (ids, _) = acks(&mut el, Duration::from_millis(2300)).await;
     assert_eq!(ids, vec![3, 4, 5, 6]);
+}
+
+/// An acknowledgment means floord has it, so a client past its rate waits instead of losing
+/// messages it was told had arrived.
+#[tokio::test]
+async fn past_its_rate_a_client_waits_and_loses_nothing_acknowledged() {
+    let config = Config {
+        publish_rate: 100,
+        publish_burst: 20,
+        ..Config::default()
+    };
+    let (b, port, heard) = broker_with(config).await;
+    let mut o = MqttOptions::new("gw", "127.0.0.1", port);
+    o.set_credentials("sl:GW-1", "ok");
+    o.set_keep_alive(Duration::from_secs(1));
+    let (c, mut el) = AsyncClient::new(o, 400);
+    connect(&mut el).await.unwrap();
+    let began = std::time::Instant::now();
+    for i in 0..170 {
+        let qos = [QoS::AtLeastOnce, QoS::ExactlyOnce][i % 2];
+        c.publish("sl/GW-1/events", qos, false, i.to_string())
+            .await
+            .unwrap();
+    }
+    let all = || heard.messages.lock().unwrap().len();
+    let (mut acked, mut pinged) = (0, false);
+    while all() < 170 || acked < 170 {
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "{} arrived, {acked} acknowledged",
+            all()
+        );
+        match tokio::time::timeout(Duration::from_secs(5), el.poll()).await {
+            Ok(Ok(Event::Incoming(Packet::PubAck(_) | Packet::PubComp(_)))) => acked += 1,
+            Ok(Ok(Event::Incoming(Packet::PingResp))) => pinged = true,
+            Ok(Ok(_)) => {}
+            e => panic!("{} arrived, {acked} acknowledged: {e:?}", all()),
+        }
+    }
+    // 150 past the burst, at 100 a second.
+    assert!(began.elapsed() >= Duration::from_millis(1400));
+    assert!(pinged, "pings are answered meanwhile");
+    let got: Vec<String> = heard
+        .messages
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, p)| String::from_utf8(p.clone()).unwrap())
+        .collect();
+    assert_eq!(got, (0..170).map(|i| i.to_string()).collect::<Vec<_>>());
+    assert_eq!(b.stats().dropped.load(Ordering::Relaxed), 0);
+
+    // QoS 0, which nobody acknowledges, is dropped, and floord hears of both.
+    for _ in 0..200 {
+        c.publish("sl/GW-1/health", QoS::AtMostOnce, false, "{}")
+            .await
+            .unwrap();
+    }
+    c.disconnect().await.unwrap();
+    while el.poll().await.is_ok() {}
+    for _ in 0..100 {
+        if !heard.disconnected.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let dropped = b.stats().dropped.load(Ordering::Relaxed);
+    assert!(dropped > 100, "{dropped}");
+    let told = heard.too_fast.lock().unwrap();
+    assert!(told.iter().all(|(u, _)| u == "sl:GW-1"));
+    let slowed: u32 = told.iter().map(|(_, n)| n.slowed).sum();
+    let lost: u32 = told.iter().map(|(_, n)| n.dropped).sum();
+    assert!((100..=150).contains(&slowed), "{slowed}");
+    assert_eq!(u64::from(lost), dropped);
 }
 
 #[tokio::test]

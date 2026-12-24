@@ -9,7 +9,7 @@ use rumqttc::{
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -119,6 +119,8 @@ enum Carries {
     Readings(u64),
     /// The outbox message with this number.
     Message(u64),
+    /// The publish somebody waits for ([`Publisher::publish_and_wait`]), with this number.
+    Awaited(u64),
 }
 
 /// The connection, and what's on its way over it. rumqttc reports every publish as it goes out
@@ -131,6 +133,10 @@ struct Link {
     number: u64,
     tags: VecDeque<Carries>,
     flying: HashMap<u16, Carries>,
+    /// Who waits for which publish. They go with the connection, which tells them it's lost.
+    awaited: HashMap<u64, oneshot::Sender<()>>,
+    /// Goes on over connections, so no number is given twice.
+    last_awaited: u64,
 }
 
 /// Takes the last tag back when its publish never reached the client (an error, or the caller
@@ -148,6 +154,22 @@ impl Drop for Tag<'_> {
             if link.number == self.number {
                 link.tags.pop_back();
             }
+        }
+    }
+}
+
+/// Forgets who waited for a publish, once they no longer do.
+struct Waiting<'a> {
+    link: &'a Mutex<Link>,
+    number: u64,
+    id: u64,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let mut link = self.link.lock().expect("link lock");
+        if link.number == self.number {
+            link.awaited.remove(&self.id);
         }
     }
 }
@@ -222,6 +244,7 @@ impl Publisher {
             *link = Link {
                 client,
                 number: link.number + 1,
+                last_awaited: link.last_awaited,
                 ..Link::default()
             };
         }
@@ -254,6 +277,14 @@ impl Publisher {
         match what {
             Some(Carries::Readings(id)) => self.with_outbox(|q| q.ack_batch(id)),
             Some(Carries::Message(id)) => self.with_outbox(|q| q.ack_message(id)),
+            Some(Carries::Awaited(id)) => {
+                let mut link = self.shared.link.lock().expect("link lock");
+                if let Some(tx) = link.awaited.remove(&id) {
+                    // Whoever waited may have given up.
+                    let _ = tx.send(());
+                }
+                return;
+            }
             None | Some(Carries::Nothing) => return,
         };
         self.shared.wake.notify_waiters();
@@ -272,6 +303,11 @@ impl Publisher {
     /// Publish on a subtopic of the device's own (`app/display`, …). Fails with
     /// [`Error::NotConnected`] while the connection is down, and nothing is kept: use
     /// [`Publisher::telemetry`] and [`Publisher::event`] for what must arrive.
+    ///
+    /// It returns once the message is in the queue of what's to be sent (up to 64), which on a
+    /// slow link can be long before it leaves: see [`Publisher::publish_and_wait`]. Floor takes
+    /// 50 messages a second from a device, with bursts of 200. Past that QoS 1 messages wait
+    /// their turn, and QoS 0 ones are dropped.
     pub async fn publish(
         &self,
         subtopic: &str,
@@ -281,6 +317,52 @@ impl Publisher {
     ) -> Result<()> {
         self.send(subtopic, payload.into(), qos, retain, Carries::Nothing)
             .await
+    }
+
+    /// Publish at QoS 1 and wait until Floor has acknowledged it, so it has left the device and
+    /// crossed the link. For what's only worth sending fresh, such as camera previews: send one,
+    /// wait, then send the newest, and a slow link gets fewer pictures instead of old ones.
+    ///
+    /// Fails with [`Error::NotConnected`] when the connection is down, or drops before the
+    /// answer: Floor may or may not have it then, and it isn't sent again. To wait no longer
+    /// than you like, put it in `tokio::time::timeout`; the message still goes out.
+    ///
+    /// The answer comes while the connection's events are read, so don't wait for it in the
+    /// task that calls [`Connection::next`]. Floor also acknowledges what it won't take, on
+    /// topics that aren't the device's or past a billing limit.
+    pub async fn publish_and_wait(
+        &self,
+        subtopic: &str,
+        payload: impl Into<Vec<u8>>,
+        retain: bool,
+    ) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        let (number, id) = {
+            let mut link = self.shared.link.lock().expect("link lock");
+            if link.client.is_none() {
+                return Err(Error::NotConnected);
+            }
+            link.last_awaited += 1;
+            let id = link.last_awaited;
+            link.awaited.insert(id, tx);
+            (link.number, id)
+        };
+        // Whatever ends this, nobody waits for it any more.
+        let _waiting = Waiting {
+            link: &self.shared.link,
+            number,
+            id,
+        };
+        let payload = payload.into();
+        self.send(
+            subtopic,
+            payload,
+            QoS::AtLeastOnce,
+            retain,
+            Carries::Awaited(id),
+        )
+        .await?;
+        rx.await.map_err(|_| Error::NotConnected)
     }
 
     async fn send(
@@ -1097,19 +1179,42 @@ struct Seen {
     offer: Option<String>,
 }
 
+/// A message in Floor's format, or a warning that says what's wrong with it. The reason names the
+/// value that's wrong and its place; the rest of the message stays out of the log, since it may
+/// hold secrets.
+fn readable<T>(p: &Publish, parsed: serde_json::Result<T>) -> Option<T> {
+    parsed
+        .inspect_err(|e| {
+            tracing::warn!(
+                topic = %p.topic,
+                bytes = p.payload.len(),
+                error = %e,
+                "dropped a message that isn't in Floor's format (docs/devices.md)"
+            );
+        })
+        .ok()
+}
+
 fn route(prefix: &str, publisher: &Publisher, p: &Publish, seen: &mut Seen) -> Option<Event> {
     let sub = p.topic.strip_prefix(prefix)?;
     match sub {
         "cmd" => {
-            let cmd = Command::parse(&p.payload, publisher.clone())?;
+            let cmd = readable(p, Command::parse(&p.payload, publisher.clone()))?;
             // Past expires_at, Floor has marked it timed out already.
             if cmd.expires_at != 0 && unix_now() > cmd.expires_at {
+                tracing::warn!(
+                    topic = %p.topic,
+                    id = %cmd.id,
+                    name = %cmd.name,
+                    late_by_secs = unix_now() - cmd.expires_at,
+                    "a command came after its time and was dropped; if it was sent just now, this device's clock is wrong"
+                );
                 return None;
             }
             Some(Event::Command(cmd))
         }
         "config" => {
-            let desired = Desired::parse(&p.payload, publisher.clone())?;
+            let desired = readable(p, Desired::parse(&p.payload, publisher.clone()))?;
             if seen.config_version == Some(desired.version) {
                 return None;
             }
@@ -1118,7 +1223,7 @@ fn route(prefix: &str, publisher: &Publisher, p: &Publish, seen: &mut Seen) -> O
         }
         "ota" if p.payload.is_empty() => seen.offer.take().map(|_| Event::Ota(None)),
         "ota" => {
-            let offer = OtaOffer::parse(&p.payload, publisher.clone())?;
+            let offer = readable(p, OtaOffer::parse(&p.payload, publisher.clone()))?;
             if seen.offer.as_deref() == Some(offer.release.as_str()) {
                 return None;
             }
@@ -1351,6 +1456,55 @@ mod tests {
         drop(el);
         assert!(p.publish("c", "3", QoS::AtMostOnce, false).await.is_err());
         assert_eq!(p.shared.link.lock().unwrap().tags.len(), 1);
+    }
+
+    /// Everything logged while `f` runs.
+    fn logged(f: impl FnOnce()) -> String {
+        #[derive(Clone, Default)]
+        struct Out(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Out {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let out = Out::default();
+        let writer = out.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, f);
+        let bytes = out.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn what_it_cant_read_is_said_and_whats_in_it_isnt() {
+        let p = Publisher::detached();
+        let hear = |sub: &str, body: &str| {
+            let message = publish(&format!("test/DEV/{sub}"), body.as_bytes());
+            logged(|| assert!(route("test/DEV/", &p, &message, &mut Seen::default()).is_none()))
+        };
+        let log = hear("cmd", r#"{"id":7,"name":"open_barrier","args":"s3cret"}"#);
+        assert!(
+            log.contains("WARN") && log.contains("test/DEV/cmd"),
+            "{log}"
+        );
+        assert!(
+            log.contains("invalid type: integer `7`, expected a string"),
+            "{log}"
+        );
+        assert!(!log.contains("s3cret"), "{log}");
+        assert!(hear("config", r#"{"version":3}"#).contains("missing field `config`"));
+        assert!(hear("ota", "v2").contains("WARN"));
+        let late = hear("cmd", r#"{"id":"1","name":"reboot","expires_at":2}"#);
+        assert!(late.contains("came after its time"), "{late}");
+        // Offers are withdrawn with an empty message: nothing to say.
+        assert_eq!(hear("ota", ""), "");
     }
 
     #[tokio::test]
