@@ -74,6 +74,11 @@ pub trait Services: Send + Sync + 'static {
         Box::pin(async { Ok(json!({ "keys": [] })) })
     }
 
+    /// Who Floor's tokens say they're from.
+    fn issuer(&self) -> String {
+        String::new()
+    }
+
     /// Adds a job, as [`Call::Enqueue`] does but with everything the API takes; its id.
     fn enqueue<'a>(
         &'a self,
@@ -1187,6 +1192,10 @@ impl Services for FloorServices {
 
     fn jwks(&self) -> BoxFut<'_, Result<Value, String>> {
         Box::pin(async { floor_identity::keys::jwks(&self.db).await.map_err(msg) })
+    }
+
+    fn issuer(&self) -> String {
+        self.realtime.identity.issuer.clone()
     }
 
     fn enqueue<'a>(

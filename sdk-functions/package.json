@@ -34,7 +34,7 @@
   "bin": {
     "floor-functions": "./bin/floor-functions.ts"
   },
-  "files": ["dist", "src", "bin", "README.md"],
+  "files": ["dist", "src", "bin", "README.md", "LICENSE"],
   "engines": {
     "bun": ">=1.3"
   },

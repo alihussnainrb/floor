@@ -14,14 +14,21 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
 use crate::client::Client;
+use crate::dev_functions::{Start, Tunnel};
 
 #[derive(Args)]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct NewArgs {
     #[command(subcommand)]
     what: Option<NewCmd>,
-    /// The backend's name: a folder of that name is made here.
+    /// Its name: a folder of that name is made here.
     name: Option<String>,
+    /// Functions in TypeScript, which Floor starts on demand, in place of a Rust backend.
+    #[arg(long)]
+    ts: bool,
+    /// Rust functions, which Floor starts on demand, in place of a backend that stays up.
+    #[arg(long, conflicts_with = "ts")]
+    functions: bool,
     /// The project it serves (default: its name).
     #[arg(long)]
     project: Option<String>,
@@ -44,43 +51,43 @@ pub enum NewCmd {
 #[derive(Args)]
 pub struct NewRoute {
     /// Its path under api/: `visits`, `visits/[id]`, `gates/[lane]/open`.
-    path: String,
+    pub(crate) path: String,
     /// get, post, put, patch or delete.
     #[arg(long, default_value = "get")]
     method: String,
     /// Anyone may call it.
     #[arg(long, conflicts_with_all = ["role", "can"])]
-    public: bool,
+    pub(crate) public: bool,
     /// Callers with this role (or several: "admin, guard").
     #[arg(long, conflicts_with = "can")]
-    role: Option<String>,
+    pub(crate) role: Option<String>,
     /// Callers whose roles permissions.rs allows `resource:action`.
     #[arg(long)]
-    can: Option<String>,
+    pub(crate) can: Option<String>,
 }
 
 #[derive(Args)]
 pub struct NewJob {
-    name: String,
+    pub(crate) name: String,
     /// A tick: 500ms, 30s, 5m, 1h.
     #[arg(long, conflicts_with_all = ["queue", "cron"], required_unless_present_any = ["queue", "cron"])]
     every: Option<String>,
     /// Jobs from this queue.
     #[arg(long, conflicts_with = "cron")]
-    queue: Option<String>,
+    pub(crate) queue: Option<String>,
     /// A schedule in the project's time zone: "0 2 * * *", @hourly, @daily.
     #[arg(long)]
-    cron: Option<String>,
+    pub(crate) cron: Option<String>,
     #[arg(long, default_value_t = 1)]
-    concurrency: u16,
+    pub(crate) concurrency: u16,
 }
 
 #[derive(Args)]
 pub struct NewMqtt {
-    name: String,
+    pub(crate) name: String,
     /// Inside the project's prefix: `+/events` is `<project>/+/events`.
     #[arg(long, default_value = "+/events")]
-    filter: String,
+    pub(crate) filter: String,
 }
 
 #[derive(Args)]
@@ -107,7 +114,7 @@ pub struct DevArgs {
     /// The project or environment to run against, e.g. `gates-dev` (default: floor.toml's).
     #[arg(long)]
     project: Option<String>,
-    /// The backend's HTTP port.
+    /// The HTTP port here.
     #[arg(long, default_value_t = 3000)]
     port: u16,
     /// Its database (default: `<name>_dev` on the local Postgres, made if missing).
@@ -120,6 +127,9 @@ pub struct DevArgs {
     /// Where the TypeScript client goes (default: web/src/floor.gen.ts when web/ exists).
     #[arg(long)]
     ts: Option<PathBuf>,
+    /// Take the project's events from its deployed functions while this runs (functions only).
+    #[arg(long)]
+    events: bool,
     /// Run the dashboard's dev server too (`bun run dev` in web/).
     #[arg(long)]
     web: bool,
@@ -130,7 +140,7 @@ pub struct DevArgs {
 
 // ---------------------------------------------------------------- floor new
 
-fn write_new(path: &Path, body: &str) -> anyhow::Result<()> {
+pub(crate) fn write_new(path: &Path, body: &str) -> anyhow::Result<()> {
     if path.exists() {
         bail!("{} is there already", path.display());
     }
@@ -161,38 +171,56 @@ pub fn new(args: NewArgs) -> anyhow::Result<()> {
         Some(NewCmd::Mqtt(m)) => new_mqtt(m),
         None => {
             let name = args.name.context(
-                "floor new <name> makes a backend; floor new route|job|mqtt adds to one",
+                "floor new <name> makes a backend, or functions with --ts; floor new route|job|mqtt adds to one",
             )?;
-            new_backend(
-                &name,
-                args.project.as_deref().unwrap_or(&name),
-                args.floor_path.as_deref(),
-            )
+            let project = args.project.as_deref().unwrap_or(&name);
+            let floor_path = args.floor_path.as_deref();
+            check_name(&name)?;
+            if args.ts {
+                return crate::new_ts::project(&name, project, floor_path);
+            }
+            new_backend(&name, project, floor_path, args.functions)
         }
     }
 }
 
-fn new_backend(name: &str, project: &str, floor_path: Option<&Path>) -> anyhow::Result<()> {
+/// The root of a checkout of Floor, as a manifest's path.
+pub(crate) fn checkout(p: &Path) -> String {
+    let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let p = p.display().to_string().replace('\\', "/");
+    p.trim_start_matches("//?/").to_owned()
+}
+
+fn check_name(name: &str) -> anyhow::Result<()> {
     if name.is_empty()
         || !name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     {
-        bail!("a backend's name is lowercase letters, digits and dashes");
+        bail!("its name is lowercase letters, digits and dashes");
     }
-    let root = PathBuf::from(name);
-    if root.exists() {
+    if Path::new(name).exists() {
         bail!("{name} is there already");
     }
+    Ok(())
+}
+
+fn new_backend(
+    name: &str,
+    project: &str,
+    floor_path: Option<&Path>,
+    functions: bool,
+) -> anyhow::Result<()> {
+    let root = PathBuf::from(name);
     let krate = rust_ident(name);
     // One crate, usefloor (its library is `floor`): the framework, and its build step for
     // build.rs. From crates.io, or a checkout of Floor.
     let source = match floor_path {
         Some(p) => {
-            let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-            let p = p.display().to_string().replace('\\', "/");
-            let p = p.trim_start_matches("//?/").to_owned();
-            format!("package = \"usefloor\", path = \"{p}/crates/floor\"")
+            format!(
+                "package = \"usefloor\", path = \"{}/crates/floor\"",
+                checkout(p)
+            )
         }
         // This CLI's own version, as `0.4`: the crate it was built with.
         None => {
@@ -229,12 +257,16 @@ floor = {{ {source}, default-features = false, features = ["build"] }}
 "#
         ),
     )?;
-    write_new(
-        &root.join("floor.toml"),
-        &format!(
+    let floor_toml = if functions {
+        format!(
+            "project = \"{project}\"\n\n# `floor deploy` ships this crate as the project's functions: Floor starts them when a request\n# or an event comes, and stops them when they're quiet (docs/functions.md).\n[functions]\nmemory_mb = 64\n"
+        )
+    } else {
+        format!(
             "project = \"{project}\"\n\n# `floor deploy` ships this crate as the project's backend (docs/deploys.md).\n[backend]\n# The path it serves under, on the project's own address. With several hostnames, name one:\n# mount = \"{project}.example.com/api\"\nmount = \"/api\"\nhealth = \"/api/health\"\n# The most it may use: a backend rarely needs a whole core.\nmemory_mb = 128\ncpu = 0.5\n"
-        ),
-    )?;
+        )
+    };
+    write_new(&root.join("floor.toml"), &floor_toml)?;
     write_new(
         &root.join("build.rs"),
         "fn main() {\n    floor::build::generate();\n}\n",
@@ -280,6 +312,12 @@ floor = {{ {source}, default-features = false, features = ["build"] }}
     Ok(())
 }
 
+/// The folder this is run in, when it's functions in TypeScript.
+fn in_ts() -> anyhow::Result<Option<PathBuf>> {
+    let root = std::env::current_dir()?;
+    Ok(crate::new_ts::is_ts(&root).then_some(root))
+}
+
 /// The backend this is run in: its folder and package name.
 fn here() -> anyhow::Result<(PathBuf, String)> {
     let root = std::env::current_dir()?;
@@ -301,11 +339,14 @@ fn here() -> anyhow::Result<(PathBuf, String)> {
 }
 
 fn new_route(r: NewRoute) -> anyhow::Result<()> {
-    let (root, _) = here()?;
     let method = r.method.to_ascii_lowercase();
     if !["get", "post", "put", "patch", "delete"].contains(&method.as_str()) {
         bail!("--method is get, post, put, patch or delete");
     }
+    if let Some(root) = in_ts()? {
+        return crate::new_ts::route(&root, &r, &method);
+    }
+    let (root, _) = here()?;
     let rel = r
         .path
         .trim_start_matches('/')
@@ -393,7 +434,7 @@ fn new_route(r: NewRoute) -> anyhow::Result<()> {
 }
 
 /// `visits/[id]` → `/api/visits/{id}`, as the build step reads the file's path.
-fn route_url(rel: &str) -> String {
+pub(crate) fn route_url(rel: &str) -> String {
     let mut url = String::from("/api");
     for s in rel.split('/').filter(|s| !s.is_empty() && *s != "index") {
         let param = s.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
@@ -470,6 +511,9 @@ fn with_permission(src: &str, resource: &str, action: &str) -> Permission {
 }
 
 fn new_job(j: NewJob) -> anyhow::Result<()> {
+    if let Some(root) = in_ts()? {
+        return crate::new_ts::job(&root, &j);
+    }
     let (root, _) = here()?;
     let f = rust_ident(&j.name);
     let body = match (&j.every, &j.queue) {
@@ -498,6 +542,9 @@ pub async fn {f}(cx: Cx) -> Result<()> {{
 }
 
 fn new_mqtt(m: NewMqtt) -> anyhow::Result<()> {
+    if let Some(root) = in_ts()? {
+        return crate::new_ts::mqtt(&root, &m);
+    }
     let (root, _) = here()?;
     let f = rust_ident(&m.name);
     write_new(
@@ -511,8 +558,41 @@ fn new_mqtt(m: NewMqtt) -> anyhow::Result<()> {
 
 // ---------------------------------------------------------------- floor dev
 
+/// What's being written here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum App {
+    /// A Rust backend that stays up, on the link.
+    Backend,
+    /// Functions, which Floor would start on demand: a crate or a JavaScript package.
+    Rust,
+    Ts,
+}
+
+/// The app this is run in: its folder, its name and what it is.
+fn app_here(floor_toml: Option<&toml::Value>) -> anyhow::Result<(PathBuf, String, App)> {
+    let root = std::env::current_dir()?;
+    let functions = floor_toml.is_some_and(|t| t.get("functions").is_some());
+    let package = std::fs::read_to_string(root.join("package.json")).ok();
+    if let Some(package) = package
+        && (crate::new_ts::is_ts(&root) || functions && !root.join("Cargo.toml").is_file())
+    {
+        let package: Value = serde_json::from_str(&package).context("reading package.json")?;
+        let name = package["name"].as_str().unwrap_or("functions");
+        let name = name.rsplit('/').next().unwrap_or(name).to_owned();
+        return Ok((root, name, App::Ts));
+    }
+    let (root, name) = here()?;
+    let backend = floor_toml.is_some_and(|t| t.get("backend").is_some());
+    let app = if functions && !backend {
+        App::Rust
+    } else {
+        App::Backend
+    };
+    Ok((root, name, app))
+}
+
 /// What the folder looks like now: any edit, new or removed file changes it.
-fn snapshot(root: &Path) -> u64 {
+fn snapshot(root: &Path, app: App) -> u64 {
     fn walk(p: &Path, h: &mut DefaultHasher) {
         let Ok(meta) = std::fs::metadata(p) else {
             return;
@@ -533,6 +613,25 @@ fn snapshot(root: &Path) -> u64 {
         }
     }
     let mut h = DefaultHasher::new();
+    if app == App::Ts {
+        // It may import from any folder; not what's built or fetched, or what has its own server.
+        let skip = ["node_modules", "dist", "test", "web"];
+        let mut parts: Vec<_> = std::fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with(".env") || !name.starts_with('.') && !skip.contains(&&*name)
+            })
+            .map(|e| e.path())
+            .collect();
+        parts.sort();
+        for p in parts {
+            walk(&p, &mut h);
+        }
+        return h.finish();
+    }
     for part in [
         "api",
         "on",
@@ -703,6 +802,46 @@ async fn build(root: &Path, name: &str, db: Option<&str>) -> anyhow::Result<Opti
     Ok(if ok { exe } else { None })
 }
 
+/// `bun run build`, and what it built: how to run it, and its manifest.
+async fn build_ts(root: &Path) -> anyhow::Result<Option<(PathBuf, Value)>> {
+    let bun = async |args: &[&str]| {
+        let run = Command::new("bun").args(args).current_dir(root).status();
+        run.await
+            .map(|s| s.success())
+            .context("running bun (https://bun.sh)")
+    };
+    if !root.join("node_modules").is_dir() && !bun(&["install"]).await? {
+        return Ok(None);
+    }
+    if !bun(&["run", "build"]).await? {
+        return Ok(None);
+    }
+    let file = root.join(".floor/manifest.json");
+    let json = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+    let manifest: Value = serde_json::from_slice(&json).context(".floor/manifest.json")?;
+    let entry = manifest["entry"].as_str().context("no entry in it")?;
+    Ok(Some((root.join(entry), manifest)))
+}
+
+/// The manifest a Rust binary writes of itself.
+async fn manifest_of(exe: &Path, root: &Path) -> anyhow::Result<Value> {
+    let run = Command::new(exe)
+        .args(["--functions-manifest", ".floor/bin/dev"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let old = "it printed no functions manifest: its `usefloor` must be 0.7 or later";
+    // An older framework doesn't know the flag: it starts as a backend, and stays.
+    let out = tokio::time::timeout(Duration::from_secs(30), run)
+        .await
+        .map_err(|_| anyhow::anyhow!(old))??;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    serde_json::from_slice(&out.stdout).context(old)
+}
+
 async fn stop(child: &mut Option<Child>) {
     let Some(mut c) = child.take() else { return };
     #[cfg(unix)]
@@ -796,10 +935,13 @@ fn secs(d: Duration) -> String {
 }
 
 pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Result<()> {
-    let (root, name) = here()?;
-    let floor_toml: Option<toml::Value> = std::fs::read_to_string(root.join("floor.toml"))
+    let floor_toml: Option<toml::Value> = std::fs::read_to_string("floor.toml")
         .ok()
         .and_then(|s| toml::from_str(&s).ok());
+    let (root, name, app) = app_here(floor_toml.as_ref())?;
+    if args.events && app == App::Backend {
+        bail!("--events is for functions: a backend on the link gets its events as it is");
+    }
     let project = args
         .project
         .clone()
@@ -813,9 +955,18 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
         .context("which project? --project <slug>, or project = \"…\" in floor.toml")?;
 
     // A token for this machine's backend, and where the link is.
-    let host = std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| "laptop".into());
+    let host = match std::env::var("HOSTNAME").or_else(|_| std::env::var("COMPUTERNAME")) {
+        Ok(h) => h,
+        // Most shells have HOSTNAME, but don't pass it on.
+        Err(_) => {
+            let said = Command::new("hostname").output().await;
+            said.ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .map(|h| h.trim().to_owned())
+                .filter(|h| !h.is_empty())
+                .unwrap_or_else(|| "laptop".into())
+        }
+    };
     let t: Value = client
         .call(
             Method::POST,
@@ -842,22 +993,25 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
             }
         },
     };
-    // The schema the backend's query! checks against, before the first build.
-    if let Some(db) = &db {
-        match sql_migrations(&root, db).await {
-            Ok(0) => {}
-            Ok(n) => println!("applied {n} migrations to the dev database"),
-            Err(e) => println!("migrations: {e:#}"),
+    let migrate = async || {
+        if let Some(db) = &db {
+            match sql_migrations(&root, db).await {
+                Ok(0) => {}
+                Ok(n) => println!("applied {n} migrations to the dev database"),
+                Err(e) => println!("migrations: {e:#}"),
+            }
         }
-    }
-    let ts = args.ts.clone().or_else(|| {
-        root.join("web")
-            .is_dir()
-            .then(|| root.join("web/src/floor.gen.ts"))
+    };
+    // The schema the backend's query! checks against, before the first build.
+    migrate().await;
+    let ts = args.ts.clone().filter(|_| app != App::Ts).or_else(|| {
+        (app != App::Ts && root.join("web").is_dir()).then(|| root.join("web/src/floor.gen.ts"))
     });
 
     println!("floor dev: {name} for {project}");
-    println!("  link      {link}");
+    if app == App::Backend {
+        println!("  link      {link}");
+    }
     println!("  http      http://127.0.0.1:{}", args.port);
     if let Some(db) = &db {
         println!(
@@ -901,17 +1055,46 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
     });
 
     let mut backend: Option<Child> = None;
-    let mut seen = snapshot(&root);
+    let mut tunnel: Option<Tunnel> = None;
+    let mut seen = snapshot(&root, app);
     let mut changed_at: Option<Instant> = None;
     loop {
         let started = changed_at.unwrap_or_else(Instant::now);
         let building = Instant::now();
-        match build(&root, &name, db.as_deref()).await? {
+        // What to run, and for functions the manifest Floor goes by.
+        let built = match app {
+            App::Ts => build_ts(&root).await,
+            _ => match build(&root, &name, db.as_deref()).await? {
+                Some(exe) if app == App::Rust => {
+                    manifest_of(&exe, &root).await.map(|m| Some((exe, m)))
+                }
+                exe => Ok(exe.map(|exe| (exe, Value::Null))),
+            },
+        };
+        let built = built.unwrap_or_else(|e| {
+            println!("✗ {e:#}");
+            None
+        });
+        match built {
             None => println!(
                 "✗ the build failed: fix it and save (the last good version keeps running)"
             ),
-            Some(exe) => {
+            Some((exe, manifest)) => {
                 let built = building.elapsed();
+                if let Some(t) = &tunnel {
+                    t.up(false);
+                    t.built(manifest);
+                } else if app != App::Backend {
+                    let start = Start {
+                        endpoint,
+                        token: token.clone(),
+                        name: host.clone(),
+                        take_events: args.events,
+                        port: args.port,
+                        manifest,
+                    };
+                    tunnel = Some(Tunnel::start(start).await?);
+                }
                 if let Some(ts) = &ts {
                     let mut write = Command::new(&exe);
                     write
@@ -929,12 +1112,35 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
                     }
                 }
                 stop(&mut backend).await;
-                let mut cmd = Command::new(&exe);
+                match (app, &db) {
+                    (App::Ts, _) => migrate().await,
+                    // Its Rust migrations too.
+                    (App::Rust, Some(db)) => {
+                        let mut run = Command::new(&exe);
+                        run.arg("--migrate").current_dir(&root);
+                        run.env("DATABASE_URL", db).stdout(Stdio::null());
+                        if !run.status().await?.success() {
+                            println!("✗ the migrations weren't applied: see above");
+                        }
+                    }
+                    _ => {}
+                }
+                let mut cmd = if app == App::Ts {
+                    let mut bun = Command::new("bun");
+                    bun.arg(&exe);
+                    bun
+                } else {
+                    Command::new(&exe)
+                };
+                match &tunnel {
+                    Some(t) => cmd.envs(t.env(&project)),
+                    None => cmd
+                        .env("FLOOR_LINK", &link)
+                        .env("FLOOR_LINK_TOKEN", &token)
+                        .env("PORT", args.port.to_string())
+                        .env("FLOOR_MIGRATE", "1"),
+                };
                 cmd.current_dir(&root)
-                    .env("FLOOR_LINK", &link)
-                    .env("FLOOR_LINK_TOKEN", &token)
-                    .env("PORT", args.port.to_string())
-                    .env("FLOOR_MIGRATE", "1")
                     .env(
                         "FLOOR_LOG",
                         std::env::var("FLOOR_LOG").unwrap_or_else(|_| "info".into()),
@@ -950,6 +1156,9 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
                 }
                 backend = Some(cmd.spawn().context("starting the backend")?);
                 if healthy(args.port, Duration::from_secs(20)).await {
+                    if let Some(t) = &tunnel {
+                        t.up(true);
+                    }
                     println!(
                         "✓ ready in {} (build {})",
                         secs(started.elapsed()),
@@ -972,12 +1181,12 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
         loop {
             tokio::select! {
                 () = tokio::time::sleep(Duration::from_millis(300)) => {
-                    let now = snapshot(&root);
+                    let now = snapshot(&root, app);
                     if now != seen {
                         changed_at = Some(Instant::now());
                         // Editors write in bursts: wait for it to settle.
                         tokio::time::sleep(Duration::from_millis(120)).await;
-                        seen = snapshot(&root);
+                        seen = snapshot(&root, app);
                         break;
                     }
                 }
