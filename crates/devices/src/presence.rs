@@ -206,10 +206,12 @@ pub async fn set_health(
 
 /// Make the database agree with the broker's list of connected usernames, taken at `as_of`.
 /// A connect or disconnect event newer than the list wins: the list is a snapshot, and a
-/// device may have come or gone while it was being fetched.
+/// device may have come or gone while it was being fetched. Those in `left` stay as they are:
+/// their connection ended just now, and they may be back.
 pub async fn reconcile(
     db: &PgPool,
     connected: &HashSet<String>,
+    left: &HashSet<String>,
     as_of: OffsetDateTime,
 ) -> Result<Vec<Change>> {
     let rows: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
@@ -221,8 +223,9 @@ pub async fn reconcile(
     let now = OffsetDateTime::now_utc();
     let mut changes = Vec::new();
     for (device_id, project, hardware_id, online) in rows {
-        let is_connected = connected.contains(&format!("{project}:{hardware_id}"));
-        if is_connected == online {
+        let username = format!("{project}:{hardware_id}");
+        let is_connected = connected.contains(&username);
+        if is_connected == online || (!is_connected && left.contains(&username)) {
             continue;
         }
         let changed = sqlx::query(

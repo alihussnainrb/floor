@@ -79,6 +79,8 @@ payload: { "iss": "sl/SL-GW-0142", "aud": "{floor}/v1/devices/token", "iat": <no
 ```
 
 `exp` must be at most 5 minutes after now; keep the device clock in sync (NTP or the GPS/RTC).
+Every answer of Floor has a `Date`, so a device whose clock is wrong can sign the next try by
+Floor's; the Rust SDK does.
 
 ```http
 POST {floor}/v1/devices/token
@@ -107,7 +109,8 @@ Content-Type: application/json
 `access_token`. The device may publish and subscribe only under `sl/SL-GW-0142/#`; everything
 else is denied. The broker disconnects the client when the token expires (and at once when the
 device is revoked), so fetch a new token a few minutes before `expires_in` runs out and reconnect
-with it.
+with it. Pick that moment once for each token, and fetch the new one before leaving the old
+connection.
 
 Topic conventions (from [architecture.md](architecture.md)):
 
@@ -211,10 +214,24 @@ device's WebSocket is open:
    when it had to stop it, with everything it started; or `{"type":"error","message"}` when it
    couldn't run it.
 
-Floor waits 20 seconds for the device to answer. A command gets 30 seconds unless the caller asks
+Floor waits 45 seconds for the device to answer. A command gets 30 seconds unless the caller asks
 for up to 300, and may print 16 MiB, of which the caller gets the beginning and the end. floord and
 the gateway let these requests take that long (`crates/core/src/patience.rs`). A device answers only
-the kinds it knows: SDKs before 0.3 know `shell` alone.
+the kinds it knows: 0.2 knows `shell` alone.
+
+### Through a short drop
+
+Whether a device is there goes by the broker's connections, not by what the console shows
+(`crates/realtime/src/connect.rs`):
+
+- One that shows online and has no connection is between two: Floor waits up to 20 seconds for it to
+  come back and to subscribe to its ring.
+- A ring sent into a connection that had died is lost. When the device comes back on a new
+  connection and hasn't answered yet, Floor rings again. The ticket still works once, so that opens
+  one session.
+- The Rust SDK dials back up to 4 times while the network fails, and stops when Floor says no.
+
+A session that's open ends with its WebSocket: a drop in the middle isn't picked up again.
 
 | Under `/v1/projects/<project>/devices/<device>/connect` | |
 |---|---|
@@ -333,7 +350,8 @@ come one by one.
 ## Presence and health
 
 Floor knows when a device connects and disconnects from the broker itself, so firmware needs
-nothing extra for online/offline. Publish a JSON object on `<project>/<device>/health` (every
+nothing extra for online/offline. A device is offline once it has had no connection for 15 seconds,
+so a new token or a short drop doesn't show. Publish a JSON object on `<project>/<device>/health` (every
 minute is plenty) to show signal, uptime, memory and temperature in the console. See
 [realtime.md](realtime.md).
 
@@ -413,7 +431,7 @@ in crates.io, the ESP Component Registry or the Arduino Library Manager yet.
 
   ```toml
   [dependencies]
-  usefloor-device = { git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.3.0" }
+  usefloor-device = { git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.4.0" }
   ```
 
 - **ESP-IDF:** unzip `floor-esp-idf-example-<version>.zip`, a whole project, and run `idf.py
@@ -436,6 +454,9 @@ release offers once each, and:
 - **get the time right**: no two readings of a device share a millisecond (Floor keeps one point
   per field and time), and readings taken before the clock was set get their real time once it
   is;
+- **renew without a gap in between** (Rust): the new token is fetched while the old connection goes
+  on, at a moment picked once for each token. When that fails the connection stays, and it's tried
+  again within a minute;
 - **spread reconnects**: after floord restarts every device drops at once, so each comes back at
   a random moment within 5 seconds, then backs off from 1 s to 60 s with jitter, also when it
   connects and drops again within a minute; tokens renew 5
@@ -448,7 +469,19 @@ another key until somebody revokes the old one. Many ESP32 examples erase the wh
 storage (`nvs_flash_erase`) when it can't be opened; the ESP-IDF port and the Arduino library
 report the error instead.
 
-The Rust SDK also speaks MQTT over WebSocket (`wss://<host>/mqtt`), downloads release images to
+On a bad network the Rust SDK also:
+
+- **goes another way**: after two failed connects in a row it changes between MQTTS on 8883 and
+  MQTT over WebSocket (`wss://<host>/mqtt`) on 443, and stays with the one that works. Not when the
+  program set the address with `Config::mqtt`;
+- **waits longer on a slow link**: a big message there keeps the answer to a ping behind it. After
+  two connections in a row ended that way, its keep-alive and timeouts go up to 4 times as long;
+- **goes by Floor's clock** when its own is more than 45 seconds off.
+
+floor-agent does all of this, tries again at least once a minute whatever happened, and tells
+systemd it's alive every 30 seconds: one that hangs for 3 minutes is started again.
+
+The Rust SDK also downloads release images to
 disk with `OtaOffer::download_file`, which carries on where it stopped when the link breaks or
 the power goes, checks them with `verify_digest`, and answers Floor Connect rings (feature
 `connect`). The C SDK checks release signatures on mbedTLS with `floor_mbedtls_verify_digest`.

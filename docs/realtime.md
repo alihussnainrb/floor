@@ -127,8 +127,12 @@ it. Use the job queue or webhooks (Phase 4) for things that must arrive.
 
 The MQTT broker runs inside floord ([mqtt.md](mqtt.md)), so floord hears every client connect
 and disconnect directly. Devices sign in as `<project>:<hardware_id>`, so each event maps to one
-device: **no firmware change is needed for online/offline.** Every minute floord also compares
-with the broker's list of connected clients, so nothing missed lasts more than a minute.
+device: **no firmware change is needed for online/offline.** A device goes offline when it has had
+no connection for 15 seconds, timed from when it left, so a new token, a cell handover or a link
+that stutters isn't a drop. One with several connections (its own program beside floor-agent, say)
+is online while it has one. Every minute floord also compares with the broker's list of connected
+clients, so nothing missed lasts more than a minute. After floord itself restarts, devices have 90
+seconds to come back before the missing ones are offline.
 
 - **Online / offline**, **connected since** and the client's IP are on every device
   (`GET /v1/admin/devices/{id}`), and changes go out on the `devices` channel.

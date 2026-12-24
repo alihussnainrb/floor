@@ -9,7 +9,7 @@ crate (feature `agent`).
 
 ```toml
 [dependencies]
-usefloor-device = { git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.3.0" }
+usefloor-device = { git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.4.0" }
 ```
 
 ```rust
@@ -45,9 +45,11 @@ while let Some(event) = conn.next().await {
 ```
 
 - **Claim and tokens:** a P-256 key made on first boot; claim codes or factory certificates; the
-  hourly device token renewed 5-15 minutes before it ends.
-- **MQTT:** over TLS (`mqtts://…:8883`), or WebSocket (`wss://<host>/mqtt`) where only HTTPS gets
-  out. Reconnects spread with jitter, so a fleet doesn't come back at once.
+  hourly device token renewed 5-15 minutes before it ends, while the connection goes on.
+- **MQTT:** over TLS (`mqtts://…:8883`), and by itself over WebSocket (`wss://<host>/mqtt`) where
+  only HTTPS gets out. Reconnects spread with jitter, so a fleet doesn't come back at once.
+- **Bad networks:** it keeps trying for as long as it takes, waits longer on a link too slow for
+  what's sent, and goes by Floor's clock when the device's own is wrong.
 - **Outbox:** every reading waits in it until Floor has stored it: 50,000 readings or 8 MiB, in
   memory, or with `spool(path)` also in a file that survives a power cut. Command answers,
   reported settings and events wait there too. Batches adapt to the link. Full, the oldest
