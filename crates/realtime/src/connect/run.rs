@@ -591,16 +591,20 @@ df -h 2>/dev/null | grep -Ev '^(tmpfs|devtmpfs|udev|overlay|shm|efivarfs)'
 part temperature
 for z in /sys/class/thermal/thermal_zone*; do
   [ -r "$z/temp" ] && echo "$(cat "$z/type"): $(($(cat "$z/temp") / 1000)) C"
-done 2>/dev/null
+done 2>/dev/null | grep . || echo 'no sensor'
 command -v vcgencmd >/dev/null 2>&1 && vcgencmd get_throttled 2>/dev/null
 part network
 { ip -br addr && ip route show default; } 2>/dev/null || ifconfig 2>/dev/null
 part 'failed services'
-command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain --no-pager 2>/dev/null
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --failed --no-legend --plain --no-pager 2>/dev/null | grep . || echo none
+else
+  echo 'this system has no systemd'
+fi
 part 'busiest processes'
 ps -eo pid,user,pcpu,pmem,etime,comm --sort=-pcpu 2>/dev/null | head -n 11
 part 'warnings from the kernel'
-dmesg --level=emerg,alert,crit,err,warn 2>/dev/null | tail -n 15
+dmesg --level=emerg,alert,crit,err,warn 2>/dev/null | tail -n 15 | grep . || echo 'none that this user may read'
 exit 0"#;
 
 async fn check(

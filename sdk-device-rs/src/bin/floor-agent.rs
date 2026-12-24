@@ -293,7 +293,12 @@ fn health() -> Map<String, Value> {
     let mut all = Map::new();
     let mut put = |name: &str, value: Option<f64>| {
         if let Some(v) = value {
-            all.insert(name.into(), ((v * 100.0).round() / 100.0).into());
+            let v = if v.fract() == 0.0 {
+                Value::from(v as i64)
+            } else {
+                ((v * 100.0).round() / 100.0).into()
+            };
+            all.insert(name.into(), v);
         }
     };
     put("uptime_s", first("/proc/uptime").map(f64::round));
@@ -302,11 +307,12 @@ fn health() -> Map<String, Value> {
         "memory_used_pct",
         read("/proc/meminfo").as_deref().and_then(memory_used),
     );
-    let disk = rustix::fs::statvfs("/").ok().filter(|d| d.f_blocks > 0);
-    put(
-        "disk_used_pct",
-        disk.map(|d| (100.0 * (1.0 - d.f_bavail as f64 / d.f_blocks as f64)).round()),
-    );
+    // As `df` counts: what's kept for root is neither used nor free.
+    let disk = rustix::fs::statvfs("/").ok().map(|d| {
+        let used = d.f_blocks.saturating_sub(d.f_bfree) as f64;
+        (100.0 * used / (used + d.f_bavail as f64)).round()
+    });
+    put("disk_used_pct", disk.filter(|d| d.is_finite()));
     put(
         "temp_c",
         first("/sys/class/thermal/thermal_zone0/temp").map(|t| t / 1000.0),
