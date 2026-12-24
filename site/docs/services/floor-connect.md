@@ -13,7 +13,7 @@ The device dials out to Floor, so it needs no open port, no fixed address and no
 
 If the device already runs a program built with a [device SDK](/docs/services/device-sdk-rust), don't add floor-agent: a device has one connection. [Allow it in that program](#in-your-own-program) instead.
 
-Make a claim code in the console (**Fleet › Devices › Pre-register claim codes**), then on the device:
+Make a claim code in the console (**Fleet › Devices › Pre-register claim codes**), then on the device (floor-agent 0.4.0 isn't released yet, so this download works once it is):
 
 ```bash
 V=0.4.0
@@ -87,7 +87,7 @@ floor connect sl/SL-GW-0142 --screenshot=lobby.jpg   # saves it as lobby.jpg; - 
 floor connect sl/SL-GW-0142 --screen                 # opens the live screen in your browser
 ```
 
-This needs floor-agent 0.4 or later on the device and version 0.7.1 or later of the CLI.
+**Not released yet.** The screen needs floor-agent 0.4 on the device, and `--screenshot` and `--screen` need version 0.7.1 of the CLI. Until they're out, build both from a checkout of Floor.
 
 **Nothing on the device tells the person in front of it that you're looking.** Floor records who looked, when and for how long, but doesn't show that on the device. If people work at it, tell them, or set `screen = false`.
 

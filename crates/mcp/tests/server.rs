@@ -70,6 +70,20 @@ fn others() -> Router {
         .route("/projects/{slug}/releases", of("releases"))
         .route("/projects/{slug}/deployments", of("deployments"))
         .route(
+            "/projects/{slug}/functions",
+            get(|Path(slug): Path<String>| async move {
+                if slug == "quiet" {
+                    return Json(json!({ "live": null, "events": null, "instances": [], "lines": [] }));
+                }
+                Json(json!({
+                    "live": { "deployment": "01a2", "runtime": "bun" },
+                    "events": { "deployment": "01a2", "waiting": 0, "handlers": [{ "name": "mqtt.events", "ok": 7 }] },
+                    "instances": [],
+                    "lines": [{ "at": "2026-12-24T07:19:04Z", "from": "function", "text": "opened in-1" }]
+                }))
+            }),
+        )
+        .route(
             "/projects/{slug}/logs",
             get(|Path(slug): Path<String>| async move {
                 if slug == "quiet" {
@@ -459,6 +473,18 @@ async fn a_customer_reads_all_their_projects_or_one(db: PgPool) {
         "{both}"
     );
 
+    // How their functions do, with what they printed.
+    let text = c.ok("get_functions", json!({ "project": "sl" })).await;
+    assert!(text.contains(r#""name":"mqtt.events""#), "{text}");
+    assert!(
+        text.ends_with("2026-12-24T07:19:04Z function: opened in-1"),
+        "{text}"
+    );
+    let text = c.ok("get_functions", json!({ "project": "quiet" })).await;
+    assert!(text.starts_with("No functions are live"), "{text}");
+    let (text, failed) = c.call("get_functions", json!({ "project": "other" })).await;
+    assert!(failed && text.contains("404"), "{text}");
+
     // What they may not read says where theirs is.
     let args = json!({ "method": "GET", "path": "/v1/admin/alerts" });
     let (text, failed) = c.call("call_api", args).await;
@@ -507,6 +533,16 @@ async fn whoever_runs_floor_sees_all_of_it(db: PgPool) {
     let tools = c.tools().await;
     assert!(tools.iter().any(|t| t == "query_metrics"));
     assert!(tools.iter().any(|t| t == "audit_log"));
+    // The docs' page lists every tool.
+    let page = include_str!("../../../site/docs/build/mcp.md");
+    let missing: Vec<_> = tools
+        .iter()
+        .filter(|t| !page.contains(&format!("`{t}`")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "add to site/docs/build/mcp.md: {missing:?}"
+    );
     assert_eq!(c.ok("alerts", json!({})).await, r#"[{"alerts":"all"}]"#);
     assert_eq!(
         c.ok("queues", json!({ "project": "sl" })).await,

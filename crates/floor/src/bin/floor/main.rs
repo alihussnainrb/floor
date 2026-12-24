@@ -216,7 +216,7 @@ enum Command {
     /// Signed firmware and edge models: upload, verify, roll out in rings.
     #[command(subcommand, alias = "release")]
     Releases(ReleasesCmd),
-    /// Ask hosted models, read text in images, and see AI use and limits.
+    /// Ask hosted models, and see AI use and limits.
     #[command(subcommand)]
     Ai(AiCmd),
     /// Floor on your own server: `floor server install` sets it up (asking for what it needs),
@@ -870,5 +870,48 @@ mod tests {
         assert_eq!(as_words("street-lights"), "Street Lights");
         assert_eq!(as_words("gate"), "Gate");
         assert_eq!(as_words("mill-2"), "Mill 2");
+    }
+
+    /// What the CLI can do and its page in the docs change together.
+    #[test]
+    fn the_docs_have_every_command() {
+        use clap::CommandFactory;
+        let at = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../site/docs/reference/cli.md"
+        );
+        // Not there when the crate is built from crates.io.
+        let Ok(page) = std::fs::read_to_string(at) else {
+            return;
+        };
+        let mut missing = Vec::new();
+        for cmd in Cli::command()
+            .get_subcommands()
+            .filter(|c| !c.is_hide_set())
+        {
+            let name = cmd.get_name();
+            if !page.contains(&format!("`floor {name}")) {
+                missing.push(format!("floor {name}"));
+            }
+            // The commands people write code with, flag by flag.
+            if !["new", "dev", "deploy", "build"].contains(&name) {
+                continue;
+            }
+            for flag in cmd
+                .get_arguments()
+                .filter(|a| !a.is_hide_set() && !a.is_global_set())
+            {
+                let Some(long) = flag.get_long().filter(|l| *l != "help") else {
+                    continue;
+                };
+                if !page.contains(&format!("--{long}")) {
+                    missing.push(format!("floor {name} --{long}"));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "add to site/docs/reference/cli.md: {missing:#?}"
+        );
     }
 }

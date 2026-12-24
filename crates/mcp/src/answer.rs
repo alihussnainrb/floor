@@ -167,6 +167,50 @@ pub fn log_lines(lines: &[LogLine], max: usize) -> String {
     out
 }
 
+/// How a project's functions do, as JSON, then the newest `lines` of what they printed as text.
+pub fn functions(mut status: Value, lines: usize, max: usize) -> String {
+    let printed = match status.as_object_mut().and_then(|s| s.remove("lines")) {
+        Some(Value::Array(printed)) => printed,
+        _ => Vec::new(),
+    };
+    let live = |what: &str| status.get(what).is_some_and(|v| !v.is_null());
+    let mut out = if live("live") || live("events") {
+        cut(status.to_string(), max / 2)
+    } else {
+        "No functions are live in this project. list_deployments shows what it runs.".into()
+    };
+    // From the newest back, as many as fit.
+    let mut shown = Vec::new();
+    let mut left = max.saturating_sub(out.len() + 100);
+    for line in printed.iter().rev().take(lines) {
+        let text = |name: &str| line.get(name).and_then(Value::as_str).unwrap_or_default();
+        let line = format!(
+            "{} {}: {}",
+            text("at"),
+            text("from"),
+            text("text").trim_end()
+        );
+        if line.len() + 1 > left {
+            break;
+        }
+        left -= line.len() + 1;
+        shown.push(line);
+    }
+    if !shown.is_empty() {
+        let _ = write!(
+            out,
+            "\n\nPrinted lately, the newest {} of {} lines, oldest first:",
+            shown.len(),
+            printed.len()
+        );
+        for line in shown.iter().rev() {
+            out.push('\n');
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 /// Tables, one per line: `public.orders (about 1200 rows): id bigint primary key, note text null`.
 pub fn tables(tables: Vec<SqlTable>, max: usize) -> String {
     if tables.is_empty() {
@@ -494,6 +538,36 @@ mod tests {
         assert!(note.contains(&format!("the first {} of 100", items.len())));
         // One item too long for the answer is cut like any text.
         assert!(json(&json!(["é".repeat(100)]), 21).contains("cut:"));
+    }
+
+    #[test]
+    fn functions_show_how_they_do_and_their_newest_lines() {
+        let lines: Vec<Value> = (0..50)
+            .map(|n| json!({ "at": "2026-12-24T07:19:04Z", "from": "function", "text": format!("line {n}\n") }))
+            .collect();
+        let status = json!({
+            "live": { "deployment": "d1", "runtime": "bun" },
+            "events": { "deployment": "d1", "waiting": 2 },
+            "instances": [],
+            "lines": lines
+        });
+        let text = functions(status.clone(), 2, 10_000);
+        let (json, printed) = text.split_once("\n\n").unwrap();
+        let json: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(json["events"]["waiting"], 2);
+        assert!(json.get("lines").is_none());
+        assert_eq!(
+            printed,
+            "Printed lately, the newest 2 of 50 lines, oldest first:\n\
+             2026-12-24T07:19:04Z function: line 48\n2026-12-24T07:19:04Z function: line 49"
+        );
+        assert!(!functions(status.clone(), 0, 10_000).contains("Printed"));
+        // The newest stay when there isn't room for all.
+        let short = functions(status, 50, 600);
+        assert!(short.len() <= 600 && short.ends_with("line 49"), "{short}");
+
+        let none = json!({ "live": null, "events": null, "instances": [], "lines": [] });
+        assert!(functions(none, 100, 10_000).starts_with("No functions are live"));
     }
 
     #[test]

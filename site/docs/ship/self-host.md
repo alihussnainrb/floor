@@ -90,7 +90,8 @@ It downloads Floor's newest release from [GitHub](https://github.com/alihussnain
 2. sizes Postgres for the machine's memory, and adds a swap file under 6 GB;
 3. writes the secrets once to `/etc/floor/floord.env` (mode 0600): the master key, the admin token and the database passwords;
 4. writes `/etc/floor/floord.toml` with your hostname, and runs Garage for the projects' files at `files.<your hostname>`;
-5. starts everything, and starts it again at boot. Postgres backs up to pgBackRest on the same machine until you point it elsewhere.
+5. sets up the sandbox for [functions](/docs/build/functions): gVisor and Bun, about 120 MB of downloads. If this part fails, the install goes on and Floor runs without functions;
+6. starts everything, and starts it again at boot. Postgres backs up to pgBackRest on the same machine until you point it elsewhere.
 
 Then `floor server install` writes your answers: secrets (the SMTP URL, GitHub's secret, the AI key) to `floord.env`, the rest to `floord.toml`. It restarts floord, adds your From address as Floor's sender, and prints what's on and the DNS records still to add.
 

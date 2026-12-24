@@ -1,11 +1,11 @@
 ---
 title: "floor.toml"
-description: "Every key of floor.toml: the project, the [backend], [[sites]] and [[apps]], their defaults and limits, and how environments use the file."
+description: "Every key of floor.toml: the project, the [backend] or [functions], [[sites]] and [[apps]], their defaults and limits, and how environments use the file."
 ---
 
 `floor.toml` sits at the top of a repo, next to the backend's `Cargo.toml`. It says what
 `floor build` and `floor deploy` build and ship to the project: a backend written with the
-framework, static sites, and other apps. Each is a target, packed into one `.floor` release
+framework or functions, static sites, and other apps. Each is a target, packed into one `.floor` release
 file.
 
 ```toml
@@ -153,6 +153,35 @@ outbound = ["api.github.com"]
 Optional. The only hosts it may reach: host names, addresses or CIDR ranges, at most 32.
 Without it, it may reach anywhere. See [Sandbox and limits](/docs/ship/sandbox-and-limits).
 
+## `[functions]`
+
+The [functions](/docs/build/functions) next to `floor.toml`, in TypeScript or Rust, in place of
+`[backend]`. It needs version 0.7 of the CLI. A project has one of these at most, because its
+events go to one version. Every key is optional:
+
+```toml
+[functions]
+mount = "/api"
+memory_mb = 128
+idle = "2m"
+```
+
+| Key | Default | |
+|---|---|---|
+| `mount` | `/api` | Where the routes answer, as for [the backend](#mount). Functions without routes need no address |
+| `name` | `api` | The target's name |
+| `build` | see below | The build command, run in this folder |
+| `include` | | Files and folders the code reads as it runs, besides what's built: `["templates"]` |
+| `memory_mb` | 256 | An instance's memory, 64 to 8192 |
+| `cpu` | 1 | Cores |
+| `idle` | `60s` | Stop an instance after this long with nothing to do: 10 seconds to 24 hours |
+| `outbound` | anywhere on the internet | The only hosts it may reach |
+
+The default build is `bun install --frozen-lockfile && bun run build`, or
+`cargo build --release --locked` next to a `Cargo.toml` with no `package.json`. The release holds
+what's built, `db/migrations` and what `include` names. It doesn't hold your source, `.env` or
+`node_modules`.
+
 ## `[[sites]]`
 
 Static files served on a hostname. Repeat the table for each site.
@@ -216,6 +245,9 @@ as environment variables, plus:
 | `FLOOR_DEPLOYMENT` | the deployment's id |
 | `DATABASE_URL` | when the project has a database |
 | `FLOOR_LINK`, `FLOOR_LINK_TOKEN` | the engine's link, for the backend |
+
+Functions get the environment's variables and secrets, `FLOOR_PROJECT`, `FLOOR_ENV`,
+`FLOOR_DEPLOYMENT` and `DATABASE_URL`. The framework reads the rest of what Floor gives them.
 
 Names that start with `FLOOR_` are Floor's, except these, which are yours to set:
 
