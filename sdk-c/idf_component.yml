@@ -1,4 +1,4 @@
-version: "0.3.0"
+version: "0.4.0"
 description: "Floor's device SDK: claim, device tokens, MQTT, telemetry with an offline outbox, commands, settings, firmware updates and Floor Connect rings"
 url: "https://github.com/alihussnainrb/floor"
 repository: "https://github.com/alihussnainrb/floor.git"

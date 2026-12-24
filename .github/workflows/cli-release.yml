@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, e.g. cli-v0.7.0 (must match the usefloor crate's version)
+        description: Release tag, e.g. cli-v0.7.1 (must match the usefloor crate's version)
         required: true
         type: string
 

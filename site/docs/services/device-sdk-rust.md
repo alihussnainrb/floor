@@ -141,6 +141,20 @@ Shells and commands run as the user you choose and get a clean environment, so s
 
 Versions before 0.3 answer shells only.
 
+### The screen
+
+A policy can also name a command that shows the device's screen. It has to be a VNC server that talks over its own input and output, without a password. Since 0.4 floor-agent is one, so put it on the device beside your program and don't install it as a service:
+
+```rust
+ConnectPolicy::shell("/usr/sbin/runuser")
+    .args(["-l", "pi"])
+    .screen("exec /usr/local/bin/floor-agent screen")
+```
+
+The command runs like any other of the policy's, as the user whose desktop is on the screen. If the device already has a VNC server that listens only to itself, `nc 127.0.0.1 5900` passes that on. Without `screen` the device never shows its screen. A screen counts as a session for `max_sessions`.
+
+Screenshots run `floor-agent screenshot` as a command, so they need the program at `/usr/local/bin/floor-agent` or in the user's `PATH`.
+
 ## Gateways
 
 Floor confines each device token to its own `<project>/<hardware id>/` topics, so a gateway doesn't borrow its own identity for the devices behind it. It holds a key for each and runs each through the whole protocol: its own claim, token and MQTT connection. Each shows in the console as a device of its own, with its own presence, health, settings, commands and releases.

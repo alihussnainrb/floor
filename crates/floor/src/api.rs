@@ -5789,6 +5789,9 @@ pub struct ConnectInfo {
     pub online: bool,
     /// The device's own program answers Floor Connect.
     pub answers: bool,
+    /// It shows its screen.
+    #[serde(default)]
+    pub screen: bool,
     /// AI tools may control it, not only read its logs and its health check.
     pub ai_tools: bool,
     /// Sessions open on it now.
@@ -5807,6 +5810,20 @@ pub struct ConnectOutput {
     /// The middle of a long output is left out, and says so.
     pub cut: bool,
     pub duration_ms: u64,
+}
+
+/// A picture of a device's screen.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectPicture {
+    pub session: uuid::Uuid,
+    /// `image/jpeg`.
+    pub media_type: String,
+    pub width: u16,
+    pub height: u16,
+    /// Of the picture, in bytes.
+    pub size: u64,
+    /// The picture, in base64.
+    pub data: String,
 }
 
 /// A text file on a device.
