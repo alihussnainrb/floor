@@ -62,6 +62,38 @@ fn t(secs: i64) -> OffsetDateTime {
     OffsetDateTime::now_utc() - time::Duration::seconds(600 - secs)
 }
 
+/// What the broker says of a device that publishes too fast shows on the device.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_device_that_sends_too_fast_shows_it(db: PgPool) {
+    project(&db, "sl").await;
+    let id = device(&db, "sl", "SL-GW-1").await;
+    let now = async || floor_devices::registry::get(&db, id).await.unwrap();
+    let d = now().await;
+    assert_eq!(
+        (d.slowed_at, d.dropped_at, d.dropped_messages),
+        (None, None, 0)
+    );
+
+    presence::too_fast(&db, "sl:SL-GW-1", t(10), 40, 0)
+        .await
+        .unwrap();
+    let d = now().await;
+    assert!(d.slowed_at.is_some() && d.dropped_at.is_none());
+
+    presence::too_fast(&db, "sl:SL-GW-1", t(20), 0, 7)
+        .await
+        .unwrap();
+    presence::too_fast(&db, "sl:SL-GW-1", t(30), 0, 5)
+        .await
+        .unwrap();
+    let after = now().await;
+    assert_eq!(after.slowed_at, d.slowed_at);
+    assert_eq!(after.dropped_messages, 12);
+    assert!(after.dropped_at > d.slowed_at);
+    // Clients that aren't devices are nobody's.
+    presence::too_fast(&db, "floor", t(40), 1, 1).await.unwrap();
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn presence_follows_broker_events(db: PgPool) {
     project(&db, "sl").await;

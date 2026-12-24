@@ -22,7 +22,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc};
 
 use crate::topic::{self, Action};
-use crate::{At, Broker, Comeback, Delivery, Grant, Message, Online, Refused};
+use crate::{At, Broker, Comeback, Delivery, Grant, Message, Online, Refused, TooFast};
 
 fn qos_of(n: u8) -> QoS {
     match n {
@@ -217,6 +217,50 @@ impl Rate {
         } else {
             Duration::from_secs_f64(-self.tokens / self.per_sec)
         }
+    }
+}
+
+/// Counts a connection's messages past its rate, and tells floord now and then. What's left is
+/// told when the connection ends, however it ends.
+struct Overrun<'a> {
+    hook: Option<&'a crate::TooFastHook>,
+    username: &'a str,
+    so_far: TooFast,
+    /// When to tell what's counted.
+    due: Option<tokio::time::Instant>,
+}
+
+impl Overrun<'_> {
+    const EVERY: Duration = Duration::from_secs(5);
+
+    fn count(&mut self, what: impl FnOnce(&mut TooFast)) {
+        what(&mut self.so_far);
+        self.due
+            .get_or_insert_with(|| tokio::time::Instant::now() + Self::EVERY);
+    }
+
+    fn tell(&mut self) {
+        self.due = None;
+        let so_far = std::mem::take(&mut self.so_far);
+        if so_far != TooFast::default()
+            && let Some(hook) = self.hook
+        {
+            hook(self.username, so_far);
+        }
+    }
+}
+
+impl Drop for Overrun<'_> {
+    fn drop(&mut self) {
+        self.tell();
+    }
+}
+
+/// Sleep until then; forever without a time.
+async fn at(when: Option<tokio::time::Instant>) {
+    match when {
+        Some(t) => tokio::time::sleep_until(t).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -545,10 +589,18 @@ where
     // QoS 2 publishes received, waiting for PUBREL (delivered once, on arrival).
     let mut incoming_qos2: HashSet<u16> = HashSet::new();
     let mut rate = Rate {
-        tokens: f64::from(cfg.publish_burst),
+        tokens: f64::from(cfg.publish_burst.max(1)),
         last: Instant::now(),
-        per_sec: f64::from(cfg.publish_rate),
-        burst: f64::from(cfg.publish_burst),
+        per_sec: f64::from(cfg.publish_rate.max(1)),
+        burst: f64::from(cfg.publish_burst.max(1)),
+    };
+    // It published faster than its rate: nothing more is read from it before this.
+    let mut held: Option<tokio::time::Instant> = None;
+    let mut overrun = Overrun {
+        hook: inner.hooks.too_fast.as_ref(),
+        username: &grant.username,
+        so_far: TooFast::default(),
+        due: None,
     };
     let mut pace = Rate {
         tokens: f64::from(cfg.take_burst),
@@ -630,16 +682,13 @@ where
         let full = taking.len() >= cfg.max_taking || taking_bytes >= cfg.max_taking_bytes;
         let idle_sleep = async {
             match idle {
-                Some(d) if !full => tokio::time::sleep_until(last_heard + d).await,
+                Some(d) if !full && held.is_none() => {
+                    tokio::time::sleep_until(last_heard + d).await
+                }
                 _ => std::future::pending().await,
             }
         };
-        let expiry = async {
-            match expires {
-                Some(t) => tokio::time::sleep_until(t).await,
-                None => std::future::pending().await,
-            }
-        };
+        let expiry = at(expires);
         tokio::select! {
             biased;
             () = kick.notified() => {
@@ -677,7 +726,13 @@ where
                     write_ack(&ack, &mut out)?;
                 }
             }
-            p = read_some(rd, &mut buf, cfg.max_packet_bytes), if !full => {
+            () = at(overrun.due), if overrun.due.is_some() => overrun.tell(),
+            () = at(held), if held.is_some() => {
+                held = None;
+                // Nothing was read meanwhile: give it its keep-alive again from now.
+                last_heard = tokio::time::Instant::now();
+            }
+            p = read_some(rd, &mut buf, cfg.max_packet_bytes), if !full && held.is_none() => {
                 let p = match p {
                     Ok(p) => {
                         last_heard = tokio::time::Instant::now();
@@ -711,10 +766,21 @@ where
                             inner.stats.denied.fetch_add(1, Ordering::Relaxed);
                             metrics::counter!("floor_mqtt_denied_total").increment(1);
                             tracing::debug!(%client_id, topic = %p.topic, "publish denied");
-                        } else if fresh && !rate.take() {
+                        } else if fresh && qos == 0 && !rate.take() {
+                            // Nobody was promised it. A QoS 1 message can't go this way: its
+                            // acknowledgment would tell the client that floord has it.
                             inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
                             metrics::counter!("floor_mqtt_dropped_total").increment(1);
+                            overrun.count(|n| n.dropped += 1);
                         } else if fresh {
+                            if qos > 0 {
+                                let wait = rate.owe(1);
+                                if !wait.is_zero() {
+                                    held = Some(tokio::time::Instant::now() + wait);
+                                    metrics::counter!("floor_mqtt_slowed_total").increment(1);
+                                    overrun.count(|n| n.slowed += 1);
+                                }
+                            }
                             let m = Message {
                                 topic: p.topic.clone(),
                                 payload: Bytes::from(p.payload.to_vec()),

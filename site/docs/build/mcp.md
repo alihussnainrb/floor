@@ -20,7 +20,7 @@ Curated read tools:
 | `list_deployments`, `get_deployment` | deployments, and one with its events and build log |
 | `get_functions` | a project's [functions](/docs/build/functions): the live version, how each event handler does, the latest failures, the instances running and what they printed lately |
 | `list_devices` | a project's devices, by text, state, organization or firmware, with counts by state and firmware |
-| `get_device` | one device: state, firmware, health, the configuration it has and should have, and whether it answers Floor Connect |
+| `get_device` | one device: state, firmware, health, whether it sends too fast, the configuration it has and should have, and whether it answers Floor Connect |
 | `device_logs`, `device_diagnostics` | a Linux device's own system logs, and a health check run on it now |
 | `search_logs` | what your apps print, with each request and trigger |
 | `alerts` | what is firing and what resolved in the last 24 hours, by rule |

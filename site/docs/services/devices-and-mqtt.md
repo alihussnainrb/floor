@@ -27,7 +27,7 @@ Devices with a certificate from your factory's CA can join without codes: in **F
 floor devices simulate sac --hardware-id GATE-07 --stay 60 --health-every 5
 ```
 
-`--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware. For firmware there are SDKs that speak the whole protocol: [ESP32](/docs/services/device-sdk-esp32) with ESP-IDF or Arduino, the [C SDK](/docs/services/device-sdk-c) on other microcontrollers, and the [Rust SDK](/docs/services/device-sdk-rust) on Linux devices and gateways. A Linux device that needs no program of its own can run [floor-agent](/docs/services/floor-connect#1-put-a-device-on-floor), which also lets you open a shell on it.
+`--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware. For firmware there are SDKs that speak the whole protocol: [ESP32](/docs/services/device-sdk-esp32) with ESP-IDF or Arduino, the [C SDK](/docs/services/device-sdk-c) on other microcontrollers, and the [Rust SDK](/docs/services/device-sdk-rust) on Linux devices and gateways. For a device that already has MQTT code of its own, see [Move an existing device to the SDK](/docs/services/move-a-device). A Linux device that needs no program of its own can run [floor-agent](/docs/services/floor-connect#1-put-a-device-on-floor), which also lets you open a shell on it.
 
 ## 3. Approve the device
 
@@ -112,7 +112,7 @@ After a drop, wait a second before connecting again and longer after each failur
 
 ## 5. Topics
 
-A device may publish and subscribe only under `<project>/<hardware id>/`. Everything else is denied: a refused publish is dropped, and a refused subscription gets a failure code.
+A device may publish and subscribe only under `<project>/<hardware id>/`. Everything else is denied: a refused publish is dropped but still acknowledged, because MQTT 3.1.1 has no way to refuse one, and a refused subscription gets a failure code.
 
 | Topic | Direction | What |
 |---|---|---|
@@ -121,7 +121,7 @@ A device may publish and subscribe only under `<project>/<hardware id>/`. Everyt
 | `sac/GATE-07/telemetry/batch` | device → Floor | a JSON array of up to 500 readings, each with its own `ts` |
 | `sac/GATE-07/config` | Floor → device | desired config, retained |
 | `sac/GATE-07/state` | device → Floor | the config it runs now, retained |
-| `sac/GATE-07/cmd` | Floor → device | commands |
+| `sac/GATE-07/cmd` | Floor → device | commands, in [Floor's format](/docs/services/move-a-device#4-send-messages-in-floors-format) |
 | `sac/GATE-07/cmd/ack` | device → Floor | answers to commands |
 | `sac/GATE-07/app/…` | either | anything product-specific |
 
@@ -129,7 +129,16 @@ A device may publish and subscribe only under `<project>/<hardware id>/`. Everyt
 
 Firmware needs nothing for online and offline: Floor sees connects and disconnects in the broker itself. A device is offline once it has had no connection for 15 seconds, so a renewed token or a short drop raises no `offline` event. A `status` topic is optional.
 
-The broker speaks MQTT 3.1.1 with QoS 0 and 1, retained messages, last wills and persistent sessions. A packet is at most 256 KiB, and a client may publish 50 messages a second (bursts of 4 times that).
+The broker speaks MQTT 3.1.1 with QoS 0 and 1, retained messages, last wills and persistent sessions. A packet is at most 256 KiB.
+
+### How fast a device may send
+
+Floor takes **50 messages a second** from one device, and 200 at once after a quiet moment. A device that sends faster isn't disconnected:
+
+- **At QoS 1 or 2 it waits.** Floor reads its messages at that pace and acknowledges each once it has it, so they arrive late and none is lost.
+- **At QoS 0 the extra messages are dropped.** Nobody confirms a QoS 0 message, so the device can't tell. Use QoS 1 for anything you'd miss.
+
+The device's page in the console says so for a day after, and `slowed_at`, `dropped_at` and `dropped_messages` in the API and `get_device` have the numbers. To send more readings, put them in one message on `telemetry/batch`: a device may send 1,000 readings a second that way. The SDKs do it for you.
 
 ## 6. Hear the device in the backend
 
@@ -289,7 +298,7 @@ Use this for what MQTT does badly, such as asking for an upload URL ([Files](/do
 
 ## Publish to a device's topics yourself
 
-`cx.mqtt_publish(topic, payload, retain)` publishes inside the project's prefix: `cx.mqtt_publish("GATE-07/app/display", "Welcome", false)` goes to `sac/GATE-07/app/display`. Prefer commands when you need to know the device got it. A project keeps up to 40,000 retained messages (24 MiB); past that, a retained publish is refused until you clear some by publishing an empty one to their topics.
+`cx.mqtt_publish(topic, payload, retain)` publishes inside the project's prefix: `cx.mqtt_publish("GATE-07/app/display", "Welcome", false)` goes to `sac/GATE-07/app/display`. Prefer commands when you need to know the device got it, and don't publish on `cmd` or `config` yourself: the SDKs drop what isn't in Floor's format. A project keeps up to 40,000 retained messages (24 MiB); past that, a retained publish is refused until you clear some by publishing an empty one to their topics.
 
 ## Testing
 

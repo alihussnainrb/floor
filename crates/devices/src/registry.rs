@@ -54,6 +54,9 @@ struct DeviceRow {
     org: Option<String>,
     address: Option<String>,
     mqtt_host: Option<String>,
+    slowed_at: Option<OffsetDateTime>,
+    dropped_at: Option<OffsetDateTime>,
+    dropped_messages: i64,
 }
 
 impl From<DeviceRow> for Device {
@@ -88,6 +91,9 @@ impl From<DeviceRow> for Device {
             org: r.org,
             address: r.address,
             mqtt_host: r.mqtt_host,
+            slowed_at: r.slowed_at,
+            dropped_at: r.dropped_at,
+            dropped_messages: r.dropped_messages,
         }
     }
 }
@@ -100,7 +106,7 @@ macro_rules! select_devices {
                     d.firmware_version, d.claimed_at, d.approved_at, d.approved_by, d.last_token_at,
                     d.token_count, d.online, d.connected_at, d.last_seen_at, d.client_ip,
                     d.health, d.health_at, d.type_version, d.org_id, o.slug AS org,
-                    d.address, d.mqtt_host
+                    d.address, d.mqtt_host, d.slowed_at, d.dropped_at, d.dropped_messages
              FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
              LEFT JOIN auth.orgs o ON o.id = d.org_id ",
             $tail

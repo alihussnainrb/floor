@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use floor_device::{Config, Connection, Device, DeviceKey, Event, Outbox};
+use floor_device::{Config, Connection, Device, DeviceKey, Error, Event, Outbox, QoS};
 use floor_mqtt::{At, AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Rule, Taking};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -156,6 +156,7 @@ impl Site {
                 met.connects.fetch_add(1, Ordering::SeqCst);
             })),
             disconnected: None,
+            too_fast: None,
         };
         let broker = Broker::new(
             floor_mqtt::Config::default(),
@@ -630,4 +631,87 @@ async fn a_wrong_clock_doesnt_keep_a_device_out() {
     let config = Config::new(format!("http://127.0.0.1:{port}"), "sl", "GW-1");
     let device = Device::new(config, DeviceKey::generate().unwrap()).unwrap();
     device.token().await.unwrap();
+}
+
+/// Hundreds of events from an outage go out faster than Floor takes messages. Each arrives: an
+/// acknowledgment means Floor has it.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_event_of_a_long_outage_arrives() {
+    let site = Site::new().await;
+    site.link.send_replace(Link::Cut);
+    let conn = site.connect(site.config()).await;
+    let p = conn.publisher();
+    let listening = listen_on(conn);
+    // 200 at once, then 50 a second.
+    for n in 0..350 {
+        p.event(&json!({ "n": n })).await.unwrap();
+    }
+    site.link.send_replace(Link::Good);
+    let end = Instant::now() + Duration::from_secs(20);
+    while p.outbox().unwrap().queued > 0 {
+        assert!(Instant::now() < end, "{:?}", p.outbox());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let got: Vec<u64> = site
+        .floor
+        .of("events")
+        .iter()
+        .map(|e| e["n"].as_u64().unwrap())
+        .collect();
+    assert_eq!(got, (0..350).collect::<Vec<_>>());
+    assert_eq!(p.outbox().unwrap().sent, 350);
+    listening.abort();
+}
+
+/// Camera previews on a slow link: each waits for the one before, so none is old when it leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_publish_can_be_waited_for() {
+    let site = Site::new().await;
+    let mut conn = site
+        .connect(site.config().keep_alive(Duration::from_secs(5)))
+        .await;
+    connected(&mut conn).await;
+    let p = conn.publisher();
+    let listening = listen_on(conn);
+    site.link.send_replace(Link::Slow(40_000));
+    let picture = json!({ "jpeg": "x".repeat(20_000) }).to_string();
+    let queued = Instant::now();
+    p.publish("app/preview", picture.clone(), QoS::AtLeastOnce, false)
+        .await
+        .unwrap();
+    assert!(queued.elapsed() < Duration::from_millis(100), "only queued");
+    for n in 2..=3 {
+        let sent = Instant::now();
+        p.publish_and_wait("app/preview", picture.clone(), false)
+            .await
+            .unwrap();
+        assert!(sent.elapsed() > Duration::from_millis(400));
+        assert_eq!(site.floor.of("app/preview").len(), n);
+    }
+
+    // Given up on, it still goes out, and the next answer isn't taken for it.
+    let gave_up = tokio::time::timeout(
+        Duration::from_millis(50),
+        p.publish_and_wait("app/preview", picture.clone(), false),
+    );
+    assert!(gave_up.await.is_err());
+    p.publish_and_wait("app/preview", picture.clone(), false)
+        .await
+        .unwrap();
+    assert_eq!(site.floor.of("app/preview").len(), 5);
+
+    // The link breaks on the way: it says so, and doesn't wait for ever.
+    let (p2, picture2) = (p.clone(), picture.clone());
+    let lost =
+        tokio::spawn(async move { p2.publish_and_wait("app/preview", picture2, false).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    site.link.send_replace(Link::Cut);
+    let lost = tokio::time::timeout(Duration::from_secs(5), lost)
+        .await
+        .expect("still waiting")
+        .unwrap();
+    assert!(matches!(lost, Err(Error::NotConnected)), "{lost:?}");
+    let offline = p.publish_and_wait("app/preview", picture, false).await;
+    assert!(matches!(offline, Err(Error::NotConnected)), "{offline:?}");
+    listening.abort();
 }

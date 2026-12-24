@@ -17,7 +17,8 @@ use floor_devices::control;
 use floor_devices::presence::{self, Change};
 use floor_identity::{IdentityState, keys};
 use floor_mqtt::{
-    At, AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Refused, Rule, Taking, WeakBroker,
+    At, AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Refused, Rule, Taking, TooFast,
+    WeakBroker,
 };
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -344,6 +345,19 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
         });
     }
     let bridge = s.bridge.clone();
+    // At most one every 5 seconds from a connection, so a queue without a bound stays short.
+    let (fast, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, TooFast)>();
+    {
+        let db = s.identity.db.clone();
+        tokio::spawn(async move {
+            while let Some((username, n)) = rx.recv().await {
+                let at = OffsetDateTime::now_utc();
+                if let Err(e) = presence::too_fast(&db, &username, at, n.slowed, n.dropped).await {
+                    tracing::warn!(error = %e, "noting a device that sends too fast failed");
+                }
+            }
+        });
+    }
     let on_take = s.clone();
     Hooks {
         // Live messages: not retained replays (the broker only replays to subscribers).
@@ -357,6 +371,9 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
             // In the order of their times, which `note_gone` counts on.
             let mut left = bridge.left.lock().expect("left lock");
             left.push_back((OffsetDateTime::now_utc(), username.to_owned()));
+        })),
+        too_fast: Some(Arc::new(move |username: &str, n: TooFast| {
+            let _ = fast.send((username.to_owned(), n));
         })),
     }
 }

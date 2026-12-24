@@ -48,9 +48,9 @@ pub(crate) struct CommandWire {
 }
 
 impl Command {
-    pub(crate) fn parse(payload: &[u8], publisher: Publisher) -> Option<Self> {
-        let w: CommandWire = serde_json::from_slice(payload).ok()?;
-        Some(Self {
+    pub(crate) fn parse(payload: &[u8], publisher: Publisher) -> serde_json::Result<Self> {
+        let w: CommandWire = serde_json::from_slice(payload)?;
+        Ok(Self {
             id: w.id,
             name: w.name,
             args: w.args,
@@ -96,9 +96,9 @@ pub(crate) struct DesiredWire {
 }
 
 impl Desired {
-    pub(crate) fn parse(payload: &[u8], publisher: Publisher) -> Option<Self> {
-        let w: DesiredWire = serde_json::from_slice(payload).ok()?;
-        Some(Self {
+    pub(crate) fn parse(payload: &[u8], publisher: Publisher) -> serde_json::Result<Self> {
+        let w: DesiredWire = serde_json::from_slice(payload)?;
+        Ok(Self {
             version: w.version,
             config: w.config,
             publisher,
@@ -190,9 +190,9 @@ pub enum OtaState {
 }
 
 impl OtaOffer {
-    pub(crate) fn parse(payload: &[u8], publisher: Publisher) -> Option<Self> {
-        let w: OfferWire = serde_json::from_slice(payload).ok()?;
-        Some(Self {
+    pub(crate) fn parse(payload: &[u8], publisher: Publisher) -> serde_json::Result<Self> {
+        let w: OfferWire = serde_json::from_slice(payload)?;
+        Ok(Self {
             release: w.release,
             target: w.target,
             kind: w.kind,
@@ -432,7 +432,7 @@ mod tests {
         .unwrap();
         assert_eq!((c.id.as_str(), c.name.as_str()), ("01a1", "relay.set"));
         assert_eq!(c.args["switch"], 3);
-        assert!(Command::parse(b"{}", Publisher::detached()).is_none());
+        assert!(Command::parse(b"{}", Publisher::detached()).is_err());
         let d = Desired::parse(
             br#"{"version":14,"config":{"telemetry_interval_s":60}}"#,
             Publisher::detached(),
@@ -440,6 +440,6 @@ mod tests {
         .unwrap();
         assert_eq!(d.version, 14);
         assert_eq!(d.config["telemetry_interval_s"], 60);
-        assert!(Desired::parse(b"", Publisher::detached()).is_none());
+        assert!(Desired::parse(b"", Publisher::detached()).is_err());
     }
 }

@@ -27,9 +27,15 @@ Devices keep their connection: this version fixes a fault that could take a Linu
 - **AI tools** can take a screenshot, only where a team owner has turned on **AI tools can control devices**.
 - **The screen (Rust):** `ConnectPolicy::screen` names the command that shows it. Without it your program shows none.
 
+**Messages**
+
+- **Messages that aren't in Floor's format** (a command whose `id` is a number, for example) are logged with their topic and what's wrong, by the Rust SDK and on ESP-IDF and Arduino. They used to disappear without a word. In your own C firmware, log what `floor_handle_message` returns.
+- **Waiting for one (Rust):** `Publisher::publish_and_wait` returns once Floor has the message. Use it to send only the newest of something big, such as a camera's preview, on a slow link.
+- **Moving a device that already talks MQTT to Floor?** There's now [a guide](https://usefloor.dev/docs/services/move-a-device).
+
 **Also changed**
 
 - **Rust:** HTTPS goes by the public web's certificates built into the program, as MQTT did already, not by the device's own store. If your Floor's certificate comes from a CA of your own, give it with `Config::root_certificate`.
-- **C:** Floor Connect rings can have the kind `command`. If you set `on_connect_ring`, answer only the kinds you know. The code of the C and Arduino SDKs is otherwise the same as 0.2.0; they never had the renewal fault.
+- **C:** Floor Connect rings can have the kind `command`. If you set `on_connect_ring`, answer only the kinds you know. The C and Arduino SDKs never had the renewal fault.
 
 **What it was tested on.** The Rust SDK and floor-agent were run from end to end against Floor on x86-64 Linux (Ubuntu 24.04). Commands and shells were also run on ARM64 Linux in an emulator (Debian 12). The screen was tried with openbox on X11 and with sway and labwc on Wayland, on displays without a real monitor, and not on ARM64. Slow, cut and blocked links were simulated. None of the SDKs has been tried on a real Raspberry Pi, Jetson or ESP32 yet, nor on Windows or macOS. The ESP-IDF code has only been compiled for the ESP32, S3 and C3, and the Arduino library only through ESP-IDF.

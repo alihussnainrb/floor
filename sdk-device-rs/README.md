@@ -54,6 +54,9 @@ while let Some(event) = conn.next().await {
   memory, or with `spool(path)` also in a file that survives a power cut. Command answers,
   reported settings and events wait there too. Batches adapt to the link. Full, the oldest
   reading goes first. `Publisher::outbox()` says what it holds, sent and dropped.
+- **Knowing it arrived:** `publish_and_wait` returns once Floor has the message, so a slow link
+  gets the newest camera picture rather than a queue of old ones.
+- **Messages it can't read** are dropped with a `tracing` warning that says why.
 - **Spool:** an append-only journal, written every 5 s (`save_every`), so a day offline costs an
   SD card megabytes, not gigabytes. A power cut loses at most the readings since the last write.
   When the disk is full or broken the readings stay in memory, and it tries again every minute.
