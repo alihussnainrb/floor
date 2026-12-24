@@ -93,6 +93,9 @@ impl DeploysState {
         let files = Arc::new(Files(self.clone()));
         let pool = Pool::new(config, engine.clone(), files).await?;
         engine.functions().set_instances(Arc::new(pool.clone()));
+        let p = pool.clone();
+        self.data
+            .on_database_change(Arc::new(move |project| p.restart(project)));
         self.functions = Some(Arc::new(Functions {
             engine,
             requests: Requests::new(pool.clone()),

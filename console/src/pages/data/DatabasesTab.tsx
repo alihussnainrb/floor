@@ -604,7 +604,7 @@ export function DatabasesTab() {
         {d ? (
           <RailSection title="Password">
             <p className="m-0 text-muted-foreground">
-              {d.password_rotated_at ? `Changed ${formatAgo(d.password_rotated_at)}.` : "Hasn't changed since the database was made."} After a change, running deploys get the new one when they restart.
+              {d.password_rotated_at ? `Changed ${formatAgo(d.password_rotated_at)}.` : "Hasn't changed since the database was made."} After a change, functions get the new one right away, and other running deploys when they restart.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={() => onAsk({ kind: 'database', action: 'rotate', slug })}>

@@ -159,7 +159,7 @@ The same is at `GET /v1/projects/shop/functions` in Floor's API. What functions 
 
 - **At least once.** The same event can come twice, so make a handler safe to run again: `cx.event!.id` in TypeScript stays the same across tries.
 - **In order per device.** One device's events reach a handler one at a time, in order. Different devices run side by side.
-- **Tried again when a handler fails.** Messages and device events get 3 tries over about 30 seconds. Jobs and schedules follow their queue's retries. An error of the 400 kind (`badRequest()` in TypeScript, `Error::BadRequest` in Rust) refuses the event for good.
+- **Tried again when a handler fails.** Messages and device events get 3 tries over about 30 seconds. Jobs and schedules follow their queue's retries. An error of the 400 kind (`badRequest()` in TypeScript, `Error::BadRequest` in Rust) refuses the event for good. So does a call to Floor that's wrong in itself, such as a message on a per-organization channel without an organization.
 - **Time:** 60 seconds for an event, 280 seconds for a job or a schedule.
 - **Waiting events are in memory.** Up to 10,000 per project wait while an instance starts. A restart of Floor's server loses the messages and device events that wait. Jobs and schedules are kept in the database.
 

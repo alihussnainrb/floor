@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { build } from '../src/build'
 import type { FloorApp } from '../src/app'
 import { callerOf } from '../src/access'
+import { createApp, FloorCallError, mqtt } from '../src/index'
 import { testApp, type TestApp } from '../src/testing'
 
 const root = join(import.meta.dir, 'fixtures', 'gate')
@@ -125,6 +126,26 @@ describe('events', () => {
       { attempt: 2 },
     )
     expect(retry.status).toBe(204)
+  })
+
+  test('a call that Floor finds wrong is final; one that failed is tried again', async () => {
+    const refusals: Record<string, FloorCallError> = {
+      wrong: new FloorCallError(400, 'invalid', 'channel "lanes" is per organization: say which with `org`', false),
+      gone: new FloorCallError(404, 'not_found', 'no organization "acme" in this project', false),
+      down: new FloorCallError(503, 'unavailable', 'realtime isn\'t available', true),
+    }
+    const refused = mqtt('+/refused', async (m) => {
+      throw refusals[m.text()]!
+    })
+    const app = createApp({ events: [{ name: 'refused', def: refused }] })
+    const t = await testApp(app, { project: 'gate' })
+    const answers = async (why: string) => {
+      const [res] = await t.mqtt('gw-2/refused', why)
+      return [res!.status, ((await res!.json()) as { error: { code: string } }).error.code]
+    }
+    expect(await answers('wrong')).toEqual([400, 'invalid'])
+    expect(await answers('gone')).toEqual([502, 'not_found'])
+    expect(await answers('down')).toEqual([502, 'unavailable'])
   })
 
   test('batches arrive as one call', async () => {
