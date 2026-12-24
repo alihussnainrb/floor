@@ -707,6 +707,56 @@ async fn a_team_floor_gave_paid_is_never_billed_or_slowed(db: PgPool) {
     assert!(t.stand.calls().is_empty());
 }
 
+/// It can add a card all the same: the usual checkout, and from then on the usual bill and limit.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_team_floor_gave_paid_can_add_a_card_and_start_paying(db: PgPool) {
+    let t = team(db).await;
+    t.use_calls("lights", 500_000_000).await;
+    // As docs/billing.md gives it: no limit.
+    sqlx::query(
+        "INSERT INTO billing.accounts (org_id, plan, paid_since, spend_limit_cents)
+         VALUES ($1, 'paid', now(), NULL)",
+    )
+    .bind(t.org)
+    .execute(&t.s.db)
+    .await
+    .unwrap();
+    // Nothing to change or cancel yet.
+    for path in ["/team/billing/card", "/team/billing/move-to-free"] {
+        let (code, _) = t.api(Method::POST, path, json!({})).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{path}");
+    }
+    assert!(t.stand.calls().is_empty());
+
+    t.stand.on(|m, p, _| {
+        (m == "POST" && p == "/transactions").then(|| (201, json!({ "data": { "id": "txn_1" } })))
+    });
+    let (code, v) = t
+        .api(Method::POST, "/team/billing/checkout", json!({}))
+        .await;
+    assert_eq!(
+        (code, &v["transaction_id"]),
+        (StatusCode::OK, &json!("txn_1"))
+    );
+    // Only opened: still given, still not billed.
+    let st = t.standing().await;
+    assert_eq!((st.state, st.spend_limit_cents), ("ok", None));
+    assert!(charge_teams(&t.s, now()).await.unwrap().is_empty());
+
+    // Paid: a subscription like any other, whose period and usage start now.
+    let mut sub = t.sub("sub_1", "active", now() + Duration::days(30));
+    sub["current_billing_period"]["starts_at"] = json!(stamp(now()));
+    t.event("evt_1", "subscription.created", now(), sub).await;
+    let (_, b) = t.api(Method::GET, "/team/billing", json!({})).await;
+    assert_eq!(b["billed"], true);
+    assert_eq!(b["spend_limit_cents"], 5000);
+    assert_eq!(b["bill"]["usage_cents"], 0);
+    let (code, _) = t
+        .api(Method::POST, "/team/billing/checkout", json!({}))
+        .await;
+    assert_eq!(code, StatusCode::CONFLICT);
+}
+
 /// Checkout's look is the whole Paddle account's: another product's isn't changed, and a key that
 /// can't set it doesn't stop the setup.
 #[tokio::test]
