@@ -150,8 +150,8 @@ typedef struct floor_desired {
     size_t config_len;
 } floor_desired_t;
 
-/* A Floor Connect ring (on <project>/<device>/connect/ring): a person asked for a shell. To
- * answer, open a WebSocket to `url`?session=<session>&ticket=<ticket> within 60 seconds and
+/* A Floor Connect ring (on <project>/<device>/connect/ring): somebody asked for a shell or a
+ * command. Look at `kind` and leave one you can't do alone. To answer a shell, open a WebSocket to `url`?session=<session>&ticket=<ticket> within 60 seconds and
  * pipe a pseudo-terminal: binary frames are terminal bytes both ways, text frames are JSON
  * ({"type":"resize","cols","rows"} in, {"type":"exit","code"} out). See docs/devices.md. Only
  * answer when the device's own policy allows it. The SDK has checked that `url` is on this
@@ -160,7 +160,7 @@ typedef struct floor_connect_ring {
     char session[64];
     char ticket[96];
     char url[192];
-    char kind[16];      /* "shell" */
+    char kind[16];      /* "shell" or "command"; more may come */
     int cols, rows;
     char expires_at[40]; /* RFC 3339, UTC */
 } floor_connect_ring_t;

@@ -1,16 +1,20 @@
-//! `floor connect <project>/<device>`: a shell on a Linux device through Floor (Floor Connect).
-//! And the device's side: answering a ring (`<project>/<device>/connect/ring`) with a shell, for
-//! `floor devices simulate --allow-shell`.
+//! `floor connect <project>/<device>`: a shell on a Linux device through Floor (Floor Connect),
+//! or with `-- <command>`, one command. And the device's side: answering a ring
+//! (`<project>/<device>/connect/ring`) with a shell or a command, for `floor devices simulate
+//! --allow-shell`. (A real device answers with the device SDK.)
 
 use std::io::{Read, Write};
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use futures_util::{SinkExt, StreamExt};
+use floor::api::ConnectOutput;
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio_tungstenite::tungstenite::Message;
+use tokio::io::AsyncWriteExt;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::client::Client;
 
@@ -32,11 +36,48 @@ fn ws_url(endpoint: &str, path: &str) -> String {
     format!("{base}{path}")
 }
 
+/// The project and the device of `project/device`.
+fn parts(target: &str) -> anyhow::Result<(&str, &str)> {
+    target
+        .split_once('/')
+        .context("name the device as project/device, e.g. gates/GW-0141")
+}
+
+/// Run `command` on `target`, print what it prints, and end with its exit code.
+pub async fn run(
+    client: &Client,
+    target: &str,
+    command: &str,
+    timeout: u64,
+    json: bool,
+) -> anyhow::Result<()> {
+    let (project, hw) = parts(target)?;
+    let ran: ConnectOutput = client
+        .call_within(
+            // Past the command's own time, the device's to answer and to stop it.
+            Duration::from_secs(timeout.saturating_add(60)),
+            Method::POST,
+            &format!("/v1/projects/{project}/devices/{hw}/connect/run"),
+            &json!({ "command": command, "timeout_secs": timeout }),
+        )
+        .await?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&ran)?);
+    } else {
+        print!("{}", ran.stdout);
+        eprint!("{}", ran.stderr);
+        std::io::stdout().flush()?;
+        if let Some(why) = &ran.stopped {
+            eprintln!("floor: stopped: {why}");
+        }
+    }
+    // As ssh does; 255 is its own failure, not the command's.
+    std::process::exit(ran.exit_code.unwrap_or(255));
+}
+
 /// Open a shell on `target` (`project/device`) in this terminal. Ctrl-] leaves.
 pub async fn open(client: &Client, endpoint: &str, target: &str) -> anyhow::Result<()> {
-    let Some((project, hw)) = target.split_once('/') else {
-        bail!("name the device as project/device, e.g. gates/GW-0141");
-    };
+    let (project, hw) = parts(target)?;
     let (cols, rows) = crossterm::terminal::size()
         .ok()
         .filter(|&(c, r)| c > 0 && r > 0)
@@ -129,7 +170,7 @@ pub async fn open(client: &Client, endpoint: &str, target: &str) -> anyhow::Resu
 }
 
 /// Answer a ring: open the WebSocket back to Floor and run a shell on a pseudo-terminal until
-/// it exits or the person leaves.
+/// it exits or the person leaves, or the one command Floor sends.
 pub async fn answer(ring: Value, shell: String) -> anyhow::Result<()> {
     let (Some(session), Some(ticket), Some(url)) = (
         ring["session"].as_str(),
@@ -145,6 +186,9 @@ pub async fn answer(ring: Value, shell: String) -> anyhow::Result<()> {
         .await
         .context("couldn't reach Floor")?;
     let (mut tx, mut rx) = ws.split();
+    if ring["kind"] == "command" {
+        return command(&shell, tx, rx).await;
+    }
 
     let pty = portable_pty::native_pty_system();
     let pair = pty
@@ -209,6 +253,63 @@ pub async fn answer(ring: Value, shell: String) -> anyhow::Result<()> {
         }
     }
     let _ = child.kill();
+    Ok(())
+}
+
+/// Take a command and its input from Floor, run it, and send back what it printed: frames whose
+/// first byte is 1 for its output and 2 for its errors, then its exit code.
+async fn command<T, R>(shell: &str, mut tx: T, mut rx: R) -> anyhow::Result<()>
+where
+    T: Sink<Message, Error = WsError> + Unpin,
+    R: Stream<Item = Result<Message, WsError>> + Unpin,
+{
+    let (mut run, mut input) = (Value::Null, Vec::new());
+    while run.is_null() || !input.ends_with(&[None]) {
+        match rx.next().await.context("Floor went away")?? {
+            Message::Text(t) => match serde_json::from_str::<Value>(&t)? {
+                v if v["type"] == "eof" => input.push(None),
+                v => run = v,
+            },
+            Message::Binary(b) => input.push(Some(b)),
+            Message::Close(_) => return Ok(()),
+            _ => {}
+        }
+    }
+    let mut child = tokio::process::Command::new(shell)
+        .args(["-l", "-c", run["command"].as_str().unwrap_or_default()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("can't start {shell}"))?;
+    let mut stdin = child.stdin.take().context("no input")?;
+    let fed = async move {
+        for b in input.into_iter().flatten() {
+            if stdin.write_all(&b).await.is_err() {
+                break;
+            }
+        }
+    };
+    let time = Duration::from_secs(run["timeout_secs"].as_u64().unwrap_or(30));
+    let done = async { tokio::join!(fed, child.wait_with_output()).1 };
+    let bye = tokio::select! {
+        done = tokio::time::timeout(time, done) => match done {
+            Ok(out) => {
+                let out = out?;
+                for (which, said) in [(1u8, &out.stdout), (2, &out.stderr)] {
+                    for part in said.chunks(8192) {
+                        tx.send(Message::Binary([&[which], part].concat().into())).await?;
+                    }
+                }
+                json!({ "type": "exit", "code": out.status.code().unwrap_or(1) })
+            }
+            Err(_) => json!({ "type": "exit", "code": null, "timed_out": true }),
+        },
+        // Whoever asked is gone.
+        _ = rx.next() => return Ok(()),
+    };
+    tx.send(Message::Text(bye.to_string().into())).await?;
     Ok(())
 }
 

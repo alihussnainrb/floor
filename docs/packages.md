@@ -20,7 +20,7 @@ was taken), and its library is `floor`, so code says `use floor::…`:
 
 ```toml
 [dependencies]
-floor = { package = "usefloor", version = "0.6" }
+floor = { package = "usefloor", version = "0.7" }
 ```
 
 Its features pick the part: the framework by default; `build` for a backend's build.rs,

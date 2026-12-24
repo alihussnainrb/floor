@@ -84,6 +84,10 @@ POST /v1/projects/{slug}/clients
 DELETE /v1/projects/{slug}/clients/{client_id}
 POST /v1/projects/{slug}/clients/{client_id}/secret
 GET /v1/projects/{slug}/connect/sessions
+GET /v1/projects/{slug}/connect/settings  whether AI tools may control the devices
+PUT /v1/projects/{slug}/connect/settings  {ai_tools}: only an owner of the team, signed in to the console
+POST /v1/projects/{slug}/connect/shells/{id}  type into a shell that connect/shell opened, or read it: {text?, wait_secs?, until?}
+DELETE /v1/projects/{slug}/connect/shells/{id}
 GET /v1/projects/{slug}/cron
 GET /v1/projects/{slug}/cron/{name}
 PUT /v1/projects/{slug}/cron/{name}  {schedule, queue, payload?, timezone?, enabled?}
@@ -121,7 +125,14 @@ GET /v1/projects/{slug}/devices/{hw}/commands  commands sent, and what the devic
 POST /v1/projects/{slug}/devices/{hw}/commands  {name, args?, timeout_secs?}; then read the list for its answer
 GET /v1/projects/{slug}/devices/{hw}/config
 PATCH /v1/projects/{slug}/devices/{hw}/config  {set: {key: value}, remove: [key]}
-POST /v1/projects/{slug}/devices/{hw}/connect
+GET /v1/projects/{slug}/devices/{hw}/connect  what Floor Connect can do on it now
+POST /v1/projects/{slug}/devices/{hw}/connect  a terminal for a person; AI tools use connect/shell
+GET /v1/projects/{slug}/devices/{hw}/connect/check  a health check run on the device
+GET /v1/projects/{slug}/devices/{hw}/connect/logs  the system's logs: ?unit&lines&minutes&contains
+POST /v1/projects/{slug}/devices/{hw}/connect/read-file  {path}
+POST /v1/projects/{slug}/devices/{hw}/connect/run  one command: {command, timeout_secs?}
+POST /v1/projects/{slug}/devices/{hw}/connect/shell  {cols?, rows?}
+POST /v1/projects/{slug}/devices/{hw}/connect/write-file  {path, content}
 GET /v1/projects/{slug}/devices/{hw}/connection
 PUT /v1/projects/{slug}/devices/{hw}/org  {org: slug or null}
 PUT /v1/projects/{slug}/devices/{hw}/position  {lat, lon}

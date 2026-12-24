@@ -5,10 +5,10 @@ typed client for Floor's API. The library is named `floor`:
 
 ```toml
 [dependencies]
-floor = { package = "usefloor", version = "0.6" }
+floor = { package = "usefloor", version = "0.7" }
 
 [build-dependencies]
-floor = { package = "usefloor", version = "0.6", default-features = false, features = ["build"] }
+floor = { package = "usefloor", version = "0.7", default-features = false, features = ["build"] }
 ```
 
 Features pick the part you need: `app` (the default) is the framework, `build` is for a

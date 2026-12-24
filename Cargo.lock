@@ -5756,7 +5756,7 @@ dependencies = [
 
 [[package]]
 name = "usefloor"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5808,9 +5808,10 @@ dependencies = [
 
 [[package]]
 name = "usefloor-device"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
+ "clap",
  "floor-mqtt",
  "futures-util",
  "getrandom 0.4.3",
@@ -5826,13 +5827,15 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
+ "toml 1.1.8+spec-1.1.0",
  "tracing",
+ "tracing-subscriber",
  "webpki-roots 1.0.11",
 ]
 
 [[package]]
 name = "usefloor-macros"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "proc-macro2",
  "quote",

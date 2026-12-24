@@ -3,11 +3,12 @@
 //! Floor answer (alerts, logs, devices…) is made up here, behind the same check of who's asking.
 
 use axum::body::Body;
-use axum::extract::Path;
+use axum::extract::{Path, RawQuery};
 use axum::http::{Method, Request, StatusCode, header};
-use axum::routing::get;
-use axum::{Json, Router};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
 use floor_core::{CoreState, MIGRATOR, SecretBox};
+use floor_identity::ai_tools::ThroughMcp;
 use floor_identity::{AdminToken, IdentityState, require_operator, require_superuser};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -45,6 +46,16 @@ fn device(n: u32) -> Value {
         "type_version": null,
         "org_id": null,
         "org": null
+    })
+}
+
+const SHELL: &str = "01a2a6e2-b328-7552-9519-185468cd1b68";
+
+/// How a command on a device went.
+fn ran(code: i32, stdout: &str, stderr: &str) -> Value {
+    json!({
+        "session": SHELL, "exit_code": code, "stopped": null, "stdout": stdout,
+        "stderr": stderr, "cut": false, "duration_ms": 840
     })
 }
 
@@ -86,6 +97,68 @@ fn others() -> Router {
             get(|| async { Json(json!({ "version": 3 })) }),
         )
         .route(
+            "/projects/{slug}/devices/{hw}/connect",
+            get(|| async {
+                Json(json!({ "online": true, "answers": true, "ai_tools": false, "open": 0 }))
+            }),
+        )
+        .route(
+            "/projects/{slug}/devices/{hw}/connect/logs",
+            get(|q: RawQuery| async move { Json(ran(0, &q.0.unwrap(), "")) }),
+        )
+        .route(
+            "/projects/{slug}/devices/{hw}/connect/check",
+            get(|| async { Json(ran(0, "== system ==\n", "")) }),
+        )
+        // The rest is asked by an AI tool, whichever way it signed in, and says so.
+        .route(
+            "/projects/{slug}/devices/{hw}/connect/run",
+            post(
+                |Extension(tool): Extension<ThroughMcp>, Json(body): Json<Value>| async move {
+                    assert_eq!(tool.0, "claude-code/2.1");
+                    assert_eq!(body, json!({ "command": "ls /nope", "timeout_secs": 5 }));
+                    Json(ran(2, "", "ls: /nope: No such file or directory\n"))
+                },
+            ),
+        )
+        .route(
+            "/projects/{slug}/devices/{hw}/connect/read-file",
+            post(|Json(body): Json<Value>| async move {
+                Json(json!({
+                    "session": SHELL, "path": body["path"], "size": 5, "content": "gate\n"
+                }))
+            }),
+        )
+        .route(
+            "/projects/{slug}/devices/{hw}/connect/write-file",
+            post(|Json(body): Json<Value>| async move {
+                assert_eq!(body["content"], "naïve");
+                Json(json!({ "session": SHELL, "path": body["path"], "size": 6 }))
+            }),
+        )
+        .route(
+            "/projects/{slug}/devices/{hw}/connect/shell",
+            post(|| async {
+                let said = json!({
+                    "session": SHELL, "output": "pi@gw:~$ ", "left_out": 0, "ended": null
+                });
+                (StatusCode::CREATED, Json(said))
+            }),
+        )
+        .route(
+            "/projects/{slug}/connect/shells/{id}",
+            post(
+                |Path((_, id)): Path<(String, String)>, Json(body): Json<Value>| async move {
+                    assert_eq!(id, SHELL);
+                    Json(json!({
+                        "session": SHELL, "output": body["text"], "left_out": 7,
+                        "ended": "the shell exited"
+                    }))
+                },
+            )
+            .delete(|| async { StatusCode::NO_CONTENT }),
+        )
+        .route(
             "/projects/{slug}/sql/schema",
             get(|| async {
                 Json(json!([{
@@ -99,7 +172,7 @@ fn others() -> Router {
         )
         .route(
             "/projects/{slug}/sql/run",
-            axum::routing::post(|Json(body): Json<Value>| async move {
+            post(|Json(body): Json<Value>| async move {
                 assert_eq!(body["write"], false);
                 let broken = body["sql"] == "SELEC 1";
                 Json(json!({
@@ -206,6 +279,7 @@ impl Client {
             .header(header::HOST, "floor.test")
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json, text/event-stream")
+            .header(header::USER_AGENT, "claude-code/2.1")
             .header(header::AUTHORIZATION, format!("Bearer {}", self.token));
         if body["method"] != "initialize" {
             req = req.header("mcp-protocol-version", "2025-06-18");
@@ -496,6 +570,72 @@ async fn it_reads_a_database_and_finds_endpoints(db: PgPool) {
     for t in r["result"]["tools"].as_array().unwrap() {
         let hints = &t["annotations"];
         assert!(hints["title"].is_string(), "{t}");
-        assert_eq!(hints["readOnlyHint"], t["name"] != "call_api", "{t}");
+        let changes = [
+            "call_api",
+            "device_exec",
+            "device_write_file",
+            "device_shell_open",
+            "device_shell",
+            "device_shell_close",
+        ];
+        let name = t["name"].as_str().unwrap();
+        assert_eq!(hints["readOnlyHint"], !changes.contains(&name), "{t}");
     }
+}
+
+/// Floor Connect: what a device says comes back as it would look in a terminal.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn it_works_on_a_device(db: PgPool) {
+    let app = app(db.clone());
+    let token = seed(&app, &db).await;
+    let mut c = Client::connect(&app, &token).await;
+    let on = |more: Value| {
+        let mut args = json!({ "project": "sl", "device": "SL-GW-0007" });
+        for (k, v) in more.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        args
+    };
+    let device: Value = serde_json::from_str(&c.ok("get_device", on(json!({}))).await).unwrap();
+    assert_eq!(device["connect"]["answers"], true);
+
+    let logs = on(json!({ "unit": "ssh", "lines": 20, "contains": "a b" }));
+    assert_eq!(
+        c.ok("device_logs", logs).await,
+        "unit=ssh&lines=20&contains=a%20b\n[exit code 0 after 0.8 s]"
+    );
+    assert_eq!(
+        c.ok("device_diagnostics", on(json!({}))).await,
+        "== system ==\n[exit code 0 after 0.8 s]"
+    );
+    // A command that fails is still an answer.
+    let run = on(json!({ "command": "ls /nope", "timeout_secs": 5 }));
+    assert_eq!(
+        c.ok("device_exec", run).await,
+        "[errors]\nls: /nope: No such file or directory\n[exit code 2 after 0.8 s]"
+    );
+    let file = on(json!({ "path": "/etc/hostname" }));
+    assert_eq!(c.ok("device_read_file", file).await, "gate\n");
+    let file = on(json!({ "path": "/tmp/x", "content": "naïve" }));
+    assert_eq!(
+        c.ok("device_write_file", file).await,
+        "Wrote 6 bytes to /tmp/x."
+    );
+    assert_eq!(
+        c.ok("device_shell_open", on(json!({}))).await,
+        format!("pi@gw:~$ \n[shell {SHELL} is open]")
+    );
+    let typed = json!({ "project": "sl", "shell": SHELL, "text": "exit\n" });
+    assert_eq!(
+        c.ok("device_shell", typed).await,
+        format!("[… 7 older bytes left out …]\nexit\n[shell {SHELL} is closed: the shell exited]")
+    );
+    assert_eq!(
+        c.ok(
+            "device_shell_close",
+            json!({ "project": "sl", "shell": SHELL })
+        )
+        .await,
+        "The shell is closed."
+    );
 }

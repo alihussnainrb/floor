@@ -623,20 +623,44 @@ export interface PutIngestRule {
 
 export type DeviceStatus = 'pending' | 'active' | 'revoked'
 
-/** One Floor Connect session: who opened a shell on which device, and how it ended. */
+/** One thing done on a device through Floor Connect: who did it, and how it ended. */
 export interface ConnectSession {
   id: string
   hardware_id: string
-  kind: 'shell'
+  /** `check` is the health check; `read` and `write` are files. */
+  kind: 'shell' | 'command' | 'logs' | 'check' | 'read' | 'write'
+  /** The command, the file's path, or the service whose logs were read. */
+  what: string | null
   actor: string
+  /** The AI tool that did it for them, by the name it gives. */
+  ai_tool: string | null
   started_at: string
   connected_at: string | null
   ended_at: string | null
   end_reason: string | null
-  /** Bytes typed into the device. */
+  exit_code: number | null
+  /** Bytes sent to the device: typed, or a file's. */
   bytes_in: number
   /** Bytes the device sent back. */
   bytes_out: number
+}
+
+/** Whether a device answers Floor Connect now. */
+export interface ConnectInfo {
+  online: boolean
+  answers: boolean
+  /** The project lets AI tools run commands, change files and open shells. */
+  ai_tools: boolean
+  open: number
+}
+
+/** A project's switch for AI tools on its devices. */
+export interface ConnectSettings {
+  ai_tools: boolean
+  changed_at: string | null
+  /** Their email. */
+  changed_by: string | null
+  can_change: boolean
 }
 
 export interface ConnectStarted {
@@ -2154,8 +2178,12 @@ export const api = {
   cliLoginInfo: (code: string) => request<CliLogin>('POST', '/v1/auth/cli/info', { code }),
   startConnect: (slug: string, hw: string, size: { cols: number; rows: number }) =>
     request<ConnectStarted>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/connect`, { kind: 'shell', ...size }),
-  connectSessions: (slug: string, hw?: string) =>
-    request<ConnectSession[]>('GET', `/v1/projects/${enc(slug)}/connect/sessions${hw ? `?device=${enc(hw)}` : ''}`),
+  connectSessions: (slug: string, hw: string, limit: number) =>
+    request<ConnectSession[]>('GET', `/v1/projects/${enc(slug)}/connect/sessions?device=${enc(hw)}&limit=${limit}`),
+  connectInfo: (slug: string, hw: string) => request<ConnectInfo>('GET', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/connect`),
+  connectSettings: (slug: string) => request<ConnectSettings>('GET', `/v1/projects/${enc(slug)}/connect/settings`),
+  setConnectSettings: (slug: string, body: { ai_tools: boolean }) =>
+    request<ConnectSettings>('PUT', `/v1/projects/${enc(slug)}/connect/settings`, body),
   aiToolRequest: (id: string) => request<AiToolRequest>('GET', `/v1/ai-tools/requests/${enc(id)}`),
   allowAiTool: (id: string, body: { projects: string[] | null; access: 'read' | 'write'; days: number }) =>
     request<{ redirect: string }>('POST', `/v1/ai-tools/requests/${enc(id)}/allow`, body),

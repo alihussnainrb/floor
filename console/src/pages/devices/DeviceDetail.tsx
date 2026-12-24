@@ -10,6 +10,7 @@ import { CommandsCard, ConfigCard, SendCommandDialog } from '@/components/device
 import { deviceOrder } from '@/pages/devices/DevicesFleet'
 import { ConnectionBar, connectionStory, HealthTiles, reportedAgo } from '@/components/devices/Health'
 import { fieldLabel, reading } from '@/components/devices/typeText'
+import { ConnectActivity, ConnectRail } from '@/components/devices/ConnectActivity'
 import { DevicePositionCard } from '@/components/devices/PositionCards'
 import { DeviceStatusBadge, site } from '@/components/devices/shared'
 import { DetailState } from '@/components/layout/DetailState'
@@ -23,7 +24,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, ApiError, type ConnectSession, type Device, type DeviceUpdate, errorMessage } from '@/lib/api'
+import { api, ApiError, type Device, type DeviceUpdate, errorMessage } from '@/lib/api'
 import {
   useApproveDevice,
   useDeleteDevice,
@@ -300,64 +301,6 @@ function EventsPanel({ device }: { device: Device }) {
   )
 }
 
-function bytes(n: number) {
-  return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`
-}
-
-function sessionLine(c: ConnectSession) {
-  if (!c.ended_at) return c.connected_at ? 'Open now' : 'Ringing'
-  if (!c.connected_at) return c.end_reason ? c.end_reason[0].toUpperCase() + c.end_reason.slice(1) : 'Never connected'
-  const secs = Math.round((new Date(c.ended_at).getTime() - new Date(c.connected_at).getTime()) / 1000)
-  return `${formatDuration(Math.max(secs, 1))} · ${c.end_reason ?? 'ended'} · ${bytes(c.bytes_in)} in, ${bytes(c.bytes_out)} out`
-}
-
-/** Floor Connect sessions on this device, as audit rows: who, when, how long, how it ended. */
-function SessionsCard({ device }: { device: Device }) {
-  const sessions = useQuery({
-    queryKey: ['connect-sessions', device.project, device.hardware_id],
-    queryFn: () => api.connectSessions(device.project, device.hardware_id),
-    refetchInterval: 15_000,
-  })
-  return (
-    <Card aria-labelledby="dd-sessions" className="gap-0 p-0">
-      <div className="flex items-center justify-between border-b border-divider px-4 py-3">
-        <h2 id="dd-sessions" className="m-0 text-[14px] font-medium text-heading">
-          Terminal sessions
-        </h2>
-        <span className="text-[13.5px] text-muted-foreground">Floor Connect</span>
-      </div>
-      {sessions.isLoadingError ? (
-        <LoadError error={sessions.error} what="the sessions" />
-      ) : !sessions.data?.length ? (
-        <p className="m-0 px-4 py-4 text-[14px] text-subtle">
-          {sessions.isPending ? 'Looking…' : (
-            <>
-              Nobody has opened a shell on it yet. Use Connect above, or <span className="font-mono text-[13px]">floor connect {device.project}/{device.hardware_id}</span>.
-            </>
-          )}
-        </p>
-      ) : (
-        <ul className="m-0 flex list-none flex-col divide-y divide-divider p-0">
-          {sessions.data.slice(0, 6).map((c) => (
-            <li key={c.id} className="flex items-center gap-3 px-4 py-3">
-              <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                <SquareTerminalIcon className="size-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-heading">
-                  {c.actor.split('@')[0]} opened a shell
-                </div>
-                <div className="truncate text-[13px] text-muted-foreground">{sessionLine(c)}</div>
-              </div>
-              <span className="shrink-0 text-[13px] text-muted-foreground">{formatWhen(c.started_at)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  )
-}
-
 export function DeviceDetail() {
   const { slug = '', id = '' } = useParams()
   const navigate = useNavigate()
@@ -493,7 +436,7 @@ export function DeviceDetail() {
               <ConfigCard device={d} />
               <CommandsCard device={d} />
             </div>
-            <SessionsCard device={d} />
+            <ConnectActivity device={d} />
           </>
         ) : null}
         <DevicePositionCard device={d} />
@@ -525,6 +468,8 @@ export function DeviceDetail() {
             ) : null}
           </dl>
         </section>
+
+        {d.status === 'active' ? <ConnectRail device={d} /> : null}
 
         <section aria-labelledby="dd-ident" className="flex flex-col">
           <h2 id="dd-ident" className="m-0 mb-1.5 text-[12px] font-medium text-faint">

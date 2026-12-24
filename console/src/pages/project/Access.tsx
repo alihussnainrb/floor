@@ -4,6 +4,7 @@ import type * as React from 'react'
 import { Link } from 'react-router'
 
 import { CopyBlock } from '@/components/CopyBlock'
+import { AiToolsOnDevices } from '@/components/identity/AiToolsOnDevices'
 import { ClientsCard } from '@/components/identity/ClientsCard'
 import { InviteDialog } from '@/components/identity/InviteDialog'
 import { LoadError } from '@/components/layout/LoadError'
@@ -150,13 +151,14 @@ export function Access() {
         title="Sign-in and access"
         description={
           superAdmin
-            ? `Who can use ${project.name}, and the apps that sign them in.`
-            : `Who works on ${project.name}, and the apps they open with their Floor account.`
+            ? `Who can use ${project.name}, what AI tools may do on its devices, and the apps that sign people in.`
+            : `Who works on ${project.name}, what AI tools may do on its devices, and the apps people open with their Floor account.`
         }
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           {superAdmin ? <PeopleCard slug={project.slug} onInvite={() => setInviting(true)} /> : <TeamCard />}
+          <AiToolsOnDevices slug={project.slug} name={project.name} />
           <ClientsCard slug={project.slug} host={project.hostnames[0]} />
         </div>
         <aside aria-label="About access" className="rail">
@@ -166,6 +168,13 @@ export function Access() {
                 ? 'People with a role here, and Floor’s operators, who can open every project. They’re in Admin, People.'
                 : 'Everyone in your team opens every one of its projects. Owners invite people, change roles, delete projects and change billing.'}
             </p>
+          </RailSection>
+          <RailSection title="On a device">
+            <p className="m-0 mb-2 text-muted-foreground">
+              The device&apos;s own program decides whether Floor Connect works on it at all, and as which user. With floor-agent, that&apos;s in{' '}
+              <span className="font-mono text-[13px]">/etc/floor/agent.toml</span>:
+            </p>
+            <CopyBlock text={'[connect]\nenabled = true\nuser = "pi"'} label="the Floor Connect settings" />
           </RailSection>
           <RailSection title="Your users’ roles" link={{ to: paths.authRoles(project.slug), label: 'Roles' }}>
             <p className="m-0 text-muted-foreground">The roles people hold in your app, and what each may do, live in Auth.</p>

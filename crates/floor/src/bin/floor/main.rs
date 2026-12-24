@@ -109,11 +109,18 @@ enum Command {
     /// Manage devices (gateways, controllers, edge boxes) and simulate one.
     #[command(subcommand, alias = "device")]
     Devices(DevicesCmd),
-    /// Open a shell on a Linux device through Floor (Floor Connect), e.g. `floor connect gates/GW-0141`.
-    /// Ctrl-] leaves.
+    /// Open a shell on a Linux device through Floor (Floor Connect), e.g. `floor connect gates/GW-0141`,
+    /// or run one command there: `floor connect gates/GW-0141 -- uptime`. Ctrl-] leaves a shell.
+    /// A command ends with its own exit code.
     Connect {
         /// The device as project/hardware-id.
         target: String,
+        /// A command to run instead of a shell, as ssh takes one: the device's shell reads it.
+        #[arg(last = true)]
+        command: Vec<String>,
+        /// Stop the command after this many seconds (at most 300).
+        #[arg(long, default_value_t = 30, requires = "command")]
+        timeout: u64,
     },
     /// Manage claim codes printed on device labels.
     #[command(subcommand, name = "claim-codes", alias = "claim-code")]
@@ -379,7 +386,14 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Roles(cmd) => identity::roles(&client, cmd, cli.json).await,
         Command::Clients(cmd) => clients::clients(&client, &endpoint, cmd, cli.json).await,
         Command::Devices(cmd) => devices::devices(&client, &endpoint, cmd, cli.json).await,
-        Command::Connect { target } => connect::open(&client, &endpoint, &target).await,
+        Command::Connect {
+            target, command, ..
+        } if command.is_empty() => connect::open(&client, &endpoint, &target).await,
+        Command::Connect {
+            target,
+            command,
+            timeout,
+        } => connect::run(&client, &target, &command.join(" "), timeout, cli.json).await,
         Command::ClaimCodes(cmd) => devices::codes(&client, cmd, cli.json).await,
         Command::Db(cmd) => data::db(&client, cmd, cli.json).await,
         Command::Cache(cmd) => data::cache(&client, cmd, cli.json).await,

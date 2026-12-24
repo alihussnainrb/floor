@@ -5739,3 +5739,51 @@ pub struct SqlRunRecord {
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
 }
+
+// --- Floor Connect ---------------------------------------------------------------------------
+
+/// What Floor Connect can do on a device now.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectInfo {
+    pub online: bool,
+    /// The device's own program answers Floor Connect.
+    pub answers: bool,
+    /// AI tools may control it, not only read its logs and its health check.
+    pub ai_tools: bool,
+    /// Sessions open on it now.
+    pub open: usize,
+}
+
+/// How a command went on a device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectOutput {
+    pub session: uuid::Uuid,
+    /// None when it was stopped before it finished (`stopped` says why).
+    pub exit_code: Option<i32>,
+    pub stopped: Option<String>,
+    pub stdout: String,
+    pub stderr: String,
+    /// The middle of a long output is left out, and says so.
+    pub cut: bool,
+    pub duration_ms: u64,
+}
+
+/// A text file on a device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectFile {
+    pub session: uuid::Uuid,
+    pub path: String,
+    pub size: u64,
+    pub content: String,
+}
+
+/// What a shell that Floor holds open on a device printed since the last request.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectShell {
+    pub session: uuid::Uuid,
+    pub output: String,
+    /// Bytes from before that nobody read in time.
+    pub left_out: u64,
+    /// Why it's over, once it is.
+    pub ended: Option<String>,
+}
