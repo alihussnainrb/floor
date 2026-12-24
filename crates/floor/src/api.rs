@@ -4513,56 +4513,6 @@ pub struct DeployToken {
     pub project: String,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn update_user_org_distinguishes_absent_and_null() {
-        let absent: UpdateUser = serde_json::from_str("{}").unwrap();
-        assert_eq!(absent.org, None);
-        let null: UpdateUser = serde_json::from_str(r#"{"org":null}"#).unwrap();
-        assert_eq!(null.org, Some(None));
-        let set: UpdateUser = serde_json::from_str(r#"{"org":"cta"}"#).unwrap();
-        assert_eq!(set.org, Some(Some("cta".into())));
-    }
-
-    #[test]
-    fn me_is_tagged() {
-        let json = serde_json::to_value(Me::AdminToken).unwrap();
-        assert_eq!(json, serde_json::json!({ "kind": "admin_token" }));
-    }
-
-    #[test]
-    fn update_project_omits_unset_fields() {
-        let body = serde_json::to_value(UpdateProject {
-            name: Some("Street Lights".into()),
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(body, serde_json::json!({ "name": "Street Lights" }));
-    }
-
-    #[test]
-    fn project_timestamps_are_rfc3339() {
-        let project = Project {
-            id: Uuid::nil(),
-            slug: "sl".into(),
-            name: "Street Lights".into(),
-            hostnames: vec![],
-            color: None,
-            parent: None,
-            environment: "production".into(),
-            org: None,
-            timezone: "UTC".into(),
-            created_at: OffsetDateTime::UNIX_EPOCH,
-            updated_at: OffsetDateTime::UNIX_EPOCH,
-        };
-        let json = serde_json::to_value(&project).unwrap();
-        assert_eq!(json["created_at"], "1970-01-01T00:00:00Z");
-    }
-}
-
 // --- Packages (the floor CLI's releases) ---------------------------------------------------
 
 /// Which kind of package. Floor keeps binaries only; its crates and npm packages are on
@@ -5864,4 +5814,54 @@ pub enum ToDev {
         /// JSON.
         body: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_user_org_distinguishes_absent_and_null() {
+        let absent: UpdateUser = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.org, None);
+        let null: UpdateUser = serde_json::from_str(r#"{"org":null}"#).unwrap();
+        assert_eq!(null.org, Some(None));
+        let set: UpdateUser = serde_json::from_str(r#"{"org":"cta"}"#).unwrap();
+        assert_eq!(set.org, Some(Some("cta".into())));
+    }
+
+    #[test]
+    fn me_is_tagged() {
+        let json = serde_json::to_value(Me::AdminToken).unwrap();
+        assert_eq!(json, serde_json::json!({ "kind": "admin_token" }));
+    }
+
+    #[test]
+    fn update_project_omits_unset_fields() {
+        let body = serde_json::to_value(UpdateProject {
+            name: Some("Street Lights".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(body, serde_json::json!({ "name": "Street Lights" }));
+    }
+
+    #[test]
+    fn project_timestamps_are_rfc3339() {
+        let project = Project {
+            id: Uuid::nil(),
+            slug: "sl".into(),
+            name: "Street Lights".into(),
+            hostnames: vec![],
+            color: None,
+            parent: None,
+            environment: "production".into(),
+            org: None,
+            timezone: "UTC".into(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        };
+        let json = serde_json::to_value(&project).unwrap();
+        assert_eq!(json["created_at"], "1970-01-01T00:00:00Z");
+    }
 }
