@@ -30,6 +30,7 @@ impl Authenticator for TestAuth {
             if at.is_some_and(|p| username.split(':').next() != Some(p.as_str())) {
                 return Err(Refused::NotAuthorized);
             }
+            let ends = username.starts_with("ends:");
             let topic = match username.split_once(':') {
                 Some((p, hw)) => format!("{p}/{hw}/#"),
                 None => "#".to_owned(),
@@ -43,7 +44,8 @@ impl Authenticator for TestAuth {
                     topic,
                     ..Rule::default()
                 }],
-                expires_at: None,
+                // `ends:` devices have a token with ten minutes left.
+                expires_at: ends.then(|| std::time::SystemTime::now() + Duration::from_secs(600)),
             })
         })
     }
@@ -511,11 +513,11 @@ async fn a_client_id_is_no_way_into_someone_elses_session() {
 async fn reconnect_limits_are_per_signed_in_client() {
     let (_b, port, _) = broker().await;
     // Someone without the token hammering the device's client id doesn't lock it out...
-    for _ in 0..(Flapping::CONNECTS + 2) {
+    for _ in 0..17 {
         let (_c, mut el) = client(port, "gw1", "sl:GW-1", "nope");
         assert!(connect(&mut el).await.is_err());
     }
-    // ...though their address is refused once it has failed too often.
+    // ...though from their address it's refused once that has failed too often.
     for _ in 0..Flapping::FAILURES {
         let (_c, mut el) = client(port, "gw1", "sl:GW-1", "nope");
         let _ = connect(&mut el).await;
@@ -527,6 +529,95 @@ async fn reconnect_limits_are_per_signed_in_client() {
             .unwrap_err()
             .contains("ServiceUnavailable")
     );
+    // The other devices at that address aren't.
+    let (_c, mut el) = client(port, "gw2", "sl:GW-2", "ok");
+    connect(&mut el).await.unwrap();
+}
+
+/// However often a device connects, it's never locked out: each connect is a few seconds away.
+#[test]
+fn connecting_too_often_slows_down_and_never_locks_out() {
+    let c = Comebacks::default();
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    for i in 0..15 {
+        let next = c.next_at("a", start);
+        assert_eq!(
+            next,
+            Comeback::In {
+                wait: Duration::ZERO,
+                again: i
+            }
+        );
+    }
+    // One after another, as a client that waits to be let in does: every four seconds.
+    let mut now = 0;
+    for _ in 0..50 {
+        let Comeback::In { wait, .. } = c.next_at("a", at(now)) else {
+            panic!("refused");
+        };
+        assert!(wait <= Duration::from_secs(4), "{wait:?}");
+        now += wait.as_millis() as u64;
+    }
+    // Many at once wait, and past a few are refused, which doesn't make the wait longer.
+    let refused = (0..100).filter(|_| c.next_at("a", at(now)) == Comeback::Refused);
+    assert!(refused.count() > 90);
+    assert!(matches!(
+        c.next_at("a", at(now + 10_000)),
+        Comeback::In { .. }
+    ));
+    // Someone else isn't slowed, and neither is this one after a quiet minute.
+    let fresh = Comeback::In {
+        wait: Duration::ZERO,
+        again: 0,
+    };
+    assert_eq!(c.next_at("b", at(now)), fresh);
+    assert_eq!(c.next_at("a", at(now + 120_000)), fresh);
+}
+
+/// Device SDKs up to 0.3 connect again and again with a token they should renew. Told it's no good
+/// any more they get a new one; a device whose token has long to go is just let in.
+#[tokio::test]
+async fn going_round_with_an_old_token_ends_soon() {
+    let (_b, port, _) = broker().await;
+    let mut answers = Vec::new();
+    for user in ["ends:GW-1", "sl:GW-1"] {
+        for _ in 0..5 {
+            let (_c, mut el) = client(port, "gw1", user, "ok");
+            answers.push(connect(&mut el).await);
+        }
+    }
+    let refused = answers[3].as_ref().unwrap_err();
+    assert!(refused.contains("NotAuthorized"), "{refused}");
+    assert!(answers[..3].iter().all(Result::is_ok));
+    assert!(answers[5..].iter().all(Result::is_ok));
+}
+
+/// A client on a slow link that takes longer over one message than its keep-alive isn't silent.
+#[tokio::test]
+async fn a_message_that_takes_long_is_heard() {
+    use tokio::io::AsyncWriteExt;
+
+    let (_b, port, heard) = broker().await;
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let mut out = bytes::BytesMut::new();
+    let mut c = rumqttc::mqttbytes::v4::Connect::new("gw1");
+    c.keep_alive = 1;
+    c.set_login("sl:GW-1", "ok");
+    c.write(&mut out).unwrap();
+    s.write_all(&out).await.unwrap();
+    out.clear();
+    rumqttc::mqttbytes::v4::Publish::new("sl/GW-1/events", QoS::AtMostOnce, vec![b'x'; 400])
+        .write(&mut out)
+        .unwrap();
+    // Four seconds for it, with a keep-alive of one.
+    for piece in out.chunks(50) {
+        s.write_all(piece).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert_eq!(heard.messages.lock().unwrap().len(), 1);
 }
 
 #[test]

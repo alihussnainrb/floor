@@ -72,7 +72,7 @@ change. Floor's tokens allow `<project>/<hardware_id>/#` and nothing else.
 | Last will | Published when a connection drops without DISCONNECT. It must be a topic the device may publish to. |
 | Sessions | Clean sessions. A persistent one (`clean_session = false`) keeps its subscriptions and up to 1,000 queued QoS 1 messages for 2 hours. |
 | Takeover | The same client id signing in again as the same username closes the old connection; presence stays online. Another username with that client id is a different session, so no device can take over or resume another's. |
-| Keep-alive | A client silent for 1.5 × its keep-alive is disconnected. |
+| Keep-alive | A client silent for 1.5 × its keep-alive is disconnected. One in the middle of a big message isn't silent. |
 
 **Limits** (`[mqtt]`):
 - `max_connections`: 10,000.
@@ -86,12 +86,19 @@ change. Floor's tokens allow `<project>/<hardware_id>/#` and nothing else.
   username. A client's message past that is delivered and not kept; a backend's `mqtt_publish` is
   refused with an error. floord's own (desired config, release offers) are always kept, and count
   towards the project's.
-- **Reconnect throttling:** more than 15 sign-ins a minute by one client (username and client
-  id) are refused for 5 minutes. They're counted only after the sign-in succeeds, so nobody can
-  get a device locked out by connecting as it.
-- **Failed sign-ins:** more than 30 a minute from one address are refused for 5 minutes.
-- **Slow clients:** a CONNECT must sign in within 10 s (64 KiB at most, its will included). A
-  client that takes over 30 s to read what it's sent is disconnected.
+- **Reconnect throttling:** a client (username and client id) that connects more than 15 times in
+  a row is let in once every 4 s. It's slowed down and never locked out, so a device with a bad
+  link is back as soon as its link is. Past two or three connections waiting at once, more are
+  refused. Only sign-ins that succeed count, so nobody can slow a device down by connecting as it.
+- **A token about to end:** a client that connects a fourth time in a row with a token that has
+  under 15 minutes left is refused as not authorized, so that it gets a new one. Device SDKs up to
+  0.3 need this: when their token was due for renewal they connected again with the old one, about
+  once a second. (The throttle then refused them for 5 minutes, every hour.)
+- **Failed sign-ins:** more than 30 a minute as one username from one address are refused for 5
+  minutes, and more than 600 from one address whoever as. The devices of a site share an address:
+  one with a bad token mustn't take the others down.
+- **Slow clients:** TLS and a CONNECT get 30 s each (a CONNECT is 64 KiB at most, its will
+  included). A client that takes over 30 s to read what it's sent is disconnected.
 - **Waiting messages:** up to 1,000 and 16 MiB per client, online or offline; past that the
   oldest go first (counted as dropped).
 - **Packet ids** never reuse one still waiting for its acknowledgement.
