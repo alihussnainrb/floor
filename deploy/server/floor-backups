@@ -1,0 +1,425 @@
+#!/usr/bin/env bash
+# /usr/local/sbin/floor-backups: where this server's Postgres backups are kept, and proof that
+# they restore (docs/backups.md). Run as root:
+#
+#   floor-backups status              where they are, and pgBackRest's list of them
+#   floor-backups s3 --bucket NAME --region REGION
+#                                     keep them in an S3 bucket from now on (asks for the key).
+#                                     Run it again to change the key
+#   floor-backups drill [TIME]        restore a copy beside the live server, check it, remove it
+#   floor-backups recovery            what to keep in a password manager, to restore elsewhere
+#   floor-backups restore --bucket NAME --region REGION [--time TIME]
+#                                     on a new server: put the backups' databases in place of its own
+#
+# For another S3-compatible store, s3 and restore also take --endpoint HOST, --path-style and
+# --ca-file FILE; --path /PREFIX keeps them somewhere other than /postgres in the bucket.
+# Without a terminal, the secrets come from the environment: BACKUP_S3_KEY_ID,
+# BACKUP_S3_KEY_SECRET and, for restore, BACKUP_PASSPHRASE and FLOOR_MASTER_KEY.
+set -euo pipefail
+umask 077
+
+conf_dir=/etc/pgbackrest
+main=$conf_dir/pgbackrest.conf
+secrets=$conf_dir/conf.d/secrets.conf
+floord_toml=/etc/floor/floord.toml
+floord_env=/etc/floor/floord.env
+
+usage() { sed -n '5,18s/^# \{0,1\}//p' "$0"; }
+say() { printf '\n== %s\n' "$*"; }
+die() { printf 'floor-backups: %s\n' "$*" >&2; exit 1; }
+as_postgres() { (cd / && runuser -u postgres -- "$@"); }
+sql() { as_postgres psql -X -v ON_ERROR_STOP=1 -Atq -d "${2:-floor}" -c "$1"; }
+
+# An option's value in pgBackRest's own files; nothing when it isn't there.
+setting() { cat "$main" "$secrets" 2>/dev/null | sed -n "s/^$1 *= *//p" | tail -n 1; }
+in_s3() { [ "$(setting repo1-type)" = s3 ]; }
+
+# Ask for a value unless the environment gave it: ask VARIABLE "question" [hidden]
+ask() {
+    [ -z "${!1:-}" ] || return 0
+    [ -t 0 ] || die "$2: set $1"
+    if [ "${3:-}" = hidden ]; then
+        read -rsp "$2: " "${1?}" && echo
+    else
+        read -rp "$2: " "${1?}"
+    fi
+    [ -n "${!1}" ] || die "$2 is needed"
+}
+
+# pgBackRest, quietly. When the store refuses, its error holds the whole request: keep the parts
+# that say why.
+pgbackrest() {
+    local out status=0
+    out=$(as_postgres pgbackrest --stanza=floor --log-level-console=warn "$@" 2>&1) || status=$?
+    [ $status -eq 0 ] || printf '%s\n' "$out" |
+        sed -n -E '/ERROR|WARN|HINT/p; s/.*<(Code|Message)>(<!\[CDATA\[)?([^]<]+).*/  \3/p' >&2
+    return $status
+}
+
+one_line() { case "$1" in *[[:space:]]*) die "$2 has a space or a line break in it" ;; esac; }
+
+# --------------------------------------------------------------------------------- the settings
+bucket='' region='' endpoint='' path='' style='' ca_file='' target=''
+
+options() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --path-style) style=path; shift; continue ;;
+            --bucket|--region|--endpoint|--path|--ca-file|--time) [ $# -ge 2 ] || die "$1 needs a value" ;;
+            *) die "unknown option $1 (floor-backups help)" ;;
+        esac
+        case "$1" in
+            --bucket) bucket=$2 ;;
+            --region) region=$2 ;;
+            --endpoint) endpoint=${2#https://} ;;
+            --path) path=$2 ;;
+            --ca-file) ca_file=$2 ;;
+            --time) target=$2 ;;
+        esac
+        shift 2
+    done
+    # What's already set stands for what isn't given, so changing the key takes no options.
+    if in_s3; then
+        if [ -z "$bucket" ] || [ "$bucket" = "$(setting repo1-s3-bucket)" ]; then
+            bucket=$(setting repo1-s3-bucket)
+            region=${region:-$(setting repo1-s3-region)}
+            endpoint=${endpoint:-$(setting repo1-s3-endpoint)}
+            path=${path:-$(setting repo1-path)}
+            style=${style:-$(setting repo1-s3-uri-style)}
+            ca_file=${ca_file:-$(setting repo1-storage-ca-file)}
+        fi
+    fi
+    if [ -z "$bucket" ] || [ -z "$region" ]; then die "give --bucket and --region"; fi
+    [[ $bucket =~ ^[a-z0-9][a-z0-9.-]+$ ]] || die "$bucket isn't a bucket name"
+    [[ $region =~ ^[a-z0-9-]+$ ]] || die "$region isn't a region (Mumbai is ap-south-1)"
+    endpoint=${endpoint:-s3.$region.amazonaws.com}
+    path=${path:-/postgres}
+    [[ $endpoint =~ ^[A-Za-z0-9.-]+$ ]] || die "--endpoint is a hostname, such as s3.example.com"
+    [[ $path =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--path starts with a /"
+    # A dot in the bucket's name would break its own hostname's certificate.
+    case "$bucket" in *.*) style=path ;; esac
+    if [ -n "$ca_file" ]; then
+        as_postgres test -r "$ca_file" || die "the postgres user can't read $ca_file"
+    fi
+    ask BACKUP_S3_KEY_ID "S3 access key id"
+    ask BACKUP_S3_KEY_SECRET "S3 secret access key (not shown)" hidden
+    one_line "$BACKUP_S3_KEY_ID" "the access key id"
+    one_line "$BACKUP_S3_KEY_SECRET" "the secret access key"
+}
+
+# pgBackRest's two files, for the bucket, into a folder: draft FOLDER PASSPHRASE
+draft() {
+    mkdir -p "$1/conf.d"
+    {
+        # Everything but where the repository is stays as this server has it.
+        awk -v at="$path" -v ep="$endpoint" -v b="$bucket" -v r="$region" -v st="${style:-host}" -v ca="$ca_file" '
+            /^#? *repo1-(type|path|s3-[a-z-]+|storage-[a-z-]+) *=/ { next }
+            { print }
+            /^\[global\]/ && !done {
+                done = 1
+                print "repo1-type=s3"
+                print "repo1-path=" at
+                print "repo1-s3-bucket=" b
+                print "repo1-s3-region=" r
+                print "repo1-s3-endpoint=" ep
+                print "repo1-s3-uri-style=" st
+                if (ca != "") print "repo1-storage-ca-file=" ca
+            }' "$main"
+    } > "$1/pgbackrest.conf"
+    printf '[global]\nrepo1-cipher-pass=%s\nrepo1-s3-key=%s\nrepo1-s3-key-secret=%s\n' \
+        "$2" "$BACKUP_S3_KEY_ID" "$BACKUP_S3_KEY_SECRET" > "$1/conf.d/secrets.conf"
+    grep -q '^repo1-type=s3$' "$1/pgbackrest.conf" || die "$main has no [global] section"
+    chown -R postgres:postgres "$1"
+}
+
+# Put a folder's two files in place: use FOLDER
+use() {
+    install -d -m 0750 -o postgres -g postgres "$conf_dir" "$conf_dir/conf.d"
+    install -m 0640 -o postgres -g postgres "$1/pgbackrest.conf" "$main.new"
+    install -m 0600 -o postgres -g postgres "$1/conf.d/secrets.conf" "$secrets.new"
+    # Postgres may archive between the two: it fails, keeps the segment and tries again.
+    mv -f "$secrets.new" "$secrets"
+    mv -f "$main.new" "$main"
+}
+
+# What the console says about where backups are ([data.backups] in floord.toml).
+label() {
+    [ -f "$floord_toml" ] || return 0
+    local text="Amazon S3 · $bucket ($region)"
+    case "$endpoint" in *.amazonaws.com) ;; *) text="S3 · $bucket at $endpoint" ;; esac
+    awk -v line="repository = \"$text\"" '
+        /^\[/ { if (inside && !done) { print line; done = 1 } inside = ($0 ~ /^\[data\.backups\]/) }
+        inside && /^repository *=/ { if (!done) print line; done = 1; next }
+        { print }
+        END { if (inside && !done) print line; else if (!done) print "\n[data.backups]\n" line }
+    ' "$floord_toml" > "$floord_toml.new"
+    chmod --reference="$floord_toml" "$floord_toml.new"
+    chown --reference="$floord_toml" "$floord_toml.new"
+    mv -f "$floord_toml.new" "$floord_toml"
+}
+
+has_backup() { as_postgres pgbackrest --stanza=floor --output=json info 2>/dev/null | grep -q '"label":"'; }
+
+work=''
+drill_data=''
+cleanup() {
+    if [ -n "$drill_data" ] && [ -f "$drill_data/postmaster.pid" ]; then
+        as_postgres "$bin/pg_ctl" -D "$drill_data" -m immediate stop >/dev/null 2>&1 || true
+    fi
+    [ -z "$work" ] || rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# ----------------------------------------------------------------------------------------- s3
+cmd_s3() {
+    options "$@"
+    [ -z "$target" ] || die "--time is for restore"
+    local pass; pass=$(setting repo1-cipher-pass)
+    [ -n "$pass" ] || die "no repo1-cipher-pass in $secrets: run install.sh first"
+    work=$(mktemp -d /var/tmp/floor-backups.XXXXXX)
+    chown postgres:postgres "$work"
+    draft "$work/new" "$pass"
+
+    say "Trying the bucket"
+    # With the new settings only: until this works, nothing on the server has changed.
+    pgbackrest --config="$work/new/pgbackrest.conf" --config-include-path="$work/new/conf.d" stanza-create || die "that didn't work, and nothing was changed. Check the key, the bucket's name and its region. If another server's backups are there, give this one its own bucket or --path"
+
+    say "Sending the change log (WAL) there"
+    mkdir -p "$work/old/conf.d"
+    cp "$main" "$work/old/pgbackrest.conf"
+    cp "$secrets" "$work/old/conf.d/secrets.conf"
+    use "$work/new"
+    # Has Postgres archive a segment, and waits for it to arrive.
+    if ! pgbackrest check; then
+        use "$work/old"
+        die "the change log didn't arrive in the bucket; the settings are back as they were"
+    fi
+
+    if has_backup; then
+        echo "the bucket has backups already"
+    else
+        say "The first full backup"
+        pgbackrest --type=full backup ||
+            die "the backup failed. The change log goes to the bucket, and floord tries a backup again by itself: see floor-backups status"
+    fi
+
+    label
+    # floord reads its settings when it starts; a second, and devices reconnect by themselves.
+    systemctl try-restart floord || echo "couldn't restart floord: the console shows the old place until it restarts"
+
+    say "Done: backups are in $bucket"
+    echo "Next:"
+    echo "  sudo floor-backups recovery   shows what a restore needs: keep it in a password manager now"
+    echo "  sudo floor-backups drill      restores a copy from the bucket, to prove that it works"
+    if [ -d /var/lib/pgbackrest/backup ]; then
+        echo "The earlier backups are still in /var/lib/pgbackrest. They stop being useful after two"
+        echo "weeks: then empty that folder."
+    fi
+}
+
+# -------------------------------------------------------------------------------------- status
+cmd_status() {
+    if in_s3; then
+        echo "Backups are in S3: bucket $(setting repo1-s3-bucket), $(setting repo1-s3-endpoint)"
+    else
+        echo "Backups are ON THIS SERVER, in $(setting repo1-path): losing its disk loses them too."
+        echo "Move them: sudo floor-backups s3 --bucket NAME --region REGION"
+    fi
+    as_postgres pgbackrest --stanza=floor info
+}
+
+# --------------------------------------------------------------------------------------- drill
+cmd_drill() {
+    target=${1:-}
+    local live version expected_projects expected_dbs need free started ok=false notes status=0
+    live=$(setting pg1-path)
+    version=$(cat "$live/PG_VERSION")
+    bin=/usr/lib/postgresql/$version/bin
+    need=$(sql "SELECT sum(pg_database_size(oid))::bigint / 1048576 FROM pg_database")
+    free=$(df -Pm /var/lib/postgresql | awk 'NR == 2 { print $4 }')
+    # Twice the databases: the copy, and the change log it replays.
+    [ "$free" -gt $((need * 2 + 1024)) ] ||
+        die "a copy needs about $((need * 2 + 1024)) MB in /var/lib/postgresql, and $free MB is free"
+
+    # What the copy must have, then everything up to now into the repository.
+    local projects_sql="SELECT string_agg(slug, ',' ORDER BY slug) FROM core.projects"
+    local databases_sql="SELECT string_agg(datname, ',' ORDER BY datname) FROM pg_database WHERE datallowconn AND NOT datistemplate"
+    expected_projects=$(sql "$projects_sql")
+    expected_dbs=$(sql "$databases_sql")
+    say "Restoring a copy (the live server isn't touched)"
+    started=$(date +%s)
+    pgbackrest check || die "backups don't work: floor-backups status"
+
+    work=$(mktemp -d /var/lib/postgresql/floor-drill.XXXXXX)
+    drill_data=$work/data
+    mkdir "$drill_data"
+    # A server of its own: no network, no archiving (the repository stays as it is), little memory.
+    cat > "$work/postgresql.conf" <<CONF
+data_directory = '$drill_data'
+hba_file = '$work/pg_hba.conf'
+ident_file = '$work/pg_ident.conf'
+unix_socket_directories = '$work'
+listen_addresses = ''
+port = 5433
+archive_mode = off
+hot_standby = off
+shared_buffers = 128MB
+shared_preload_libraries = '$(sql 'SHOW shared_preload_libraries')'
+CONF
+    echo 'local all all peer' > "$work/pg_hba.conf"
+    : > "$work/pg_ident.conf"
+    chown -R postgres:postgres "$work"
+
+    drill_restore > "$work/out" 2>&1 || status=$?
+    if [ -n "$target" ] && grep -q 'unable to find backup set' "$work/out"; then
+        die "no backup is older than $target: floor-backups status has their times"
+    fi
+    value() { sed -n "s/^$1=//p" "$work/out" | tail -n 1; }
+    if [ "$status" -ne 0 ]; then
+        notes="restore failed: $(grep -i error "$work/out" | tail -n 3 | sed 's/.*ERROR: *//' | tr '\n' ' ')"
+    elif [ -z "$target" ] && [ "$(value projects)" != "$expected_projects" ]; then
+        notes="projects differ: restored [$(value projects)], live [$expected_projects]"
+    elif [ -z "$target" ] && [ "$(value databases)" != "$expected_dbs" ]; then
+        notes="databases differ: restored [$(value databases)], live [$expected_dbs]"
+    else
+        ok=true
+        notes="last change $(value last_change); $(value tables) tables; projects [$(value projects)], databases [$(value databases)]"
+    fi
+    local seconds=$(( $(date +%s) - started )) place="this server's disk"
+    if in_s3; then place="S3"; fi
+    notes="from $place: $notes"
+    if [ $ok = true ]; then echo "PASSED in $seconds s"; else echo "FAILED after $seconds s"; fi
+    echo "  $notes"
+
+    # For the console and `floor backups status`.
+    as_postgres psql -X -v ON_ERROR_STOP=1 -q -d floor -v ok=$ok -v secs="$seconds" \
+        -v label="$(value backup)" -v target="${target:-latest}" -v notes="$notes" <<'SQL' || echo "  (couldn't record the drill in Floor)"
+INSERT INTO data.restore_drills (id, ok, duration_secs, backup_label, target, notes, recorded_by)
+VALUES (gen_random_uuid(), :'ok', :'secs', nullif(left(:'label', 100), ''), left(:'target', 100),
+        left(:'notes', 2000), 'floor-backups on the server');
+SQL
+    [ $ok = true ]
+}
+
+# Restore into $drill_data, start it, look into every database, stop it. Each step is checked by
+# hand: set -e doesn't work in a function whose result is tested.
+drill_restore() {
+    local how=() db n tables=0
+    copy() { as_postgres psql -X -v ON_ERROR_STOP=1 -h "$work" -p 5433 -Atq -d "$1" -c "$2"; }
+    if [ -n "$target" ]; then how=(--type=time "--target=$target" --target-action=promote); fi
+    as_postgres pgbackrest --stanza=floor --log-level-console=info --pg1-path="$drill_data" "${how[@]}" restore || return 1
+    as_postgres "$bin/pg_ctl" -D "$drill_data" -W -l "$work/server.log" \
+        -o "-c config_file=$work/postgresql.conf" start >/dev/null || return 1
+    # It takes connections once every change is replayed (hot_standby is off), however long that is.
+    sleep 1
+    until copy postgres 'SELECT 1' >/dev/null 2>&1; do
+        if ! as_postgres "$bin/pg_ctl" -D "$drill_data" status >/dev/null; then
+            echo "ERROR: the copy stopped: $(grep -E 'FATAL|PANIC' "$work/server.log" | grep -v 'not accepting' | tail -n 1)"
+            return 1
+        fi
+        sleep 1
+    done
+    # pgBackRest says which one it restored: "repo1: restore backup set 20261225-021500F, …".
+    echo "backup=$(sed -n -E 's/.*restore backup set ([0-9A-Z_-]+).*/\1/p' "$work/out" | head -n 1)"
+    n=$(copy postgres 'SELECT pg_last_xact_replay_timestamp()') || return 1
+    echo "last_change=$n"
+    n=$(copy floor "$projects_sql") || return 1
+    echo "projects=$n"
+    n=$(copy postgres "$databases_sql") || return 1
+    echo "databases=$n"
+    for db in ${n//,/ }; do
+        n=$(copy "$db" "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')") ||
+            { echo "can't read the restored database $db"; return 1; }
+        tables=$((tables + n))
+    done
+    echo "tables=$tables"
+    as_postgres "$bin/pg_ctl" -D "$drill_data" -m fast -w stop >/dev/null
+}
+
+# ------------------------------------------------------------------------------------ recovery
+cmd_recovery() {
+    in_s3 || die "backups are on this server only: move them first (floor-backups s3)"
+    cat <<TEXT
+Keep this in a password manager, not on this server. Without the passphrase the backups can't be
+read, and without the master key the secrets in them can't. Anyone who has it, and a key to the
+bucket, can read everything in Floor.
+
+Bucket:       $(setting repo1-s3-bucket)
+Region:       $(setting repo1-s3-region)
+Endpoint:     $(setting repo1-s3-endpoint)
+Path:         $(setting repo1-path)
+Passphrase:   $(setting repo1-cipher-pass)
+Master key:   $(sed -n 's/^FLOORD_SECURITY__MASTER_KEY=//p' "$floord_env")
+Floor's host: $(sed -n -E 's#^public_url = "https?://([^"/]+).*#\1#p' "$floord_toml" | head -n 1)
+
+To restore, on a new server: install Floor with the same hostname, then
+  sudo floor-backups restore --bucket $(setting repo1-s3-bucket) --region $(setting repo1-s3-region)
+(docs/backups.md has the steps.)
+TEXT
+}
+
+# ------------------------------------------------------------------------------------- restore
+cmd_restore() {
+    options "$@"
+    ask BACKUP_PASSPHRASE "The backups' passphrase (not shown)" hidden
+    ask FLOOR_MASTER_KEY "Floor's master key (not shown)" hidden
+    one_line "$BACKUP_PASSPHRASE" "the passphrase"
+    [ "$(printf '%s' "$FLOOR_MASTER_KEY" | base64 -d 2>/dev/null | wc -c)" -eq 32 ] || die "that isn't a master key (32 bytes in base64)"
+    local live aside how=() pass projects
+    live=$(setting pg1-path)
+    if [ -z "$live" ] || [ ! -f "$floord_env" ]; then die "install Floor here first (install.sh)"; fi
+    # The databases here give way, so a server in use is refused.
+    projects=$(sql "SELECT count(*) FROM core.projects WHERE slug <> 'floor'" 2>/dev/null || echo 0)
+    [ "$projects" = 0 ] || die "this server has $projects projects of its own: restore onto a new one"
+    pass=$(sed -n -E 's#^FLOORD_DATABASE__URL=postgres://floor:([^@]+)@.*#\1#p' "$floord_env")
+    [[ $pass =~ ^[A-Za-z0-9]+$ ]] || die "can't read the database's password in $floord_env"
+
+    work=$(mktemp -d /var/tmp/floor-backups.XXXXXX)
+    chown postgres:postgres "$work"
+    draft "$work/new" "$BACKUP_PASSPHRASE"
+    say "Looking in the bucket"
+    as_postgres pgbackrest --config="$work/new/pgbackrest.conf" --config-include-path="$work/new/conf.d" \
+        --stanza=floor --output=json info | grep -q '"label":"' ||
+        die "no backups there with this passphrase and path; nothing was changed"
+
+    local unit; unit=postgresql@$(basename "$(dirname "$live")")-$(basename "$live")
+    systemctl stop floord "$unit"
+    use "$work/new"
+    aside=$live.before-restore-$(date -u +%Y%m%dT%H%M%SZ)
+    mv "$live" "$aside"
+    say "Restoring (this server's own databases are in $aside)"
+    if [ -n "$target" ]; then how=(--type=time "--target=$target" --target-action=promote); fi
+    install -d -m 0700 -o postgres -g postgres "$live"
+    pgbackrest "${how[@]}" restore ||
+        die "the restore failed; Floor is stopped. This server's own databases are in $aside"
+    systemctl start "$unit"
+    say "Replaying the change log"
+    until [ "$(sql 'SELECT pg_is_in_recovery()' postgres 2>/dev/null)" = f ]; do
+        systemctl is-active --quiet "$unit" || die "Postgres stopped: journalctl -u $unit"
+        sleep 2
+    done
+    # The databases come from the old server; this one's floord has a password of its own.
+    as_postgres psql -X -v ON_ERROR_STOP=1 -q -d postgres <<SQL
+ALTER ROLE floor PASSWORD '$pass';
+SQL
+    sed -i "s|^FLOORD_SECURITY__MASTER_KEY=.*|FLOORD_SECURITY__MASTER_KEY=$FLOOR_MASTER_KEY|" "$floord_env"
+    label
+    systemctl start floord
+    pgbackrest check || echo "the change log doesn't reach the bucket: floor-backups status"
+    say "Done: $(sql 'SELECT count(*) FROM core.projects') projects are back"
+    echo "Point Floor's DNS records at this server, sign in, and check it. Then remove $aside."
+}
+
+[ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
+what=${1:-help}
+[ $# -eq 0 ] || shift
+case "$what" in
+    s3) cmd_s3 "$@" ;;
+    status) cmd_status ;;
+    drill) cmd_drill "$@" ;;
+    recovery) cmd_recovery ;;
+    restore) cmd_restore "$@" ;;
+    help|-h|--help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

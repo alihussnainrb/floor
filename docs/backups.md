@@ -13,102 +13,138 @@ with [pgBackRest](https://pgbackrest.org/), which ships in the `timescaledb-ha` 
   to any point in the last 7-14 days.
 - **Encryption.** Backups and WAL are encrypted (AES-256) before they leave the server, with a
   passphrase that never goes to the repository.
-- **Where.** Cloudflare R2 in production (no egress fees, so restores are free); a Docker volume
-  in development.
+- **Where.** An S3 bucket of their own in production, on AWS in Mumbai; a Docker volume in
+  development. `install.sh` can't make a bucket, so **a new server keeps its backups on its own
+  disk until `floor-backups s3` moves them**: until then, losing the disk loses the data and the
+  backups. The console, `floor backups status` and `floor-backups status` say so.
 
-Files and media in blob storage are not part of these backups; R2 keeps its own durability.
+**Not in these backups:** the projects' files, firmware and app bundles in blob storage. On a
+server set up by `install.sh` that is Garage, one copy on the server's own disk, and nothing copies
+it elsewhere yet. Nor is `/etc/floor`: `floor-backups recovery` shows the parts a restore needs.
 
 ## How it fits together
 
 | Piece | Where | What it does |
 |---|---|---|
-| `archive_command` | Postgres (`deploy/compose.yml`) | `pgbackrest archive-push` for every WAL segment |
-| `deploy/pgbackrest/pgbackrest.conf` | mounted into the Postgres container | repository, retention, encryption, data directory |
+| `archive_command` | Postgres (`deploy/server/config/postgresql.conf`; `deploy/compose.yml`) | `pgbackrest archive-push` for every WAL segment |
+| `/etc/pgbackrest/pgbackrest.conf`, `conf.d/secrets.conf` | a server | repository, retention, encryption, data directory; the passphrase and the bucket's key |
+| `/usr/local/sbin/floor-backups` (`deploy/server/`) | a server | moves the backups to S3, drills a restore, restores onto a new server |
+| `deploy/pgbackrest/pgbackrest.conf` | development, mounted into the Postgres container | the same settings, for the dev volume |
 | floord (`crates/data/src/backups.rs`) | Floor | runs `pgbackrest` through Postgres (`COPY … FROM PROGRAM`, which needs the superuser login Floor already uses), schedules backups, reports status |
-| `deploy/backup/restore-drill.sh` | any machine with Docker | rebuilds the server from the repository in a throwaway container and checks it |
+| `deploy/backup/restore-drill.sh` | development, with Docker | rebuilds the dev server from its repository in a throwaway container and checks it |
 
 floord also creates the repository's stanza (pgBackRest's name for a backed-up server) on its
 first check, about 30 seconds after it starts.
 
-## Production setup (R2)
+## Keep them in S3
 
-1. Create an R2 bucket (e.g. `floor-backups`) and an API token with read and write access to it
-   only.
-2. In `deploy/pgbackrest/pgbackrest.conf`, replace `repo1-path=/home/postgres/pgbackrest-repo`
-   with the R2 block at the bottom of the file, and delete the dev `repo1-cipher-pass` line.
-3. Give the Postgres container the secrets (and keep a copy of the passphrase in the password
-   manager: **without it the backups cannot be read**):
+**1. The bucket and its key.** Signed in to AWS as someone who may make buckets and users, open
+[CloudShell](https://console.aws.amazon.com/cloudshell/home?region=ap-south-1), upload
+`deploy/aws/backups-bucket.sh` (Actions › Upload file) and run it with a name nobody else has taken:
 
-   ```env
-   PGBACKREST_REPO1_S3_KEY=<R2 access key id>
-   PGBACKREST_REPO1_S3_KEY_SECRET=<R2 secret>
-   PGBACKREST_REPO1_CIPHER_PASS=<long random passphrase>
-   ```
+```bash
+bash backups-bucket.sh floor-backups-<something of yours> ap-south-1
+```
 
-4. Tell floord where backups go, so it schedules them and shows them:
+It makes a private bucket and a key that can list, read, write and delete in that bucket and do
+nothing else, and prints the key once. The bucket keeps deleted and overwritten files for 14 more
+days, which the server's key can't remove: someone who gets into the server can't destroy the
+backups at once. The region should be the server's own, for speed and for free traffic to it.
 
-   ```env
-   FLOORD_DATA__BACKUPS__REPOSITORY=Cloudflare R2 · floor-backups
-   ```
+**2. Move the backups.** On the server:
 
-5. Start everything, then confirm in the console (**Floor itself › Backups**) or with
-   `floor backups status` that WAL is being shipped and the first backup appeared.
+```bash
+sudo floor-backups s3 --bucket <the bucket> --region ap-south-1
+```
 
-Only turn on `archive_mode` with a working repository: if archiving keeps failing, Postgres keeps
-the unshipped WAL on disk until it succeeds. The console shows "Failing since …" in red as soon
-as that happens.
+It asks for the key, then:
+- tries the bucket with the new settings before it changes anything;
+- switches pgBackRest to it, and has Postgres send a WAL segment there. If that doesn't arrive, the
+  old settings go back;
+- takes a full backup, which takes minutes for a small server;
+- changes `[data.backups] repository` in `floord.toml` and restarts floord (about a second).
+
+Postgres isn't restarted. The restore window starts again from that backup; the earlier ones stay
+in `/var/lib/pgbackrest` until you empty it, which is safe after two weeks.
+
+**3. Keep what a restore needs.** `sudo floor-backups recovery` prints the bucket, the backups'
+passphrase and Floor's master key. Put them in a password manager now: **without the passphrase
+the backups can't be read, and without the master key the secrets in them can't**. Both exist only
+on the server otherwise.
+
+**4. Prove it.** `sudo floor-backups drill` ([below](#restore-drill-do-it-every-quarter-and-after-any-change-to-backups)).
+
+To change the key, run `sudo floor-backups s3` again without options. For another S3-compatible
+store (Cloudflare R2, a Garage or MinIO elsewhere) add `--endpoint <host>`, and `--path-style` or
+`--ca-file <file>` if it needs them. It has to answer on HTTPS, port 443.
+
+What it costs: S3 charges for storage, and for about one or two requests a minute while the server
+is in use.
 
 ## Watching it
 
 ```bash
-floor backups status     # backups, last WAL shipped, restore window, next run, recent drills
-floor backups now        # a differential backup now (--full for a full one)
-floor cron list          # the "backup" platform task: last run and what it did
+floor backups status        # backups, last WAL shipped, restore window, next run, recent drills
+floor backups now           # a differential backup now (--full for a full one)
+floor cron list             # the "backup" platform task: last run and what it did
+sudo floor-backups status   # on the server: where they are, and pgBackRest's own list
 ```
+
+Two built-in alerts watch it: **Backups not shipping** (Postgres can't send its WAL for 10
+minutes) and **Backup missed** (no finished backup in 26 hours). While WAL can't be sent, Postgres
+keeps it on its own disk, 16 MB a segment and up to one a minute, so act on the first one the same
+day: a key that was deleted in AWS is the usual cause.
+
+A super user's AI tool can ask too: the MCP's `backup_status` ([mcp.md](mcp.md)).
 
 ## Restore drill (do it every quarter, and after any change to backups)
 
+On the server:
+
 ```bash
-sh deploy/backup/restore-drill.sh                               # to the latest point
-sh deploy/backup/restore-drill.sh "2026-11-12 09:30:00+05"      # to a point in time
+sudo floor-backups drill                               # to the latest point
+sudo floor-backups drill "2026-11-12 09:30:00+05"      # to a point in time
 ```
 
-The script starts a throwaway container from the same image, restores the newest backup plus
-all WAL into it (with archiving off, so the repository is untouched), starts Postgres, waits for
-recovery to finish and compares the restored projects and databases with the live server. It
-never touches the live data volume. With the `floor` CLI signed in (or `FLOOR_TOKEN` set), it
-records the result in Floor, and the console shows **Last restore drill**.
+It downloads the newest backup and all WAL after it into a folder beside the live data, starts a
+second Postgres on it (no network, no archiving, 128 MB), waits until every change is replayed,
+compares the projects and databases with the live server's, reads every database's tables, and
+removes it all. The live server and the repository stay as they are. It needs free disk for twice
+the databases, and says so when there isn't. The result shows in the console (**Last restore
+drill**) and in `floor backups status`.
 
-In development the drill reads the `floor_pgbackrest-repo` volume. For production, run it on a
-scratch VM with the same image, `FLOOR_REPO_VOLUME=` (empty) and the three `PGBACKREST_REPO1_*`
-secrets in the environment, so it reads R2 like a real restore would.
+In development, `sh deploy/backup/restore-drill.sh` does the same from the
+`floor_pgbackrest-repo` volume, in a throwaway container.
 
 ## Restore to a new server
 
-Use this to move to another server (a Pakistani data centre, say) or to recover from losing
-the current one.
+Use this to recover from losing the server, or to move to another one. You need what
+`floor-backups recovery` printed, and a key to the bucket (make a new one in AWS under IAM ›
+Users › the bucket's name, if the old one is gone).
 
-1. **Start a server** with Docker, copy `deploy/` and the production environment file to it.
-   Don't start the stack yet.
-2. **Check the backups** with a drill (above).
-3. **Restore** into the new, empty data volume. pgBackRest fetches the newest backup and every
-   WAL segment after it:
+1. **Install Floor** on a new server, with the same hostname ([server.md](server.md#installing)).
+   Don't make projects on it.
+2. **Restore:**
 
    ```bash
-   docker compose -f deploy/compose.yml run --rm --no-deps \
-     --entrypoint pgbackrest postgres restore
+   sudo floor-backups restore --bucket <the bucket> --region ap-south-1
    ```
 
-   To stop at an earlier moment (before a bad migration, say), add
-   `--type=time --target="2026-11-12 09:30:00+05" --target-action=promote`.
+   It asks for the key, the passphrase and the master key, looks in the bucket, stops Floor, sets
+   the new server's empty databases aside, restores, replays the WAL and starts Floor. Add
+   `--time "2026-11-12 09:30:00+05"` to stop at an earlier moment (before a bad migration, say).
+   It refuses a server that has projects.
+3. **Move traffic:** point the DNS records for Floor and the product hostnames at the new server.
+   Devices reconnect on their own; their tokens are signed by keys in the restored database.
+4. **Turn the old server off** if it still runs: two servers must not write to one bucket.
+5. **Take a full backup** (`floor backups now --full`), and put back what isn't in the backups: the
+   projects' files, and the rest of `/etc/floor` (SMTP, AI keys and other settings). Apps need a
+   deploy, because their bundles were files.
 
-4. **Start the platform**: `docker compose -f deploy/compose.yml up -d`. Postgres finishes
-   recovery, starts a new timeline and keeps archiving to the same repository.
-5. **Move traffic**: point the DNS records for Floor and the product hostnames at the new
-   server. Devices reconnect on their own; their tokens are signed by keys stored in the
-   restored database.
-6. **Take a full backup** (`floor backups now --full`) so the new server's backups don't depend
-   on the old one's.
+## Tested
 
-Restores on the old server work the same way after stopping Postgres and emptying its data
-volume, but a new server is safer: the old one stays as it was until you're sure.
+On 2026-12-25, against a stand-in for S3 that checks signatures and the key's policy (moto), with
+the bucket and key `backups-bucket.sh` made; not yet against AWS itself. On Ubuntu 24.04 with
+Postgres 16: the move, a wrong key, a changed key, a key that stopped working (the alert's metric),
+drills to the latest point and to a point in time, and a restore onto an emptied server with other
+passwords. The drill also passed on Postgres 17 with a TimescaleDB database.

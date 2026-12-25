@@ -76,6 +76,7 @@ far as the metrics are kept. Floor's own series:
 | `floor_camera_bitrate_kbps` | project, camera | Publishing cameras |
 | `floor_cameras` | project, status | Cameras by status |
 | `floor_backup_last_success_timestamp_seconds` | | The newest finished backup |
+| `floor_backup_wal_failing` | | 1 while Postgres can't send its change log (WAL) to the backups |
 | `floor_service_memory_bytes`, `floor_service_cpu_seconds_total` | service | Each systemd service (`floord`, `postgresql@17-main`, `mediamtx`, …) |
 | `node_cpu_seconds_total` | cpu, mode | The machine's CPU, as the node exporter names it |
 | `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_memory_Swap*_bytes` | | Memory |
@@ -124,6 +125,7 @@ fires, no false resolves. Rules that ship with Floor (turn them off; they can't 
 | API slow | p99 of `floor_http_request_duration_seconds` > 80 ms | 10 min | warning |
 | Disk filling | the fullest ext4/xfs/btrfs disk > 80% | | critical |
 | Backup missed | no finished backup in 26 hours | | critical |
+| Backups not shipping | Postgres can't send its change log to the backups | 10 min | critical |
 
 - **Messages:** `summary` fills `{{label}}` from the series' labels, plus `{{value}}` and
   `{{value_pct}}`.
