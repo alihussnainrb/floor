@@ -1,6 +1,6 @@
 {
   "name": "@usefloor/functions",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Floor's framework for functions: Hono routes and event handlers (MQTT, devices, jobs, cron) that Floor starts on demand.",
   "type": "module",
   "license": "Apache-2.0",
@@ -32,7 +32,7 @@
     }
   },
   "bin": {
-    "floor-functions": "./bin/floor-functions.ts"
+    "floor-functions": "bin/floor-functions.ts"
   },
   "files": ["dist", "src", "bin", "README.md", "LICENSE"],
   "engines": {

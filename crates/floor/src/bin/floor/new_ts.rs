@@ -8,7 +8,7 @@ use anyhow::bail;
 use crate::dev::{NewJob, NewMqtt, NewRoute, write_new};
 
 /// The `@usefloor/functions` a new project asks for: sdk-functions/package.json's.
-const FUNCTIONS: &str = "0.1.0";
+const FUNCTIONS: &str = "0.1.1";
 
 const FLOOR_TOML: &str = r#"project = "PROJECT"
 
