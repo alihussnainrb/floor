@@ -1,0 +1,117 @@
+name: release
+run-name: ${{ inputs.package == 'betas' && 'Betas' || format('Approve {0} as stable', inputs.package) }}
+
+# Floor's packages, released by themselves: betas on every merge, stable versions after an
+# approval (docs/packages.md, "Releasing"). deploy.yml starts this once a merge is live.
+#
+# With betas: for each package the merge changed, tag a beta and start its workflow
+# (functions-release, sdk-release, cli-release, device-sdk-release, floord-release). If the
+# version in the package's files isn't released yet, also start this workflow for that package.
+# With a package: wait for approval, then tag the stable version and start the same workflow. A
+# newer request for the package takes the place of one that still waits.
+#
+# The approval is the environment stable-release (Settings › Environments), with required
+# reviewers. Without them nothing stable is released.
+#
+# The workflows are started by name with the tag, not by pushing it: a tag pushed with GitHub's own
+# token starts nothing, and npm, crates.io and Floor each trust one workflow by its file name.
+#
+# By hand (Actions › release › Run workflow): give a package to ask for its stable version again.
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: The package to release as stable, or betas of everything that changed
+        type: choice
+        options: [betas, functions, sdk, cli, device-sdk, floord]
+        default: betas
+      commit:
+        description: The commit to release (default, the newest on the branch)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.package }}
+  cancel-in-progress: ${{ inputs.package != 'betas' }}
+
+env:
+  COMMIT: ${{ inputs.commit || github.sha }}
+  PACKAGE: ${{ inputs.package }}
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  betas:
+    if: inputs.package == 'betas'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the tags
+      actions: write # starting the workflows
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.COMMIT }}
+          fetch-depth: 0
+      - name: Tag betas and start their releases
+        run: |
+          deploy/release.sh plan > /tmp/plan
+          cat /tmp/plan
+          while read -r package kind tag; do
+            if [ "$kind" = beta ]; then
+              gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$COMMIT" --silent
+              gh workflow run "$package-release.yml" --ref "$tag" -f tag="$tag"
+              echo "- $tag is on its way" >> "$GITHUB_STEP_SUMMARY"
+            else
+              gh workflow run release.yml --ref main -f package="$package" -f commit="$COMMIT"
+              echo "- $tag waits for approval" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done < /tmp/plan
+
+  check:
+    if: inputs.package != 'betas'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.COMMIT }}
+          fetch-depth: 0
+      - name: The version to release
+        id: tag
+        run: |
+          tag=$(deploy/release.sh stable "$PACKAGE")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "**$tag**, from $COMMIT. Published versions can't be taken back." >> "$GITHUB_STEP_SUMMARY"
+      # GitHub makes a missing environment by itself, without reviewers: that would approve anything.
+      - name: Check that stable-release has reviewers
+        run: |
+          n=$(gh api "repos/$GH_REPO/environments/stable-release" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length' || echo 0)
+          [ "$n" = 1 ] || {
+            echo "::error::Add yourself as a required reviewer: $GITHUB_SERVER_URL/$GH_REPO/settings/environments, New environment, stable-release. Then run this again"
+            exit 1
+          }
+
+  stable:
+    needs: check
+    name: ${{ needs.check.outputs.tag }}
+    runs-on: ubuntu-latest
+    environment: stable-release
+    permissions:
+      contents: write
+      actions: write
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - name: Tag it and start its release
+        run: |
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$COMMIT" --silent
+          gh workflow run "$PACKAGE-release.yml" --ref "$TAG" -f tag="$TAG"

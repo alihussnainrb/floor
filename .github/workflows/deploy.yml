@@ -77,3 +77,17 @@ jobs:
           done
           echo "https://app.usefloor.dev/healthz didn't answer (is 443 open in the Lightsail firewall?)"
           exit 1
+
+  # Betas of what this deploy's commit changed, and stable versions to approve (release.yml). In a
+  # run of its own, so one that waits for approval holds up no deploy.
+  releases:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run release.yml --ref main -f commit="$REVISION"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}

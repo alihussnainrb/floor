@@ -15,7 +15,7 @@ Options also come from the environment: FLOOR_VERSION, FLOOR_INSTALL_DIR,
 FLOOR_NO_MODIFY_PATH (any value) and FLOOR_URL (the Floor to download from).
 
 .PARAMETER Version
-e.g. 0.2.0. Default: the newest.
+e.g. 0.2.0, or a beta such as 0.8.0-beta.1 (from GitHub). Default: the newest that isn't a beta.
 
 .PARAMETER Dir
 Where floor.exe goes. Default: %LOCALAPPDATA%\Programs\floor.
@@ -103,10 +103,16 @@ try {
             catch { throw "floor-install: can't reach $Url, or it has no floor CLI yet: $_" }
         }
         $archive = "floor-$Version-$target.zip"
+        $files = "$base/$Version"
+        # Betas are only on GitHub.
+        if ($Version -like '*-beta.*') {
+            $Url = 'https://github.com/alihussnainrb/floor'
+            $files = "$Url/releases/download/cli-v$Version"
+        }
         Say "downloading floor $Version ($target) from $Url"
-        try { Invoke-WebRequest -UseBasicParsing -Uri "$base/$Version/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS') }
+        try { Invoke-WebRequest -UseBasicParsing -Uri "$files/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS') }
         catch { throw "floor-install: $Url has no floor ${Version}: $_" }
-        try { Invoke-WebRequest -UseBasicParsing -Uri "$base/$Version/$archive" -OutFile (Join-Path $tmp $archive) }
+        try { Invoke-WebRequest -UseBasicParsing -Uri "$files/$archive" -OutFile (Join-Path $tmp $archive) }
         catch { throw "floor-install: floor $Version has no build for ${target}: $_" }
     }
 

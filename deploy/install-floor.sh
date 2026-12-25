@@ -12,7 +12,8 @@
 # adding that to your shell's PATH if it isn't.
 #
 # Options (or the environment variable):
-#   --version V        FLOOR_VERSION         e.g. 0.2.0; default the newest
+#   --version V        FLOOR_VERSION         e.g. 0.2.0, or a beta such as 0.8.0-beta.1 (from
+#                                            GitHub); default the newest that isn't a beta
 #   --dir DIR          FLOOR_INSTALL_DIR     default ~/.local/bin
 #   --from DIR                               install from a folder holding a version's files
 #                                            (the archive and SHA256SUMS) instead of Floor
@@ -113,9 +114,14 @@ else
     version=$(printf '%s' "$version" | tr -d '[:space:]')
   fi
   archive="floor-$version-$target.tar.gz"
+  files="$base/$version"
+  # Betas are only on GitHub.
+  case "$version" in
+    *-beta.*) url=https://github.com/alihussnainrb/floor; files="$url/releases/download/cli-v$version" ;;
+  esac
   say "downloading floor $version ($target) from $url"
-  get -o "$tmp/SHA256SUMS" "$base/$version/SHA256SUMS" || die "$url has no floor $version"
-  get -o "$tmp/$archive" "$base/$version/$archive" || die "floor $version has no build for $target"
+  get -o "$tmp/SHA256SUMS" "$files/SHA256SUMS" || die "$url has no floor $version"
+  get -o "$tmp/$archive" "$files/$archive" || die "floor $version has no build for $target"
 fi
 
 # Check the archive against the version's sums.

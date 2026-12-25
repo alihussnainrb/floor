@@ -19,8 +19,8 @@ name: floord-release
 # Floor that doesn't take them yet only leaves a warning: the GitHub release is what servers
 # download by default.
 #
-# Release: set the workspace version in Cargo.toml, merge, then
-#   git tag floord-v0.2.0 && git push origin floord-v0.2.0
+# Release: set the workspace version in Cargo.toml, and merge. release.yml starts this for betas,
+# and for the stable version once it's approved (docs/packages.md).
 # By hand (Actions › floord-release › Run workflow): give the tag. If it doesn't exist yet, it's
 # made on the commit the run was started from. A version with a dash (floord-v0.2.0-rc.1) is a
 # prerelease, which the installer skips unless asked for it by name.
@@ -60,17 +60,8 @@ jobs:
       - name: Check the tag against floord's version
         id: check
         run: |
-          case "$TAG" in
-            floord-v[0-9]*) ;;
-            *) echo "::error::The tag must look like floord-v1.2.3, not '$TAG'"; exit 1 ;;
-          esac
-          version="${TAG#floord-v}"
-          crate=$(cargo metadata --no-deps --format-version 1 |
-            jq -r '.packages[] | select(.name == "floord") | .version')
-          if [ "$version" != "$crate" ]; then
-            echo "::error::$TAG says $version, but floord is $crate (the workspace version in Cargo.toml)"
-            exit 1
-          fi
+          case "$TAG" in floord-v*) ;; *) echo "::error::The tag must look like floord-v1.2.3, not '$TAG'"; exit 1 ;; esac
+          version=$(deploy/release.sh version "$TAG")
           # Build the tag's commit if it exists; otherwise the commit this run started from (the
           # release step makes the tag there).
           if sha=$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}"); then :; else sha="$GITHUB_SHA"; fi
@@ -92,6 +83,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release
+      - name: The version (a beta's is written into the files)
+        run: deploy/release.sh version "$TAG"
       - name: Build floord
         run: cargo build --release --locked -p floord
       - name: Check it runs
@@ -147,6 +140,10 @@ jobs:
       - name: Publish the release
         run: |
           install="curl -fsSL https://usefloor.dev/install.sh | sh -s -- --server"
+          upgrade="floor server upgrade"
+          case "$VERSION" in
+            *-*) install="$install --version $VERSION"; upgrade="$upgrade --version $VERSION" ;;
+          esac
           if gh release view "$TAG" >/dev/null 2>&1; then
             # A re-run: replace the files, keep the notes.
             gh release upload "$TAG" dist/* --clobber
@@ -157,9 +154,11 @@ jobs:
             # newest release by its tag.
             gh release create "$TAG" dist/* "${pre[@]}" --latest=false --target "$SHA" \
               --title "floord $VERSION" \
-              --notes "Floor's server, $VERSION: floord and the console, with the install files, for Debian 13 and Ubuntu 24.04 (amd64). Install it on a fresh server with: $install (it installs the floor CLI and runs floor server install, which asks for what the server needs). Upgrade with: floor server upgrade. See https://usefloor.dev/docs/ship/self-host."
+              --notes "Floor's server, $VERSION: floord and the console, with the install files, for Debian 13 and Ubuntu 24.04 (amd64). Install it on a fresh server with: $install (it installs the floor CLI and runs floor server install, which asks for what the server needs). Upgrade with: $upgrade. See https://usefloor.dev/docs/ship/self-host."
           fi
+      # Not betas: Floor keeps these files in its database, and servers download from GitHub.
       - name: Publish to Floor's packages
+        if: ${{ !contains(needs.version.outputs.version, '-beta.') }}
         env:
           FLOOR_URL: https://usefloor.dev
         run: |

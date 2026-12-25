@@ -152,6 +152,15 @@ pub(crate) fn write_new(path: &Path, body: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The `usefloor` a new project asks for: `0.7` for a CLI 0.7.1, and a beta exactly, because a
+/// plain `0.7` never takes one.
+fn crate_version(cli: &str) -> String {
+    match cli.rsplit_once('.') {
+        Some((minor, _)) if !cli.contains('-') => minor.to_owned(),
+        _ => format!("={cli}"),
+    }
+}
+
 fn rust_ident(s: &str) -> String {
     s.chars()
         .map(|c| {
@@ -224,9 +233,8 @@ fn new_backend(
         }
         // This CLI's own version, as `0.4`: the crate it was built with.
         None => {
-            let v = env!("CARGO_PKG_VERSION");
-            let minor = v.rsplit_once('.').map_or(v, |(mm, _)| mm);
-            format!("package = \"usefloor\", version = \"{minor}\"")
+            let version = crate_version(env!("CARGO_PKG_VERSION"));
+            format!("package = \"usefloor\", version = \"{version}\"")
         }
     };
     println!("making {name}:");
@@ -1210,7 +1218,13 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
 
 #[cfg(test)]
 mod tests {
-    use super::{Permission, choose_link, route_url, with_permission};
+    use super::{Permission, choose_link, crate_version, route_url, with_permission};
+
+    #[test]
+    fn a_new_project_asks_for_this_clis_crate() {
+        assert_eq!(crate_version("0.7.1"), "0.7");
+        assert_eq!(crate_version("0.7.1-beta.3"), "=0.7.1-beta.3");
+    }
 
     #[test]
     fn a_new_route_adds_its_permission() {

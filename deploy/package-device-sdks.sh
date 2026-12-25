@@ -11,6 +11,8 @@
 #   usefloor-device-<version>.crate     the Rust SDK, as crates.io would get it
 #   floor-agent-<version>-linux-<x86_64|aarch64>.tar.gz  the ready program for Linux devices
 #
+# FLOOR_ALLOW_DIRTY=1 takes a checkout with changes, as a beta's is (deploy/release.sh).
+#
 # They share one version, and this fails when the files that carry it disagree.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -57,7 +59,7 @@ for part in "$@"; do
       "$root/sdk-arduino/tools/vendor.sh" --zip "$out"
       ;;
     rust)
-      (cd "$root" && cargo package --locked -p usefloor-device --target-dir "$stage/target")
+      (cd "$root" && cargo package --locked ${FLOOR_ALLOW_DIRTY:+--allow-dirty} -p usefloor-device --target-dir "$stage/target")
       cp "$stage/target/package/usefloor-device-$version.crate" "$out/"
       ;;
     agent)

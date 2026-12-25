@@ -10,8 +10,8 @@ name: functions-release
 # NPM_TOKEN secret instead; delete it after.
 #
 # Release: set the version in sdk-functions/package.json, and FUNCTIONS in
-# crates/floor/src/bin/floor/new_ts.rs (what `floor new --ts` asks for), merge, then
-#   git tag functions-v0.1.0 && git push origin functions-v0.1.0
+# crates/floor/src/bin/floor/new_ts.rs (what `floor new --ts` asks for), and merge. release.yml
+# starts this for betas, and for the stable version once it's approved. By hand: give the tag.
 
 on:
   push:
@@ -52,14 +52,10 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: npm install -g npm@latest
         working-directory: .
-      - name: Check the tag against package.json
+      - name: The version (a beta's is written into package.json)
         id: check
         run: |
-          version=$(jq -r .version package.json)
-          if [ "${TAG#functions-v}" != "$version" ]; then
-            echo "::error::$TAG says ${TAG#functions-v}, but sdk-functions/package.json is $version"
-            exit 1
-          fi
+          version=$(../deploy/release.sh version "$TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
@@ -76,7 +72,10 @@ jobs:
             echo "::notice::npmjs already has @usefloor/functions $version; it stays as it was"
           else
             pre=()
-            case "$version" in *-*) pre=(--tag next) ;; esac
+            case "$version" in
+              *-beta.*) pre=(--tag beta) ;;
+              *-*) pre=(--tag next) ;;
+            esac
             # A trusted publisher allowed only to stage leaves the version for a maintainer to
             # approve on npmjs.com (Staged Packages) or with `npm stage approve`.
             if ! npm publish --access public "${pre[@]}"; then
@@ -95,4 +94,4 @@ jobs:
           case "$version" in *-*) pre=(--prerelease) ;; esac
           gh release create "$TAG" "${pre[@]}" --target "$GITHUB_SHA" --latest=false \
             --title "@usefloor/functions $version" \
-            --notes "Functions in TypeScript, $version: \`floor new <name> --ts\`, or \`bun add @usefloor/functions hono@4\`."
+            --notes "Functions in TypeScript, $version: \`floor new <name> --ts\`, or \`bun add @usefloor/functions@$version hono@4\`."
