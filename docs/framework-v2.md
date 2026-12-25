@@ -29,7 +29,7 @@ PR #19 is merged and live since 2026-12-24.
 | Issue | What | State |
 |---|---|---|
 | YAR-177 | Protocol spec, `docs/functions.md` | done in PR #19 |
-| YAR-178 | `@usefloor/functions` (routes, access, events, cx, build, manifest, `testApp`) | done and reviewed in PR #19; left: sub-minute guard, publish to npm |
+| YAR-178 | `@usefloor/functions` (routes, access, events, cx, build, manifest, `testApp`) | done and reviewed in PR #19; 0.1.0 is on npm since 2026-12-25; left: sub-minute guard |
 | YAR-179 | Rust 0.7 functions mode | done (`crates/floor/src/functions`, `examples/functions/gate-rust`); left: publish 0.7 to crates.io |
 | YAR-180 | Engine: deliver triggers as signed HTTP | done in PR #19 (`crates/engine/src/functions`: `manifest`, `queue`, `deliver`) |
 | YAR-181 | Bindings socket in floord | done in PR #19 (`crates/engine/src/functions/bindings.rs`) |
@@ -42,12 +42,11 @@ PR #19 is merged and live since 2026-12-24.
 
 ## Next steps, in order
 
-1. Publish `@usefloor/functions` to npm (the `functions-release` workflow: tag `functions-v0.1.0`,
-   the first time with an `NPM_TOKEN` secret) and `usefloor` 0.7 to crates.io (the `cli-release`
-   workflow). `floor new --ts` makes projects that install from npm; until then it needs
-   `--floor-path <a checkout of Floor>`. The public docs say so: once both are out, take away the
-   notes that `grep -rni "released yet\|Until version 0.7\|Until that's released" site/docs`
-   finds, and `--floor-path` from step 1 of `site/docs/build/functions.md`.
+1. Publish `usefloor` 0.7 to crates.io (the `cli-release` workflow). `@usefloor/functions` 0.1.0 is
+   on npm, so `floor new --ts` works without `--floor-path`; `--functions` needs it until then. The
+   public docs say so: once the CLI is out, take away the notes that
+   `grep -rni "released yet\|Until version 0.7\|Until that's released" site/docs` finds, and
+   `--floor-path` from step 1 of `site/docs/build/functions.md`.
 2. YAR-186: the console's Functions page. YAR-174: bill function CPU, which is measured now.
 
 Smaller things seen on the way:

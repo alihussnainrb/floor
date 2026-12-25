@@ -5,7 +5,7 @@ description: "Write routes and event handlers in TypeScript or Rust that Floor s
 
 Functions are routes and event handlers that Floor starts on demand, in a sandbox of the project's own, and stops when they're quiet. A request, an MQTT message, a device going offline, a job or a schedule starts them. Write them in TypeScript, or in Rust with the framework the rest of these docs describe.
 
-**Not released yet.** Functions need version 0.7 of the `floor` CLI and crate, and TypeScript also needs the `@usefloor/functions` package, which isn't on npm. Until they're out, use a checkout of Floor, as in [step 1](#1-make-a-project).
+**The CLI for it isn't released yet.** Functions need version 0.7 of the `floor` CLI, and of the crate if you write Rust. Until it's out, use a checkout of Floor, as in [step 1](#1-make-a-project). The TypeScript package, [`@usefloor/functions`](https://www.npmjs.com/package/@usefloor/functions), is on npm.
 
 ## Functions or a backend
 
@@ -25,24 +25,23 @@ Keep counters, locks and caches in key-value storage or the database, because Fl
 
 You need the CLI signed in and a local Postgres, as in [Install](/docs/start/install). TypeScript needs [Bun](https://bun.sh) 1.3 or newer, and Rust needs Cargo.
 
-Until version 0.7 is released, build the CLI and the package from a checkout:
+Until version 0.7 is released, build the CLI from a checkout:
 
 ```bash
 git clone https://github.com/alihussnainrb/floor.git
 cargo install --path floor/crates/floor --features cli
-(cd floor/sdk-functions && bun install && bun run build)
 ```
 
 Then make the project:
 
 ```bash
-floor new shop --ts --floor-path floor           # TypeScript
+floor new shop --ts                              # TypeScript
 floor new shop --functions --floor-path floor    # or Rust
 cd shop
 bun install                                      # TypeScript only; commit bun.lock
 ```
 
-`--floor-path` uses the framework from your checkout. It won't be needed once the packages are released.
+`--floor-path` uses the Rust framework from your checkout. It won't be needed once version 0.7 is released.
 
 A TypeScript project looks like this:
 

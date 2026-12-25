@@ -5,7 +5,11 @@ description: "The @usefloor/functions package: routes and who may call them, eve
 
 `@usefloor/functions` is Floor's framework for [functions](/docs/build/functions) in TypeScript. Routes are [Hono](https://hono.dev) handlers, and it runs on Bun 1.3 or newer.
 
-**Not released yet.** The package isn't on npm. [Functions](/docs/build/functions#1-make-a-project) shows how to use it from a checkout of Floor.
+A project from [`floor new --ts`](/docs/build/functions#1-make-a-project) has it already. To add it to another project, with version 4 of Hono:
+
+```bash
+bun add @usefloor/functions hono@4
+```
 
 ## Files
 
