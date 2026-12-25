@@ -46,7 +46,7 @@ PR #19 is merged and live since 2026-12-24.
    the first time with an `NPM_TOKEN` secret) and `usefloor` 0.7 to crates.io (the `cli-release`
    workflow). `floor new --ts` makes projects that install from npm; until then it needs
    `--floor-path <a checkout of Floor>`. The public docs say so: once both are out, take away the
-   notes that `grep -rn "Not released yet\|Until version 0.7\|Until that's released" site/docs`
+   notes that `grep -rni "released yet\|Until version 0.7\|Until that's released" site/docs`
    finds, and `--floor-path` from step 1 of `site/docs/build/functions.md`.
 2. YAR-186: the console's Functions page. YAR-174: bill function CPU, which is measured now.
 

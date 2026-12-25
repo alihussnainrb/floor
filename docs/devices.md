@@ -442,6 +442,11 @@ in crates.io, the ESP Component Registry or the Arduino Library Manager yet.
 - **Other C firmware:** unzip `floor-device-c-<version>.zip`, then
   `add_subdirectory(floor_device)` and link `floor_device` in CMake.
 
+A new version: change it in the four files that `deploy/package-device-sdks.sh` compares and in
+`Cargo.lock`, and write `docs/releases/device-sdk-<version>.md`. The `device-sdk-release` workflow
+does the rest. The install steps name the version too, so once it's out, find the old one with
+`grep -rnF 0.4.0 docs/devices.md sdk-device-rs/README.md site/docs/services`.
+
 All of them claim, keep the hourly token fresh, reconnect, hand over config, commands and
 release offers once each, and:
 

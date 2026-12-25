@@ -13,7 +13,7 @@ The device dials out to Floor, so it needs no open port, no fixed address and no
 
 If the device already runs a program built with a [device SDK](/docs/services/device-sdk-rust), don't add floor-agent: a device has one connection. [Allow it in that program](#in-your-own-program) instead.
 
-Make a claim code in the console (**Fleet › Devices › Pre-register claim codes**), then on the device (floor-agent 0.4.0 isn't released yet, so this download works once it is):
+Make a claim code in the console (**Fleet › Devices › Pre-register claim codes**), then on the device:
 
 ```bash
 V=0.4.0
@@ -52,7 +52,9 @@ screen = true
 
 `enabled = false` turns Floor Connect off on this device, whatever Floor says. `screen = false` keeps shells and commands and never shows the screen; leave the line out and it's shown. floor-agent runs as root, so it needs a `user` for shells and commands and won't guess one. `root_certificate = "/etc/floor/ca.pem"` trusts a certificate of your own, for a Floor you run yourself.
 
-To update it, download a newer one and run `sudo ./floor-agent install` with no options. To remove it, run `sudo systemctl disable --now floor-agent` and delete `/usr/local/bin/floor-agent`, `/etc/systemd/system/floor-agent.service`, `/etc/floor` and `/var/lib/floor`, then delete the device in the console.
+To update it, download a newer one as above and run `sudo ./floor-agent install` with no options. It keeps its config and is back in a moment. You can do that through Floor Connect too: the shell ends when floor-agent restarts, so connect again and check `floor-agent --version`. **From a version before 0.4, the update turns the screen on.** To keep it off, add `screen = false` under `[connect]` right before you run `install`.
+
+To remove it, run `sudo systemctl disable --now floor-agent` and delete `/usr/local/bin/floor-agent`, `/etc/systemd/system/floor-agent.service`, `/etc/floor` and `/var/lib/floor`, then delete the device in the console.
 
 ### In your own program
 
@@ -71,7 +73,7 @@ floor connect --timeout 120 sl/SL-GW-0142 -- ./selftest.sh
 
 One command prints what it prints on the device and ends with its exit code, so it works in scripts. It's stopped after 30 seconds unless `--timeout` says otherwise (up to 300). `--json` gives the output, the errors and the exit code apart. Quote a command with pipes or `$`, or your own shell takes them first.
 
-This needs version 0.7 or later of the CLI. `floor --version` shows yours, and [installing it again](/docs/start/install) gets the newest.
+This needs version 0.7 or later of the CLI, which isn't released yet. Until it is, build the CLI from a checkout of Floor, or use the console or your AI tool. `floor --version` shows yours.
 
 In the console, open the device and press **Connect**.
 
@@ -89,7 +91,7 @@ floor connect sl/SL-GW-0142 --screenshot=lobby.jpg   # saves it as lobby.jpg; - 
 floor connect sl/SL-GW-0142 --screen                 # opens the live screen in your browser
 ```
 
-**Not released yet.** The screen needs floor-agent 0.4 on the device, and `--screenshot` and `--screen` need version 0.7.1 of the CLI. Until they're out, build both from a checkout of Floor.
+The screen needs floor-agent 0.4 or later on the device. `--screenshot` and `--screen` need version 0.7.1 of the CLI, which isn't released yet: until it is, build the CLI from a checkout of Floor, or use the console.
 
 **Nothing on the device tells the person in front of it that you're looking.** Floor records who looked, when and for how long, but doesn't show that on the device. If people work at it, tell them, or set `screen = false`.
 
