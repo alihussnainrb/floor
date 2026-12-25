@@ -13,7 +13,7 @@ It runs on tokio. It lives in Floor's repository under [`sdk-device-rs/`](https:
 
 ```toml
 [dependencies]
-floor-device = { package = "usefloor-device", git = "https://github.com/alihussnainrb/floor" }
+floor-device = { package = "usefloor-device", git = "https://github.com/alihussnainrb/floor", tag = "device-sdk-v0.4.0" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 serde_json = "1"
 ```
@@ -123,7 +123,7 @@ tokio::spawn(async move {
 - **Call it in a task of its own,** not in the one that reads `conn.next()`: the answer comes in with the events.
 - **A message is at most 256 KiB,** topic included.
 
-It's new in 0.4, which isn't released yet.
+It's new in 0.4.
 
 ## 4. Commands, settings and updates
 
