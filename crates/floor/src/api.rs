@@ -3657,6 +3657,10 @@ pub struct Recording {
 pub struct MediaOverview {
     /// MediaMTX answered the last status check.
     pub mediamtx: bool,
+    /// MediaMTX should be running. `false` when no project has a camera and Floor keeps it
+    /// stopped until one does.
+    #[serde(default = "yes")]
+    pub needed: bool,
     pub cameras: i64,
     pub live: i64,
     pub weak: i64,

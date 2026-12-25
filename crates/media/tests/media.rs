@@ -429,3 +429,116 @@ async fn cameras_leases_push_and_recording(db: PgPool) {
     .await;
     assert_eq!(list.as_array().unwrap().len(), 1);
 }
+
+/// Floor runs MediaMTX's unit itself: started with the first camera, stopped after the last.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn mediamtx_runs_only_while_a_project_has_a_camera(db: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (mtx_url, _mtx) = fake_mtx().await;
+    let dir = std::env::temp_dir().join(format!("floor-media-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (systemctl, asked) = (dir.join("systemctl"), dir.join("asked"));
+    let script = |exit: i32| {
+        // Written beside it and moved: a file being written can't be run.
+        let new = dir.join("new");
+        std::fs::write(
+            &new,
+            format!(
+                "#!/bin/sh\necho \"$2 $3\" >> {}\nexit {exit}\n",
+                asked.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&new, &systemctl).unwrap();
+    };
+    let asked = || {
+        let lines = std::fs::read_to_string(&asked).unwrap_or_default();
+        let _ = std::fs::remove_file(&asked);
+        lines.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    script(0);
+
+    let secrets = SecretBox::from_base64(KEY).unwrap();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        secrets.clone(),
+        "http://floor.test",
+    );
+    let s = MediaState::new(
+        db.clone(),
+        secrets,
+        MediaConfig {
+            api_url: mtx_url,
+            unit: Some("mediamtx.service".into()),
+            systemctl: systemctl.clone(),
+            ..MediaConfig::dev()
+        },
+        floor_realtime::RealtimeState::new(identity),
+        "http://floor.test",
+    )
+    .unwrap();
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "sl".into(),
+            name: "Street Lights".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let project_id = floor_core::projects::id_for_slug(&db, "sl").await.unwrap();
+    sqlx::query(
+        "INSERT INTO devices.devices (id, project_id, hardware_id, status, public_key)
+         VALUES ($1, $2, 'SL-CAM-01', 'active', $3)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(project_id)
+    .bind(vec![4u8; 65])
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // No camera: stopped once, and off rather than down.
+    s.tick().await;
+    s.tick().await;
+    assert_eq!(asked(), ["stop mediamtx.service"]);
+    let o = floor_media::cameras::overview(&s).await.unwrap();
+    assert!(!o.mediamtx && !o.needed);
+
+    // The first camera starts it, and it's answering in the same round.
+    let camera = floor::api::CreateCamera {
+        name: "gate-1".into(),
+        label: String::new(),
+        device: "SL-CAM-01".into(),
+        stream: "cam1".into(),
+        on_demand: true,
+        record: false,
+        record_days: None,
+    };
+    floor_media::cameras::create(&s, "sl", camera)
+        .await
+        .unwrap();
+    s.tick().await;
+    s.tick().await;
+    assert_eq!(asked(), ["start mediamtx.service"]);
+    let o = floor_media::cameras::overview(&s).await.unwrap();
+    assert!(o.mediamtx && o.needed);
+
+    // The last one gone stops it; one that couldn't be stopped is tried again.
+    floor_media::cameras::delete(&s, "sl", "gate-1")
+        .await
+        .unwrap();
+    script(1);
+    s.tick().await;
+    script(0);
+    s.tick().await;
+    s.tick().await;
+    assert_eq!(asked(), ["stop mediamtx.service", "stop mediamtx.service"]);
+    let o = floor_media::cameras::overview(&s).await.unwrap();
+    assert!(!o.mediamtx && !o.needed);
+    let _ = std::fs::remove_dir_all(&dir);
+}

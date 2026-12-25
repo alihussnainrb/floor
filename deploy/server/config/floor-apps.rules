@@ -1,11 +1,12 @@
 // /etc/polkit-1/rules.d/50-floor-apps.rules: floord (the floor user) may start, stop and set
 // the limits of its apps' units, floor-app@<deployment>.service, their migration steps,
-// floor-migrate@<deployment>.service, and functions' instances, floor-fn@<number>.service, and no
-// other unit. So floord runs them without being root. See docs/deploys.md and docs/functions.md.
+// floor-migrate@<deployment>.service, functions' instances, floor-fn@<number>.service, and
+// mediamtx.service, which runs only while a project has a camera, and no other unit. So floord
+// runs them without being root. See docs/deploys.md, docs/functions.md and docs/media.md.
 polkit.addRule(function (action, subject) {
     if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "floor") {
         var unit = action.lookup("unit");
-        if (unit && ["floor-app@", "floor-migrate@", "floor-fn@"].some(function (ours) {
+        if (unit == "mediamtx.service" || unit && ["floor-app@", "floor-migrate@", "floor-fn@"].some(function (ours) {
             return unit.indexOf(ours) == 0;
         })) {
             return polkit.Result.YES;

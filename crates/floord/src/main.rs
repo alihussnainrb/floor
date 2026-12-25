@@ -354,6 +354,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             mtx_recordings_path: m.mtx_recordings_path.clone(),
             recordings_dir: m.recordings_dir.clone(),
             segment: m.segment.clone(),
+            unit: m.unit.clone().filter(|u| !u.is_empty()),
             weak_kbps: m.weak_kbps,
             ..floor_media::MediaConfig::dev()
         },
@@ -803,13 +804,18 @@ fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> 
     })
 }
 
+/// Idle connections to floord's database kept open, ready for the next request.
+const SPARE_CONNECTIONS: usize = 2;
+
 async fn connect(cfg: &Config) -> anyhow::Result<sqlx::PgPool> {
-    PgPoolOptions::new()
+    let db = PgPoolOptions::new()
         .max_connections(cfg.database.max_connections)
         .acquire_timeout(std::time::Duration::from_secs(5))
         .connect(cfg.database.url.expose())
         .await
-        .context("connecting to postgres (database.url)")
+        .context("connecting to postgres (database.url)")?;
+    floor_core::pool::spawn_trim(db.clone(), SPARE_CONNECTIONS, floor_core::pool::LOOK_EVERY);
+    Ok(db)
 }
 
 async fn migrate(db: &sqlx::PgPool) -> anyhow::Result<()> {

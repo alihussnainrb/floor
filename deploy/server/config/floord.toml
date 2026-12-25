@@ -72,6 +72,8 @@ ffmpeg = "/usr/bin/ffmpeg"
 mtx_recordings_path = "/var/lib/floor/recordings"
 recordings_dir = "/var/lib/floor/recordings"
 segment = "5m"
+# floord runs MediaMTX only while a project has a camera.
+unit = "mediamtx.service"
 
 [notify]
 relay = "Amazon SES"

@@ -440,6 +440,9 @@ pub struct MediaConfig {
     pub recordings_dir: Option<PathBuf>,
     #[serde(default = "default_segment")]
     pub segment: String,
+    /// MediaMTX's systemd unit (`mediamtx.service`), for floord to run only while a project has
+    /// a camera. Unset or empty: MediaMTX is always running.
+    pub unit: Option<String>,
     #[serde(default = "default_weak_kbps")]
     pub weak_kbps: i64,
 }

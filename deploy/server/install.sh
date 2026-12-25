@@ -97,6 +97,16 @@ install_floord() {
         printf '\n# Framework backends connect here (docs/engine.md).\n[engine]\nlisten = "unix:/run/floor/link.sock"\n' \
             >> /etc/floor/floord.toml
     fi
+    # MediaMTX runs only while a project has a camera: floord starts and stops it. For one that
+    # always runs, unit = "" under [media], and systemctl enable --now mediamtx.
+    if [ -f /etc/floor/floord.toml ] && grep -q '^\[media\]' /etc/floor/floord.toml &&
+        ! sed -n '/^\[media\]/,/^\[/p' /etc/floor/floord.toml | grep -q '^unit *='; then
+        sed -i '/^\[media\]/a # floord runs MediaMTX only while a project has a camera.\nunit = "mediamtx.service"' \
+            /etc/floor/floord.toml
+    fi
+    if grep -q '^unit = "mediamtx.service"' /etc/floor/floord.toml 2>/dev/null; then
+        systemctl disable mediamtx >/dev/null 2>&1 || true
+    fi
     systemctl daemon-reload
     systemctl enable floor-apps-firewall.service >/dev/null
     systemctl restart floor-apps-firewall.service
@@ -126,6 +136,8 @@ restart_floord() {
         if [ -d /usr/share/floor/console.prev ]; then
             rm -rf /usr/share/floor/console && cp -r /usr/share/floor/console.prev /usr/share/floor/console
         fi
+        # One from before floord ran MediaMTX itself needs it running; a newer one stops it again.
+        systemctl enable --now mediamtx >/dev/null 2>&1 || true
         systemctl restart floord
     fi
     return 1
@@ -404,7 +416,10 @@ if [ -f /etc/systemd/system/podman.socket.d/floor.conf ]; then
     rm -f /etc/systemd/system/podman.socket.d/floor.conf
     systemctl daemon-reload
 fi
-systemctl enable mediamtx
+# Not enabled: floord starts it once a project has a camera.
+if ! grep -q '^unit = "mediamtx.service"' /etc/floor/floord.toml; then
+    systemctl enable mediamtx
+fi
 
 say "Garage: the projects' files"
 systemctl start garage || echo "Garage didn't start yet (its image pull can take a while): systemctl status garage"
@@ -466,7 +481,8 @@ fi
 
 if [ -x /usr/local/bin/floord ]; then
     restart_floord
-    systemctl restart mediamtx
+    # With this version and settings, where it runs.
+    systemctl try-restart mediamtx
     # floord's own hostname is a gateway route to floord (the console, the API, sign-in): with it,
     # the gateway asks Let's Encrypt for its certificate. Already there: 409, nothing changes.
     admin_token="$(sed -n 's/^FLOORD_SECURITY__ADMIN_TOKEN=//p' /etc/floor/floord.env)"

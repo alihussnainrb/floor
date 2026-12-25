@@ -686,7 +686,12 @@ async fn status() -> anyhow::Result<()> {
         }
         println!(
             "{unit:<18} {}",
-            if state.is_empty() { "unknown" } else { &state }
+            match state.as_str() {
+                "" => "unknown",
+                // floord runs it only while a project has a camera.
+                "inactive" if unit == "mediamtx" => "off (starts with the first camera)",
+                state => state,
+            }
         );
     }
     Ok(())
