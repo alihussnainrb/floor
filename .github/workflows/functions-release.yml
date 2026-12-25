@@ -95,4 +95,4 @@ jobs:
           case "$version" in *-*) pre=(--prerelease) ;; esac
           gh release create "$TAG" "${pre[@]}" --target "$GITHUB_SHA" --latest=false \
             --title "@usefloor/functions $version" \
-            --notes "Functions in TypeScript, $version: \`floor new <name> --ts\`, or \`bun add @usefloor/functions hono\`."
+            --notes "Functions in TypeScript, $version: \`floor new <name> --ts\`, or \`bun add @usefloor/functions hono@4\`."

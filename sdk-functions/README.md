@@ -5,8 +5,10 @@ in a sandbox per project, and stops when they're quiet. MQTT messages, device ev
 cron runs arrive as signed requests; Floor's services (KV, realtime, devices, queues, files,
 messages) are a typed `cx` away. The contract underneath is [docs/functions.md](../docs/functions.md).
 
-> Early: it isn't on npm yet. The [gate example](../examples/functions/gate) uses it from this
-> folder, and `floor new <name> --ts --floor-path <a checkout of Floor>` makes a project that does.
+`floor new <name> --ts` makes a project with it (version 0.7 of the `floor` CLI or newer). In a
+project you have: `bun add @usefloor/functions hono@4`. The guide is at
+[usefloor.dev/docs/build/functions](https://usefloor.dev/docs/build/functions), and there's a
+[gate example](../examples/functions/gate).
 
 ## A project
 
