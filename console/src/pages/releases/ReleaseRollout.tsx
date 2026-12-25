@@ -18,7 +18,7 @@ import { Stat, Stats } from '@/components/ui/stats'
 import { ShowAll, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { errorMessage, type Rollout, type RolloutDevice, type RolloutRing } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useDeleteRelease, useDevices, useRelease, useRolloutAction } from '@/lib/queries'
+import { useDeleteRelease, useDevicesNamed, useRelease, useRolloutAction } from '@/lib/queries'
 import { formatAgo, formatBytes, formatDateTime, formatTime, formatWhen, plural, whenIn, zoneAbbr } from '@/lib/utils'
 
 function ringState(r: Rollout, ring: RolloutRing) {
@@ -137,8 +137,13 @@ export function ReleaseRollout() {
   const [aborting, setAborting] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [showAll, setShowAll] = useState(false)
-  const fleet = useDevices(true, slug)
-  const byHw = new Map((fleet.data ?? []).map((d) => [d.hardware_id, d]))
+  const devices = [...(release.data?.devices ?? [])].sort((a, b) => b.ring - a.ring || b.updated_at.localeCompare(a.updated_at))
+  const shownDevices = showAll ? devices : devices.slice(0, 12)
+  const byHw = useDevicesNamed(
+    slug,
+    shownDevices.map((d) => d.device),
+    Infinity,
+  )
 
   const name = release.data ? releaseName(release.data) : '…'
 
@@ -149,8 +154,6 @@ export function ReleaseRollout() {
   const r = release.data
   const ro = r.rollout
   const head = rolloutHeadline(ro)
-  const devices = [...r.devices].sort((a, b) => b.ring - a.ring || b.updated_at.localeCompare(a.updated_at))
-  const shownDevices = showAll ? devices : devices.slice(0, 12)
   const lastRing = ro ? ro.ring >= ro.rings.length : true
   const finished = !ro || ro.state === 'complete' || ro.state === 'aborted'
 
@@ -256,7 +259,7 @@ export function ReleaseRollout() {
                       <TableRow key={d.device} className={live ? 'cursor-pointer hover:bg-inner' : undefined} onClick={live ? () => navigate(paths.device(r.project, live.id)) : undefined}>
                         <TableCell>
                           <span className="flex items-center gap-2.5">
-                            <span aria-label={live?.online ? 'Online' : 'Offline'} className={`size-2 shrink-0 rounded-full ${live?.online ? 'bg-success' : 'border border-faint'}`} />
+                            <span aria-label={live ? (live.online ? 'Online' : 'Offline') : undefined} className={`size-2 shrink-0 rounded-full ${live?.online ? 'bg-success' : 'border border-faint'}`} />
                             <span className="font-mono text-heading">{d.device}</span>
                           </span>
                         </TableCell>

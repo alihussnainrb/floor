@@ -15,6 +15,7 @@ pub mod geo;
 mod geo_http;
 pub mod http;
 pub mod iot;
+pub mod list;
 pub mod pki;
 pub mod presence;
 pub mod protocol;

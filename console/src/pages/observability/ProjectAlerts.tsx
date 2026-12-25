@@ -17,7 +17,7 @@ import { ShowAll, Table, TableBody, TableCell, TableHead, TableHeader, TableRow 
 import { type AlertGroup, alertText, groupAlerts, OFFLINE_RULE } from '@/lib/alerts'
 import { type Alert, api, type Device } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useAlertAction, useAlerts, useDevices, useWebhooks } from '@/lib/queries'
+import { useAlertAction, useAlerts, useDevicesNamed, useWebhooks } from '@/lib/queries'
 import { cn, formatDuration, formatTime, listed, secondsSince, together, whenIn } from '@/lib/utils'
 
 const startOf = (a: Alert) => a.fired_at ?? a.started_at
@@ -199,9 +199,8 @@ const RECENT_LISTED = 50
 /** Watch › Alerts in a project: what's wrong now, one row per thing that needs someone. */
 export function ProjectAlerts({ slug }: { slug: string }) {
   const alerts = useAlerts(true, slug)
-  const devices = useDevices(true, slug)
+  const byHardware = useDevicesNamed(slug, [...(alerts.data?.active ?? []), ...(alerts.data?.recent ?? [])].map((a) => a.labels.device ?? ''))
   const hooks = useWebhooks(slug)
-  const byHardware = new Map((devices.data ?? []).map((d) => [d.hardware_id, d]))
   const placeOf = (hw: string) => {
     const d = byHardware.get(hw)
     return d ? site(d) : null

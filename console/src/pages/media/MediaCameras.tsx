@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { type Camera, type ViewerLease } from '@/lib/api'
-import { useCameras, useDevices, useMediaOverview, useSuperAdmin, useViewerLeases } from '@/lib/queries'
+import { useCameras, useDevicesNamed, useMediaOverview, useSuperAdmin, useViewerLeases } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { formatTime, initials } from '@/lib/utils'
 
@@ -134,8 +134,14 @@ export function MediaCameras() {
   const o = overview.data
   const open = all.find((c) => c.id === watching) ?? null
   const shownLeases = (leases.data ?? []).filter((l) => !project || l.project === project)
-  const fleet = useDevices(true, project)
-  const sites = new Map((fleet.data ?? []).map((d) => [d.hardware_id, site(d) ?? '']))
+  const fleet = useDevicesNamed(
+    project ?? '',
+    shown.map((c) => c.device),
+  )
+  const siteOf = (hw: string) => {
+    const d = fleet.get(hw)
+    return d ? (site(d) ?? '') : undefined
+  }
 
   const recording = shown.filter((c) => c.record)
   const keepDays = [...new Set(recording.map((c) => c.record_days))]
@@ -194,7 +200,7 @@ export function MediaCameras() {
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-5 gap-y-6">
               {shown.map((c) => (
-                <CameraTile key={c.id} camera={c} site={sites.get(c.device)} onOpen={() => setWatching(c.id)} />
+                <CameraTile key={c.id} camera={c} site={siteOf(c.device)} onOpen={() => setWatching(c.id)} />
               ))}
             </div>
           )}

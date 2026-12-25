@@ -609,6 +609,56 @@ pub struct Device {
     pub dropped_messages: i64,
 }
 
+/// One page of a device list, asked for with `limit`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DevicePage {
+    pub devices: Vec<Device>,
+    /// The next page's `cursor`; none on the last page.
+    #[serde(default)]
+    pub next: Option<String>,
+}
+
+/// How many of a project's devices match a list's filters, without the devices.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FleetCounts {
+    /// Every match: the four below together.
+    pub total: i64,
+    /// Approved and connected now.
+    pub online: i64,
+    /// Approved and not connected.
+    pub offline: i64,
+    /// Waiting to be let in.
+    pub pending: i64,
+    pub revoked: i64,
+    /// By type, firmware version and organization (its slug): the largest first, 200 at most.
+    /// Devices without one aren't in it.
+    pub kinds: Vec<FleetCount>,
+    pub firmware: Vec<FleetCount>,
+    pub orgs: Vec<FleetCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FleetCount {
+    pub name: String,
+    pub devices: i64,
+}
+
+/// Where a device is in its project's list, and the ones beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceNeighbors {
+    /// From 1.
+    pub at: i64,
+    pub total: i64,
+    pub prev: Option<DeviceNeighbor>,
+    pub next: Option<DeviceNeighbor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceNeighbor {
+    pub id: Uuid,
+    pub hardware_id: String,
+}
+
 /// Puts a device in one of the project's Auth organizations (by id or slug), or takes it out.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SetDeviceOrg {
@@ -1667,6 +1717,12 @@ pub struct MapDevice {
     pub geofences: Vec<String>,
     /// What the firing rules say, newest first.
     pub alerts: Vec<String>,
+    /// When it was last heard from.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_seen_at: Option<OffsetDateTime>,
+    /// Its `site` label.
+    #[serde(default)]
+    pub site: Option<String>,
 }
 
 /// A device type, as the map shows it.

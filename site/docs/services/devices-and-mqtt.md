@@ -269,6 +269,43 @@ if !gate.online {
 
 `DeviceInfo` has `hardware_id`, `name`, `kind`, `status`, `online`, `last_seen_at`, `firmware_version`, `health` (what it last published on `health`) and `labels`.
 
+## Find devices in a large fleet
+
+**Fleet › Devices** shows 50 devices at a time, the ones that need you first: those waiting to join, then the ones offline the longest. The search box looks in the hardware ID, name, type, firmware version and labels (such as the site) of the whole fleet, and the filters next to it narrow the list by type, firmware, organization and state. The numbers count every device that matches, not only the page. The filters are in the page's address, so you can send someone the link.
+
+With the CLI:
+
+```bash
+floor devices list sac --offline --search "gate 7"
+floor devices list sac --org acme --firmware 1.4.2 --limit 20
+```
+
+**Not released yet.** These filters need version 0.7.1 of the CLI. Until it's out, only `--status` works.
+
+Over HTTP, with an access token that reaches the project, ask for a page with `limit` (at most 500):
+
+```http
+GET /v1/projects/sac/devices?online=false&limit=100
+→ { "devices": [ … ], "next": "eyJzb3J0…" }
+
+GET /v1/projects/sac/devices?online=false&limit=100&cursor=eyJzb3J0…
+→ { "devices": [ … ], "next": null }
+```
+
+Pass `next` back as `cursor`, with the same filters, until it's `null`. Without `limit` the answer is a plain array of every device that matches.
+
+| Parameter | Which devices |
+|---|---|
+| `status` | `pending`, `active` or `revoked` |
+| `online` | approved devices that are connected (`true`) or aren't (`false`) |
+| `search` | text in the hardware ID, name, type, firmware version or a label |
+| `org` | one organization's, by its slug or ID |
+| `kind`, `firmware` | one type, one firmware version |
+| `ids` | up to 100 devices by hardware ID, with commas between them |
+| `sort` | the order: `id` (hardware ID, the default), `attention` (what needs someone first) or `recent` (the last heard from first) |
+
+For the numbers alone, `GET /v1/projects/sac/fleet/counts` takes the same filters and answers how many match, by state, type, firmware version and organization.
+
 ## Let devices call the backend over HTTP
 
 A route with `#[post(device)]` takes the project's devices, by their device token as `Authorization: Bearer <token>`. `cx.device()` is the caller's hardware id. A device token is refused on every other kind of route.

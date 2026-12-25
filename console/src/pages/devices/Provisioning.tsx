@@ -42,7 +42,7 @@ import {
   errorMessage,
 } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useDevices } from '@/lib/queries'
+import { useFleetCounts } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn, formatDate, formatWhen, plural } from '@/lib/utils'
 
@@ -513,14 +513,14 @@ export function Provisioning() {
   const groups = useQuery({ queryKey: key(slug, 'groups'), queryFn: () => api.enrollmentGroups(slug) })
   const cas = useQuery({ queryKey: key(slug, 'cas'), queryFn: () => api.certificateAuthorities(slug) })
   const events = useQuery({ queryKey: key(slug, 'events'), queryFn: () => api.enrollments(slug, 30), refetchInterval: 15_000 })
-  const devices = useDevices(true, slug)
+  const fleet = useFleetCounts(slug)
   const [dialog, setDialog] = useState<'group' | 'ca' | null>(null)
   const [codes, setCodes] = useState(false)
 
   const waiting = quarantine.data ?? []
   const groupList = groups.data ?? []
   const caList = cas.data ?? []
-  const enrolled = (devices.data ?? []).filter((d) => d.project === slug && d.status === 'active').length
+  const enrolled = fleet.data ? fleet.data.online + fleet.data.offline : null
 
   const slots = groupList.reduce((n, g) => n + (g.slots ?? 0), 0)
   const used = groupList.reduce((n, g) => n + (g.slots !== null ? g.used : 0), 0)
@@ -552,7 +552,7 @@ export function Provisioning() {
           </span>
           <span className="min-w-0 flex-[1_1_240px] text-heading">
             {waiting.length === 1 ? 'A device is' : `${plural(waiting.length, 'device')} are`} waiting to join.
-            <span className="text-muted-foreground"> {count.format(enrolled)} in so far.</span>
+            {enrolled === null ? null : <span className="text-muted-foreground"> {count.format(enrolled)} in so far.</span>}
           </span>
           <Button asChild size="sm" variant="secondary">
             <Link to={`${paths.devices(slug)}?status=pending`} className="no-underline">

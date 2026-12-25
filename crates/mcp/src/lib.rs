@@ -227,7 +227,7 @@ pub struct OneProjectParam {
 pub struct DevicesParam {
     /// The project's slug.
     pub project: String,
-    /// Part of the name, hardware id, type or a label (e.g. the site).
+    /// Part of the name, hardware id, type, firmware version or a label (e.g. the site).
     pub search: Option<String>,
     /// `online`, `offline`, `pending` (waiting for approval) or `revoked`.
     pub state: Option<String>,
@@ -235,8 +235,68 @@ pub struct DevicesParam {
     pub org: Option<String>,
     /// Only devices running this firmware version.
     pub firmware: Option<String>,
+    /// Only devices of this type, as `by_type` names them.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
     /// How many to list (default 50, at most 500). The counts cover every match.
     pub limit: Option<u32>,
+    /// The `next` of the answer before, for the devices after those. Keep the rest the same.
+    pub cursor: Option<String>,
+}
+
+/// What `list_devices` reads: the counts of every match, then a page of them.
+fn devices_paths(p: DevicesParam) -> Result<[String; 2], String> {
+    let (status, online) = match p.state.as_deref().map(str::to_ascii_lowercase).as_deref() {
+        None | Some("") => (None, None),
+        Some("online") => (None, Some("true".to_owned())),
+        Some("offline") => (None, Some("false".to_owned())),
+        Some(s @ ("pending" | "revoked")) => (Some(s.to_owned()), None),
+        Some(s) => {
+            return Err(format!(
+                "state is online, offline, pending or revoked, not {s}"
+            ));
+        }
+    };
+    let filters = [
+        ("status", status),
+        ("online", online),
+        ("search", p.search),
+        ("org", p.org),
+        ("firmware", p.firmware),
+        ("kind", p.kind),
+    ];
+    let page = [
+        (
+            "limit",
+            Some(p.limit.unwrap_or(50).clamp(1, 500).to_string()),
+        ),
+        ("cursor", p.cursor),
+    ];
+    let project = enc(&p.project);
+    Ok([
+        format!("/v1/projects/{project}/fleet/counts{}", qs(&filters)),
+        format!(
+            "/v1/projects/{project}/devices{}",
+            qs(&[&filters[..], &page[..]].concat())
+        ),
+    ])
+}
+
+/// The answers to [`devices_paths`] as one.
+fn devices_answer(read: &[Reply], max: usize) -> Answer {
+    if let Some(failed) = read.iter().find(|r| !r.status.is_success()) {
+        return failed.answer(max);
+    }
+    let [counts, page] = read else {
+        unreachable!("devices_paths has two")
+    };
+    counts.read(max, |counts| {
+        page.read(max, |page| {
+            let fleet = answer::fleet(counts, page);
+            answer::cut(serde_json::to_string(&fleet).unwrap_or_default(), max)
+        })
+        .text
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1037,7 +1097,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "A project's devices: how many match, by state and by firmware version, and the first of them (hardware id, name, type, state, firmware, organization, labels, last seen).",
+        description = "A project's devices: how many match, by state, type, firmware version and organization, and a page of them (hardware id, name, type, state, firmware, organization, labels, last seen), with `next` for the page after.",
         annotations(title = "List devices", read_only_hint = true, open_world_hint = false)
     )]
     async fn list_devices(
@@ -1045,32 +1105,15 @@ impl FloorMcp {
         Extension(parts): Extension<http::request::Parts>,
         Parameters(p): Parameters<DevicesParam>,
     ) -> Result<CallToolResult, ErrorData> {
-        if let Some(state) = p.state.as_deref()
-            && !["online", "offline", "pending", "revoked"]
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(state))
-        {
-            return Err(ErrorData::invalid_params(
-                format!("state is online, offline, pending or revoked, not {state}"),
-                None,
-            ));
+        let paths = devices_paths(p).map_err(|e| ErrorData::invalid_params(e, None))?;
+        let mut read = Vec::new();
+        for path in paths {
+            read.push(
+                self.send("list_devices", &parts, Method::GET, &path, None)
+                    .await?,
+            );
         }
-        let path = format!("/v1/projects/{}/devices", enc(&p.project));
-        let filter = answer::DeviceFilter {
-            search: p.search,
-            state: p.state,
-            org: p.org,
-            firmware: p.firmware,
-            limit: p.limit.unwrap_or(50).clamp(1, 500) as usize,
-        };
-        let reply = self
-            .send("list_devices", &parts, Method::GET, &path, None)
-            .await?;
-        Ok(result(reply.read(MAX_ANSWER, |devices| {
-            let fleet = answer::fleet(devices, &filter);
-            let json = serde_json::to_string(&fleet).unwrap_or_default();
-            answer::cut(json, MAX_ANSWER)
-        })))
+        Ok(result(devices_answer(&read, MAX_ANSWER)))
     }
 
     #[tool(

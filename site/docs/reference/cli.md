@@ -187,7 +187,8 @@ with another audience than Floor's URL. See [Deploy](/docs/ship/deploy) and
 | `floor realtime access <project>` | Who may listen: devices, and each channel. |
 | `floor realtime declare <project> <channel> [--can <permission>] [--role <role>]… [--org]` | Declare an app channel, for a backend that isn't on the framework (that one declares its own in `channels.rs`). |
 | `floor realtime undeclare <project> <channel>` | Take one back. |
-| `floor devices list [<project>] [--status <status>]` | Devices: gateways, controllers, edge boxes. |
+| `floor devices list [<project>] [--status <status>]` | Devices: gateways, controllers, edge boxes. `--status` is `pending`, `active` or `revoked`. |
+| `floor devices list … [--online \| --offline] [--search <text>] [--org <slug>] [--type <type>] [--firmware <version>] [--limit <n>]` | Only the devices that match all of these, at most `--limit` of them ([Find devices in a large fleet](/docs/services/devices-and-mqtt#find-devices-in-a-large-fleet)). From version 0.7.1. |
 | `floor devices show <device>` | One device, by id or `project/HARDWARE-ID`. |
 | `floor devices config <device> [--set key=value]… [--remove key]…` | Show the desired and reported config, or change desired settings. |
 | `floor devices command <device> <name> [--args <json>] [--timeout <seconds>] [--no-wait]` | Send a command and wait for the device's answer. |

@@ -11,8 +11,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use clap::Subcommand;
 use floor::api::{
     ClaimCode, Command, CommandStatus, CreateClaimCodes, CreatedClaimCodes, Device, DeviceClaim,
-    DeviceClaimResponse, DeviceConfig, DeviceStatus, DeviceToken, DeviceTokenRequest, PatchConfig,
-    SendCommand,
+    DeviceClaimResponse, DeviceConfig, DevicePage, DeviceStatus, DeviceToken, DeviceTokenRequest,
+    PatchConfig, SendCommand,
 };
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
@@ -29,9 +29,8 @@ pub enum DevicesCmd {
     List {
         #[command(flatten)]
         project: OfProject,
-        /// pending, active or revoked.
-        #[arg(long)]
-        status: Option<String>,
+        #[command(flatten)]
+        filter: DeviceFilter,
     },
     /// Show a device (ID or project/HARDWARE-ID).
     Show { device: String },
@@ -116,6 +115,145 @@ pub enum DevicesCmd {
         #[arg(long)]
         firmware: Option<String>,
     },
+}
+
+/// Which devices `floor devices list` shows.
+#[derive(clap::Args, Default)]
+pub struct DeviceFilter {
+    /// pending, active or revoked.
+    #[arg(long)]
+    status: Option<String>,
+    /// Only approved devices that are connected now.
+    #[arg(long, conflicts_with = "offline")]
+    online: bool,
+    /// Only approved devices that aren't connected.
+    #[arg(long)]
+    offline: bool,
+    /// Part of the hardware id, name, type, firmware version or a label, such as the site.
+    #[arg(long)]
+    search: Option<String>,
+    /// Only one organization's devices, by its slug or id.
+    #[arg(long)]
+    org: Option<String>,
+    /// Only devices of this type.
+    #[arg(long = "type")]
+    kind: Option<String>,
+    /// Only devices running this firmware version.
+    #[arg(long)]
+    firmware: Option<String>,
+    /// Stop after this many; without it, every match.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    limit: Option<u32>,
+}
+
+/// The most devices Floor gives at a time.
+const PAGE: usize = 500;
+
+impl DeviceFilter {
+    /// The filters as a query string's pairs.
+    fn pairs(&self) -> Vec<(&'static str, &str)> {
+        let online = match (self.online, self.offline) {
+            (true, _) => Some("true"),
+            (_, true) => Some("false"),
+            _ => None,
+        };
+        [
+            ("status", self.status.as_deref()),
+            ("online", online),
+            ("search", self.search.as_deref()),
+            ("org", self.org.as_deref()),
+            ("kind", self.kind.as_deref()),
+            ("firmware", self.firmware.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|v| (name, v)))
+        .collect()
+    }
+}
+
+/// A page of devices, or the whole list, which a floord from before pages answers.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Listed {
+    Page(DevicePage),
+    All(Vec<Device>),
+}
+
+/// The devices at `path` that `filter` keeps, `most` at most, read page by page. With `may_miss`,
+/// None where this token may not look or the project hasn't got the organization.
+async fn read_list(
+    client: &Client,
+    path: &str,
+    filter: &DeviceFilter,
+    most: usize,
+    may_miss: bool,
+) -> anyhow::Result<Option<Vec<Device>>> {
+    let base = reqwest::Url::parse("http://floor").expect("a URL");
+    let mut all = Vec::new();
+    let mut cursor: Option<String> = None;
+    while all.len() < most {
+        let mut query = filter.pairs();
+        let limit = (most - all.len()).min(PAGE).to_string();
+        query.push(("limit", &limit));
+        if let Some(c) = &cursor {
+            query.push(("cursor", c));
+        }
+        let mut url = base.join(path)?;
+        url.query_pairs_mut().extend_pairs(query);
+        let at = format!("{}?{}", url.path(), url.query().unwrap_or_default());
+        let listed = if may_miss {
+            match client.wide(&at).await? {
+                Some(listed) => listed,
+                None => return Ok(None),
+            }
+        } else {
+            client.get(&at).await?
+        };
+        match listed {
+            Listed::Page(page) => {
+                all.extend(page.devices);
+                cursor = page.next;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            Listed::All(list) => {
+                // It took no notice of a filter it doesn't know: the list would be wrong.
+                if filter.pairs().iter().any(|(name, _)| *name != "status") {
+                    bail!(
+                        "this Floor is older than these filters: only --status works until it's updated"
+                    );
+                }
+                all = list;
+                all.truncate(most);
+                break;
+            }
+        }
+    }
+    Ok(Some(all))
+}
+
+/// The devices of `project`; without one, of every project this token reaches.
+async fn list_devices(
+    client: &Client,
+    project: Option<&str>,
+    filter: &DeviceFilter,
+) -> anyhow::Result<Vec<Device>> {
+    let most = filter.limit.map_or(usize::MAX, |l| l as usize);
+    let of = |slug: &str| format!("/v1/projects/{slug}/devices");
+    if let Some(slug) = project {
+        let theirs = read_list(client, &of(slug), filter, most, false).await?;
+        return Ok(theirs.unwrap_or_default());
+    }
+    if let Some(all) = read_list(client, "/v1/admin/devices", filter, most, true).await? {
+        return Ok(all);
+    }
+    let mut all = Vec::new();
+    for p in client.list_projects().await? {
+        let theirs = read_list(client, &of(&p.slug), filter, most - all.len(), true).await?;
+        all.extend(theirs.unwrap_or_default());
+    }
+    Ok(all)
 }
 
 #[derive(Subcommand)]
@@ -250,14 +388,8 @@ pub async fn devices(
     json: bool,
 ) -> anyhow::Result<()> {
     match cmd {
-        DevicesCmd::List { project, status } => {
-            let of = match &status {
-                Some(s) => format!("devices?status={s}"),
-                None => "devices".into(),
-            };
-            let list: Vec<Device> = client
-                .rows(project.slug(), &format!("/v1/admin/{of}"), &of)
-                .await?;
+        DevicesCmd::List { project, filter } => {
+            let list = list_devices(client, project.slug(), &filter).await?;
             if json {
                 return print_json(&list);
             }

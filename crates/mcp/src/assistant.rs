@@ -67,8 +67,8 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
-    AuditParam, DeploymentParam, DeploymentsParam, FunctionsParam, LogsParam, MetricsParam,
-    ProjectParam, ReadDocParam, SearchDocsParam, enc, forward, qs,
+    AuditParam, DeploymentParam, DeploymentsParam, DevicesParam, FunctionsParam, LogsParam,
+    MetricsParam, ProjectParam, ReadDocParam, SearchDocsParam, enc, forward, qs,
 };
 
 /// The user agent of the assistant's calls: the audit log's client.
@@ -663,6 +663,11 @@ fn tools(customer: bool, ui: &[UiTool]) -> Vec<ToolDefinition> {
             schema::<FunctionsParam>(),
         ),
         (
+            "list_devices",
+            "A project's devices: how many match, by state, type, firmware version and organization, and a page of them (hardware id, name, type, state, firmware, organization, labels, last seen), with `next` for the page after.",
+            schema::<DevicesParam>(),
+        ),
+        (
             "search_logs",
             "Search the server's logs: floord's, the daemons' and the apps'.",
             schema::<LogsParam>(),
@@ -699,7 +704,7 @@ fn tools(customer: bool, ui: &[UiTool]) -> Vec<ToolDefinition> {
         ),
         (
             "read_api",
-            "Read any Floor API endpoint under /v1 (GET only), e.g. a project's devices, keys or users.",
+            "Read any Floor API endpoint under /v1 (GET only), e.g. one device, a project's keys or users.",
             schema::<ReadParam>(),
         ),
         (
@@ -791,6 +796,14 @@ pub fn label(name: &str, a: &Map<String, Value>) -> String {
         ),
         "list_roles" => format!("Looked at {}'s roles", project.unwrap_or("?")),
         "get_functions" => format!("Looked at {}'s functions", project.unwrap_or("?")),
+        "list_devices" => match str_arg(a, "search") {
+            Some(q) => format!(
+                "Searched {}'s devices for “{}”",
+                project.unwrap_or("?"),
+                short(q, 50)
+            ),
+            None => format!("Looked at {}'s devices", project.unwrap_or("?")),
+        },
         "search_logs" => {
             let minutes = a.get("minutes").and_then(Value::as_u64).unwrap_or(60);
             let when = if minutes.is_multiple_of(60) && minutes >= 120 {
@@ -894,7 +907,8 @@ fn act_label(a: &Map<String, Value>) -> String {
 enum Read {
     Get(String),
     Functions(FunctionsParam),
-    Roles(ProjectParam),
+    /// Several paths, whose answers are written as one.
+    Together(Vec<String>, fn(&[crate::Reply], usize) -> crate::Answer),
     Answer(String, bool),
 }
 
@@ -922,7 +936,15 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
                 ),
             });
         }
-        "list_roles" => return Ok(Read::Roles(args(a)?)),
+        "list_roles" => {
+            let p: ProjectParam = args(a)?;
+            let paths = crate::roles_paths(&p.project).to_vec();
+            return Ok(Read::Together(paths, crate::roles_answer));
+        }
+        "list_devices" => {
+            let paths = crate::devices_paths(args(a)?)?.to_vec();
+            return Ok(Read::Together(paths, crate::devices_answer));
+        }
         "get_functions" => return Ok(Read::Functions(args(a)?)),
         "whoami" => "/v1/auth/me".into(),
         "list_projects" => "/v1/projects".into(),
@@ -1713,10 +1735,10 @@ impl Assistant {
                             Err(e) => (e, false),
                         }
                     }
-                    Ok(Read::Roles(p)) => {
+                    Ok(Read::Together(paths, write)) => {
                         let mut read = Vec::new();
                         let mut failed = None;
-                        for path in crate::roles_paths(&p.project) {
+                        for path in paths {
                             match crate::send(
                                 &self.api,
                                 headers,
@@ -1738,7 +1760,7 @@ impl Assistant {
                         match failed {
                             Some(e) => (e, false),
                             None => {
-                                let a = crate::roles_answer(&read, MAX_RESULT);
+                                let a = write(&read, MAX_RESULT);
                                 (a.text, a.ok)
                             }
                         }

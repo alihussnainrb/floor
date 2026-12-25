@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use floor::api::{
     Alert, AlertSeverity, AlertState, AlertsOverview, ConnectOutput, ConnectShell, Device,
-    DeviceStatus, LogLine, SqlResult, SqlTable,
+    DevicePage, DeviceStatus, FleetCount, FleetCounts, LogLine, SqlResult, SqlTable,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -391,19 +391,6 @@ fn seconds(t: OffsetDateTime) -> String {
         .unwrap_or_default()
 }
 
-/// Which of a project's devices to list; everything left out matches any.
-#[derive(Debug, Default)]
-pub struct DeviceFilter {
-    /// Part of the name, hardware id, type or a label's value.
-    pub search: Option<String>,
-    /// `online`, `offline`, `pending` or `revoked`.
-    pub state: Option<String>,
-    /// An organization's slug or id.
-    pub org: Option<String>,
-    pub firmware: Option<String>,
-    pub limit: usize,
-}
-
 /// A device's state in one word: an approved device is `online` or `offline`.
 fn state(d: &Device) -> &'static str {
     match d.status {
@@ -414,37 +401,20 @@ fn state(d: &Device) -> &'static str {
     }
 }
 
-impl DeviceFilter {
-    fn keeps(&self, d: &Device) -> bool {
-        let same = |want: &Option<String>, has: &[Option<&str>]| {
-            want.as_deref()
-                .is_none_or(|w| has.iter().flatten().any(|h| h.eq_ignore_ascii_case(w)))
-        };
-        let org_id = d.org_id.map(|id| id.to_string());
-        same(&self.state, &[Some(state(d))])
-            && same(&self.org, &[d.org.as_deref(), org_id.as_deref()])
-            && same(&self.firmware, &[d.firmware_version.as_deref()])
-            && self.search.as_deref().is_none_or(|s| {
-                let s = s.to_lowercase();
-                [&d.name, &d.hardware_id, &d.kind]
-                    .into_iter()
-                    .map(String::as_str)
-                    .chain(d.labels.values().filter_map(Value::as_str))
-                    .any(|text| text.to_lowercase().contains(&s))
-            })
-    }
-}
-
-/// The matching devices: how many there are, by state and by firmware version, and the first
-/// `limit` of them, a few words each.
+/// The matching devices: how many there are, by state, type, firmware version and organization,
+/// and a page of them, a few words each.
 #[derive(Debug, Serialize)]
 pub struct Fleet {
-    matching: usize,
-    by_state: BTreeMap<&'static str, usize>,
-    by_firmware: BTreeMap<String, usize>,
+    matching: i64,
+    by_state: BTreeMap<&'static str, i64>,
+    by_type: BTreeMap<String, i64>,
+    by_firmware: BTreeMap<String, i64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    by_org: BTreeMap<String, i64>,
     devices: Vec<FleetDevice>,
+    /// The next page's `cursor`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    more: Option<String>,
+    next: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -463,34 +433,29 @@ struct FleetDevice {
     last_seen: Option<String>,
 }
 
-pub fn fleet(devices: Vec<Device>, f: &DeviceFilter) -> Fleet {
-    let devices: Vec<Device> = devices.into_iter().filter(|d| f.keeps(d)).collect();
-    let mut by_state = BTreeMap::new();
-    let mut by_firmware = BTreeMap::new();
-    for d in &devices {
-        *by_state.entry(state(d)).or_default() += 1;
-        let version = d.firmware_version.as_deref().unwrap_or("unknown");
-        *by_firmware.entry(version.to_owned()).or_default() += 1;
-    }
-    let matching = devices.len();
+pub fn fleet(counts: FleetCounts, page: DevicePage) -> Fleet {
+    let by = |groups: Vec<FleetCount>| groups.into_iter().map(|g| (g.name, g.devices)).collect();
     Fleet {
-        matching,
-        by_state,
-        by_firmware,
-        more: (matching > f.limit).then(|| {
-            format!(
-                "the first {} of {matching}: filter, or raise the limit",
-                f.limit
-            )
-        }),
-        devices: devices
+        matching: counts.total,
+        by_state: [
+            ("online", counts.online),
+            ("offline", counts.offline),
+            ("pending", counts.pending),
+            ("revoked", counts.revoked),
+        ]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .collect(),
+        by_type: by(counts.kinds),
+        by_firmware: by(counts.firmware),
+        by_org: by(counts.orgs),
+        next: page.next,
+        devices: page
+            .devices
             .into_iter()
-            .take(f.limit)
             .map(|d| FleetDevice {
                 state: state(&d),
-                last_seen: d
-                    .last_seen_at
-                    .and_then(|t| t.replace_nanosecond(0).unwrap_or(t).format(&Rfc3339).ok()),
+                last_seen: d.last_seen_at.map(seconds),
                 hardware_id: d.hardware_id,
                 name: d.name,
                 kind: d.kind,
@@ -681,51 +646,39 @@ mod tests {
     }
 
     #[test]
-    fn a_fleet_is_counted_filtered_and_short() {
-        let all = || -> Vec<Device> {
-            (0..10)
-                .map(|n| {
-                    device(
-                        n,
-                        n < 7,
-                        if n == 3 { "1.4.1" } else { "1.4.2" },
-                        if n < 5 { "metro" } else { "coldline" },
-                    )
-                })
-                .collect()
+    fn a_fleet_is_counted_and_short() {
+        let group = |name: &str, devices| FleetCount {
+            name: name.into(),
+            devices,
         };
-        let f = |f: DeviceFilter| serde_json::to_value(fleet(all(), &f)).unwrap();
-
-        let v = f(DeviceFilter {
-            limit: 2,
-            ..Default::default()
-        });
+        let counts = FleetCounts {
+            total: 10,
+            online: 7,
+            offline: 2,
+            pending: 1,
+            revoked: 0,
+            kinds: vec![group("ESP32 gateway", 10)],
+            firmware: vec![group("1.4.2", 9), group("1.4.1", 1)],
+            orgs: vec![],
+        };
+        let page = DevicePage {
+            devices: vec![
+                device(8, false, "1.4.2", "metro"),
+                device(9, false, "1.4.1", "metro"),
+            ],
+            next: Some("abc".into()),
+        };
+        let v = serde_json::to_value(fleet(counts, page)).unwrap();
         assert_eq!(v["matching"], 10);
         assert_eq!(
             v["by_state"],
             json!({ "online": 7, "offline": 2, "pending": 1 })
         );
         assert_eq!(v["by_firmware"], json!({ "1.4.1": 1, "1.4.2": 9 }));
-        assert_eq!(v["devices"].as_array().unwrap().len(), 2);
-        assert_eq!(v["more"], "the first 2 of 10: filter, or raise the limit");
+        assert!(v.get("by_org").is_none());
+        assert_eq!(v["next"], "abc");
+        assert_eq!(v["devices"][0]["state"], "offline");
         assert_eq!(v["devices"][0]["last_seen"], "2026-12-22T07:00:00Z");
-
-        let v = f(DeviceFilter {
-            state: Some("Offline".into()),
-            org: Some("coldline".into()),
-            search: Some("clift".into()),
-            limit: 50,
-            ..Default::default()
-        });
-        assert_eq!(v["matching"], 1);
-        assert_eq!(v["devices"][0]["hardware_id"], "SL-GW-0008");
-        assert!(v.get("more").is_none());
-
-        let v = f(DeviceFilter {
-            firmware: Some("1.4.1".into()),
-            limit: 50,
-            ..Default::default()
-        });
-        assert_eq!(v["devices"][0]["name"], "Gateway 3");
+        assert_eq!(v["devices"][1]["state"], "pending");
     }
 }

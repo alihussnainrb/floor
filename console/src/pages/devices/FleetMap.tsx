@@ -6,7 +6,6 @@ import type * as React from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { useConfirm } from '@/components/Confirm'
-import { site } from '@/components/devices/shared'
 import { secs } from '@/components/devices/typeText'
 import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -52,7 +51,6 @@ import {
 } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useProjectSlug } from '@/lib/scope'
-import { useDevices } from '@/lib/queries'
 import { useTheme } from '@/lib/theme'
 import { cn, formatAgo, formatDuration, listed, plural, secondsSince } from '@/lib/utils'
 
@@ -237,9 +235,6 @@ export function FleetMap() {
   }
   const changeDraft = (d: Draft) => setEditing((e) => (e ? { ...e, draft: d, history: [...e.history, e.draft].slice(-50) } : e))
 
-  // What each one is about: when it was last heard from and where it stands, from the device list.
-  const list = useDevices(true, slug)
-  const known = useMemo(() => new Map((list.data ?? []).map((d) => [d.id, { seen: d.last_seen_at, site: site(d) }])), [list.data])
   const pickMany = (ds: MapDevice[]) => {
     if (ds.length === 1) return pick(ds[0])
     setSelected(null)
@@ -316,7 +311,7 @@ export function FleetMap() {
               onClose={() => changeDraft({ ...editing.draft, closed: true })}
             />
           ) : (
-            <TopBar ready={!!map} devices={devices} needs={needs.length} show={show} onShow={setShow} onPick={pick} known={known} />
+            <TopBar ready={!!map} devices={devices} needs={needs.length} show={show} onShow={setShow} onPick={pick} />
           )}
 
           {!editing && !device && !fence && devices.length ? (
@@ -372,7 +367,6 @@ export function FleetMap() {
               fences={fences}
               selectedFence={selectedFence}
               slug={slug}
-              known={known}
               onPick={pickMany}
               onPickFence={pickFence}
               onDraw={() => startEdit(null)}
@@ -385,7 +379,7 @@ export function FleetMap() {
             <DeviceCard
               slug={slug}
               device={device}
-              seen={known.get(device.id)?.seen ?? null}
+              seen={device.last_seen_at ?? null}
               typeName={typeName.get(device.kind) ?? device.kind}
               fences={fences}
               settings={map?.settings}
@@ -433,21 +427,19 @@ export function FleetMap() {
 }
 
 /** When each device was last heard from, and the site it stands at. */
-type Known = Map<string, { seen: string | null | undefined; site: string | null }>
-
 /** What needs someone: each alerting device, then the quiet ones a site at a time. */
-function needsRows(needs: MapDevice[], known: Known) {
+function needsRows(needs: MapDevice[]) {
   const rows: { key: string; status: 'alerting' | 'offline'; text: string; sub: string; at?: string | null; devices: MapDevice[] }[] = []
   for (const d of needs.filter((x) => x.alerting)) {
-    rows.push({ key: d.id, status: 'alerting', text: d.alerts[0] ?? `${d.name || d.hardware_id} is alerting`, sub: known.get(d.id)?.site ?? d.hardware_id, devices: [d] })
+    rows.push({ key: d.id, status: 'alerting', text: d.alerts[0] ?? `${d.name || d.hardware_id} is alerting`, sub: d.site ?? d.hardware_id, devices: [d] })
   }
   const quiet = new Map<string, MapDevice[]>()
   for (const d of needs.filter((x) => !x.alerting)) {
-    const at = known.get(d.id)?.site ?? ''
+    const at = d.site ?? ''
     quiet.set(at, [...(quiet.get(at) ?? []), d])
   }
   for (const [where, ds] of [...quiet].sort((a, b) => b[1].length - a[1].length)) {
-    const seen = ds.map((d) => known.get(d.id)?.seen).filter((x): x is string => !!x).sort().at(-1)
+    const seen = ds.map((d) => d.last_seen_at).filter((x): x is string => !!x).sort().at(-1)
     const names = ds.map((d) => d.name || d.hardware_id)
     rows.push({
       key: `quiet ${where}`,
@@ -489,14 +481,12 @@ function TopBar({
   show,
   onShow,
   onPick,
-  known,
 }: {
   devices: MapDevice[]
   needs: number
   show: Show
   onShow: (s: Show) => void
   onPick: (d: MapDevice) => void
-  known: Known
   /** False until the devices are here, so the counts don't say none. */
   ready: boolean
 }) {
@@ -504,7 +494,7 @@ function TopBar({
   const [open, setOpen] = useState(false)
   const needle = q.trim().toLowerCase()
   const found = needle
-    ? devices.filter((d) => [d.name, d.hardware_id, known.get(d.id)?.site ?? ''].some((x) => x.toLowerCase().includes(needle))).slice(0, 6)
+    ? devices.filter((d) => [d.name, d.hardware_id, d.site ?? ''].some((x) => x.toLowerCase().includes(needle))).slice(0, 6)
     : []
   // Only a fleet that reports where it is can move.
   const roams = devices.some((d) => d.source === 'reported')
@@ -558,7 +548,7 @@ function TopBar({
               >
                 <Dot colour={DOTS[statusOf(d)]} />
                 <span className="min-w-0 flex-1 truncate text-[13.5px] text-heading">{d.name || d.hardware_id}</span>
-                <span className="max-w-[45%] shrink-0 truncate text-[12.5px] text-muted-foreground">{known.get(d.id)?.site}</span>
+                <span className="max-w-[45%] shrink-0 truncate text-[12.5px] text-muted-foreground">{d.site}</span>
               </button>
             ))
           ) : (
@@ -698,7 +688,6 @@ function FloatingCard({
   tab,
   onTab,
   needs,
-  known,
   fences,
   selectedFence,
   slug,
@@ -711,7 +700,6 @@ function FloatingCard({
   tab: 'needs' | 'fences'
   onTab: (t: 'needs' | 'fences') => void
   needs: MapDevice[]
-  known: Known
   fences: Geofence[]
   selectedFence: string | null
   slug: string
@@ -740,7 +728,7 @@ function FloatingCard({
       <TabsContent value="needs">
         <ScrollArea className={LIST_HEIGHT}>
           {needs.length ? (
-            needsRows(needs, known).map((n) => (
+            needsRows(needs).map((n) => (
               <button
                 key={n.key}
                 type="button"

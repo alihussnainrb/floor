@@ -14,7 +14,7 @@ import { SearchInput } from '@/components/ui/search-input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { type Project } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useAlerts, useDeployments, useDevices, useMe, useOrgs, useProjects, useSuperAdmin } from '@/lib/queries'
+import { useAlerts, useDeployments, useFleetCounts, useMe, useOrgs, useProjects, useSuperAdmin } from '@/lib/queries'
 import { cn, formatWhen, initials, plural } from '@/lib/utils'
 
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))] gap-3'
@@ -43,13 +43,11 @@ function Strip({ online, waiting, offline }: { online: number; waiting: number; 
 
 /** One project as a card: its fleet, its last deploy, and what needs someone. */
 function ProjectCard({ p, environments }: { p: Project; environments: Project[] }) {
-  const devices = useDevices(true, p.slug)
+  const devices = useFleetCounts(p.slug)
   const deploys = useDeployments(true, p.slug)
   const alerts = useAlerts(true, p.slug)
-  const mine = (devices.data ?? []).filter((d) => d.project === p.slug && d.status !== 'revoked')
-  const online = mine.filter((d) => d.status === 'active' && d.online).length
-  const waiting = mine.filter((d) => d.status === 'pending').length
-  const offline = mine.filter((d) => d.status === 'active' && !d.online).length
+  const { online = 0, pending: waiting = 0, offline = 0 } = devices.data ?? {}
+  const total = online + waiting + offline
   const firing = (alerts.data?.active ?? []).filter((a) => a.state === 'firing' && a.labels.project === p.slug)
   const last = (deploys.data ?? []).find((d) => d.project === p.slug && d.environment === 'production')
   const need = waiting
@@ -78,10 +76,10 @@ function ProjectCard({ p, environments }: { p: Project; environments: Project[] 
       </div>
       <div className="flex flex-col gap-2">
         <span className="flex h-[27px] items-baseline gap-1.5 text-faint tabular-nums">
-          {mine.length ? (
+          {total ? (
             <>
               <span className="text-[18px] font-semibold tracking-[-0.02em] text-ink">{online.toLocaleString()}</span>
-              of {plural(mine.length, 'device')} online
+              of {plural(total, 'device')} online
             </>
           ) : devices.isPending ? (
             <Skeleton className="my-auto h-4 w-32" />
