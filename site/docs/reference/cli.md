@@ -175,7 +175,7 @@ with another audience than Floor's URL. See [Deploy](/docs/ship/deploy) and
 | `floor cron set <project> <name> --schedule <cron> --queue <queue> [--payload <json>] [--timezone <tz>]` | Create or replace a schedule that enqueues a job each time it fires. |
 | `floor cron pause \| resume \| run \| delete <project> <name>` | Pause, resume, run now, or delete a schedule. |
 | `floor ingest list \| set \| test \| delete` | Rules that turn device messages into rows in a project's database. |
-| `floor backups status \| now` | Backups of the Postgres server, WAL archiving and restore drills. |
+| `floor backups status \| now` | Backups of the Postgres server, whether they are off the server, WAL archiving and restore drills. On the server itself, `sudo floor-backups` moves them to S3 and tries a restore: [Self-host Floor](/docs/ship/self-host#5-keep-backups-off-the-server). |
 
 ## Realtime and devices
 

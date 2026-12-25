@@ -49,7 +49,7 @@ const MAX_ANSWER: usize = 100_000;
 const MAX_PROJECTS: usize = 20;
 
 /// Tools about all of Floor, offered only to its super users: the API refuses everyone else.
-const FLOOR_WIDE: [&str; 2] = ["query_metrics", "audit_log"];
+const FLOOR_WIDE: [&str; 3] = ["query_metrics", "audit_log", "backup_status"];
 
 const INSTRUCTIONS: &str = "Floor is a platform for connected products: projects (one per product) with their \
 databases, caches, queues, deployments, functions, devices, cameras, releases and messages. \
@@ -1047,6 +1047,17 @@ impl FloorMcp {
             ])
         );
         self.get("audit_log", &parts, &path).await
+    }
+
+    #[tool(
+        description = "Floor's own backups: where they are kept and whether that is off the server, the newest ones, how far back a restore can go, whether the change log (WAL) arrives, and the last restore drills.",
+        annotations(title = "Backups", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn backup_status(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.get("backup_status", &parts, "/v1/admin/backups").await
     }
 
     #[tool(

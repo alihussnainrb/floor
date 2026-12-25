@@ -40,8 +40,8 @@ agents can work with Floor: read deployments, functions, logs, alerts, devices, 
 - **`project` can be left out** of `alerts`, `queues`, `list_releases`, `list_deployments` and
   `search_logs`: a customer then gets each of their projects in turn (up to 20), a super user
   all of Floor's.
-- **`query_metrics` and `audit_log` are for super users**, whose API they read. Nobody else is
-  offered them.
+- **`query_metrics`, `audit_log` and `backup_status` are for super users**, whose API they read.
+  Nobody else is offered them.
 - **Answers are short.** JSON comes without spacing, and one over 100 kB is cut: a list between
   items, with how many there were.
 - **Two tools for the rest:** `list_api` finds an endpoint (`crates/mcp/src/api.txt`, which a test

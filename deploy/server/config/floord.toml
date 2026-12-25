@@ -19,8 +19,9 @@ postgres_host = "127.0.0.1:5432"
 valkey_host = "127.0.0.1:6379"
 # valkey_url: FLOORD_DATA__VALKEY_URL
 
+# What the console says about where backups are; `floor-backups s3` moves them and changes this.
 [data.backups]
-repository = "This server (/var/lib/pgbackrest), until R2"
+repository = "This server (/var/lib/pgbackrest)"
 
 # Blob storage: install.sh runs Garage on this server, adds [data.blob] for it at the end of
 # this file, and writes its keys to floord.env.

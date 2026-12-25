@@ -264,6 +264,7 @@ fn floors() -> Router {
         .route("/queues", all("queues"))
         .route("/releases", all("releases"))
         .route("/deployments", all("deployments"))
+        .route("/backups", all("backups"))
 }
 
 fn app(db: PgPool) -> Router {
@@ -475,7 +476,7 @@ async fn a_customer_reads_all_their_projects_or_one(db: PgPool) {
     assert!(
         !tools
             .iter()
-            .any(|t| t == "query_metrics" || t == "audit_log")
+            .any(|t| t == "query_metrics" || t == "audit_log" || t == "backup_status")
     );
 
     // Without a project, each of theirs in turn, and never someone else's.
@@ -578,6 +579,7 @@ async fn whoever_runs_floor_sees_all_of_it(db: PgPool) {
     let tools = c.tools().await;
     assert!(tools.iter().any(|t| t == "query_metrics"));
     assert!(tools.iter().any(|t| t == "audit_log"));
+    assert!(tools.iter().any(|t| t == "backup_status"));
     // The docs' page lists every tool.
     let page = include_str!("../../../site/docs/build/mcp.md");
     let missing: Vec<_> = tools

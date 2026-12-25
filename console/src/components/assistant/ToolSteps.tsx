@@ -1,5 +1,6 @@
 import {
   ActivityIcon,
+  ArchiveIcon,
   ArrowRightIcon,
   BellIcon,
   BookOpenIcon,
@@ -40,6 +41,7 @@ const ICONS: Record<string, ReactNode> = {
   project_alerts: <BellIcon />,
   list_releases: <PackageIcon />,
   queues: <PackageIcon />,
+  backup_status: <ArchiveIcon />,
   read_api: <CodeIcon />,
   navigate: <ArrowRightIcon />,
   act: <MousePointerClickIcon />,

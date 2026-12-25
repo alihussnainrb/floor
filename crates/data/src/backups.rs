@@ -37,6 +37,8 @@ struct RunState {
     running: Option<BackupRun>,
     last: Option<BackupRun>,
     stanza_ready: bool,
+    /// Whether the repository is off this server ([`off_server`]).
+    off_server: Option<bool>,
     /// Backups that failed in a row, and when the last one ended: the scheduler waits longer
     /// after each (30 minutes, doubling, at most 6 hours) instead of retrying every check.
     failures: u32,
@@ -133,6 +135,22 @@ async fn pgbackrest(s: &DataState, args: &'static str) -> Result<(i32, String)> 
         })
         .unwrap_or(-1);
     Ok((code, lines.join("\n")))
+}
+
+/// Whether the repository is off this server, from the options pgBackRest logs as a command
+/// begins: `--repo1-type=s3` and the like. On this machine's own disk it names no type (or
+/// `posix`), and `None` is output without that line.
+fn off_server(output: &str) -> Option<bool> {
+    let begun = output.lines().find(|l| l.contains("command begin"))?;
+    let mut options = begun.split_whitespace();
+    Some(options.any(|o| {
+        o.strip_prefix("--repo")
+            .and_then(|o| o.split_once("-type="))
+            .is_some_and(|(n, kind)| {
+                n.bytes().all(|b| b.is_ascii_digit()) && !matches!(kind, "posix" | "cifs")
+            })
+            || o.starts_with("--repo1-host=")
+    }))
 }
 
 /// The most useful line of a failed run: its ERROR line, else its last line.
@@ -275,6 +293,7 @@ pub async fn status(s: &DataState) -> Result<BackupStatus> {
         return Ok(BackupStatus {
             configured: false,
             repository: String::new(),
+            off_server: None,
             ok: false,
             error: None,
             backups: vec![],
@@ -286,9 +305,9 @@ pub async fn status(s: &DataState) -> Result<BackupStatus> {
             drills,
         });
     };
-    let (running, last_run) = {
+    let (running, last_run, off_server) = {
         let st = b.state.lock().expect("backup state lock");
-        (st.running.clone(), st.last.clone())
+        (st.running.clone(), st.last.clone(), st.off_server)
     };
     let archiving = archiving(s).await.ok();
     let (ok, error, backups) = match info(s).await {
@@ -317,6 +336,7 @@ pub async fn status(s: &DataState) -> Result<BackupStatus> {
     Ok(BackupStatus {
         configured: true,
         repository: b.repository.clone(),
+        off_server,
         ok: ok && archiving.as_ref().is_some_and(|a| a.enabled),
         error,
         restore_from: backups.last().map(|b| b.started_at),
@@ -334,7 +354,10 @@ async fn ensure_stanza(s: &DataState, b: &Backups) -> Result<()> {
     if b.state.lock().expect("backup state lock").stanza_ready {
         return Ok(());
     }
-    let (code, out) = pgbackrest(s, "stanza-create").await?;
+    let (code, out) = pgbackrest(s, "--log-level-console=info stanza-create").await?;
+    if let Some(off) = off_server(&out) {
+        b.state.lock().expect("backup state lock").off_server = Some(off);
+    }
     if code != 0 {
         return Err(Error::Internal(anyhow::anyhow!(
             "pgbackrest stanza-create: {}",
@@ -530,6 +553,20 @@ mod tests {
             next.unix_timestamp() - list[1].finished_at.unix_timestamp(),
             13 * 3600 + 33 * 60 - 41
         );
+        let begun = |options: &str| {
+            off_server(&format!(
+                "2026-12-25 11:40:01.120 P00   INFO: stanza-create command begin 2.50: \
+                 --exec-id=1-a --pg1-path=/x {options} --stanza=floor\nP00 INFO: done"
+            ))
+        };
+        assert_eq!(begun("--repo1-path=/var/lib/pgbackrest"), Some(false));
+        assert_eq!(begun("--repo1-type=posix"), Some(false));
+        assert_eq!(
+            begun("--repo1-cipher-type=aes-256-cbc --repo1-retention-full-type=count"),
+            Some(false)
+        );
+        assert_eq!(begun("--repo1-path=/p --repo1-type=s3"), Some(true));
+        assert_eq!(off_server("P00 ERROR: [037]: no stanza"), None);
         assert_eq!(
             failure("INFO: x\nP00 ERROR: [056]: no primary\nend"),
             "[056]: no primary"
