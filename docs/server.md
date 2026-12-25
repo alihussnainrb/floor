@@ -17,9 +17,26 @@ MemoryCurrent`):
 |---|---|---|
 | floord (API, gateway, MQTT broker, the engine for backends) | `floord.service` | 13–60 MB |
 | Postgres 17 + TimescaleDB + PostGIS + pgvector | Debian package, `postgresql@17-main` | 134 MB |
-| MediaMTX | `mediamtx.service`, pinned binary | 42 MB |
+| MediaMTX | `mediamtx.service`, pinned binary, only while a project has a camera ([media.md](media.md)) | 42 MB, or none |
 | Valkey | Debian package | 5 MB |
 | Garage (the projects' files, S3, one copy) | Podman quadlet `garage.service` | ≤ 256 MB; tens of MB idle (Garage's own figures, not yet measured here) |
+
+**Measured again on 2026-12-25**, in containers with this server's settings for 4 GB of memory, a
+release build and three projects with databases, as each process's fair share (PSS) after a
+restart, idle:
+
+| Part | Memory |
+|---|---|
+| Postgres, with TimescaleDB in each project's database | 115 MB; 88 MB since floord closes the connections it isn't using |
+| floord | 54 MB, of which 14 MB is its data and the rest its program file, which Linux can drop |
+| MediaMTX | 33 MB while a project has a camera, else none |
+| Garage | 15 MB |
+| Valkey | 12 MB |
+
+What moves Postgres: each open connection is about 5 MB, `shared_buffers` costs memory even
+empty (128 MB of them instead of 512 MB saves about 20 MB idle), and TimescaleDB adds about 3 MB
+for each project's database that has it. floord's pool keeps two idle connections and closes the
+rest after 15 s (`floor_core::pool`).
 
 **Gone with Docker:**
 - dockerd (148 MB), containerd (80 MB), and a containerd-shim per container (11 MB each);
