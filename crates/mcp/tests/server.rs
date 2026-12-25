@@ -115,7 +115,28 @@ fn others() -> Router {
         )
         .route(
             "/projects/{slug}/devices",
-            get(|| async { Json((0..1000).map(device).collect::<Vec<_>>()) }),
+            get(|RawQuery(q): RawQuery| async move {
+                // The filters are Floor's own work (crates/devices/tests/list.rs): what it was
+                // asked comes back as the next cursor.
+                match q.as_deref() {
+                    None => Json(json!((0..1000).map(device).collect::<Vec<_>>())),
+                    Some(q) => {
+                        let page: Vec<Value> = (0..50).map(device).collect();
+                        Json(json!({ "devices": page, "next": q }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/projects/{slug}/fleet/counts",
+            get(|| async {
+                Json(json!({
+                    "total": 1000, "online": 997, "offline": 3, "pending": 0, "revoked": 0,
+                    "kinds": [{ "name": "ESP32 gateway", "devices": 1000 }],
+                    "firmware": [{ "name": "1.4.2", "devices": 970 }, { "name": "1.4.1", "devices": 30 }],
+                    "orgs": []
+                }))
+            }),
         )
         .route(
             "/projects/{slug}/devices/{hw}",
@@ -243,6 +264,7 @@ fn floors() -> Router {
         .route("/queues", all("queues"))
         .route("/releases", all("releases"))
         .route("/deployments", all("deployments"))
+        .route("/backups", all("backups"))
 }
 
 fn app(db: PgPool) -> Router {
@@ -454,7 +476,7 @@ async fn a_customer_reads_all_their_projects_or_one(db: PgPool) {
     assert!(
         !tools
             .iter()
-            .any(|t| t == "query_metrics" || t == "audit_log")
+            .any(|t| t == "query_metrics" || t == "audit_log" || t == "backup_status")
     );
 
     // Without a project, each of theirs in turn, and never someone else's.
@@ -520,9 +542,18 @@ async fn a_large_fleet_is_counted_and_listed_briefly(db: PgPool) {
     assert_eq!(v["by_firmware"], json!({ "1.4.1": 30, "1.4.2": 970 }));
     assert_eq!(v["devices"].as_array().unwrap().len(), 50);
 
-    let args = json!({ "project": "sl", "state": "offline" });
+    assert_eq!(v["by_type"], json!({ "ESP32 gateway": 1000 }));
+    assert_eq!(v["next"], "limit=50");
+
+    let args = json!({
+        "project": "sl", "state": "Offline", "search": "model town", "type": "ESP32 gateway",
+        "limit": 9000, "cursor": "abc"
+    });
     let v: Value = serde_json::from_str(&c.ok("list_devices", args).await).unwrap();
-    assert_eq!(v["devices"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        v["next"],
+        "online=false&search=model%20town&kind=ESP32%20gateway&limit=500&cursor=abc"
+    );
 
     let args = json!({ "project": "sl", "device": "SL-GW-0007" });
     let v: Value = serde_json::from_str(&c.ok("get_device", args).await).unwrap();
@@ -548,6 +579,7 @@ async fn whoever_runs_floor_sees_all_of_it(db: PgPool) {
     let tools = c.tools().await;
     assert!(tools.iter().any(|t| t == "query_metrics"));
     assert!(tools.iter().any(|t| t == "audit_log"));
+    assert!(tools.iter().any(|t| t == "backup_status"));
     // The docs' page lists every tool.
     let page = include_str!("../../../site/docs/build/mcp.md");
     let missing: Vec<_> = tools

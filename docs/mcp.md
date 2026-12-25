@@ -20,8 +20,9 @@ agents can work with Floor: read deployments, functions, logs, alerts, devices, 
     who sets them and the routes that check them;
   - `get_functions`: the live version, its handlers' counts, the latest failures and instances as
     JSON, then the newest lines the functions printed as text (`lines`, 100 unless it says);
-  - `list_devices` (search, state, organization, firmware; counts by state and firmware cover
-    every match), `get_device` (with its configuration);
+  - `list_devices` (search, state, type, organization, firmware): counts of every match from
+    `fleet/counts`, and a page of the devices with `next` for the one after
+    ([the device list](devices.md#the-device-list)); `get_device` (with its configuration);
   - `search_logs`, one line of text per entry;
   - `alerts`, by rule: a thousand gateways offline are one entry with a count and the first ten;
   - `list_releases`, `queues`;
@@ -39,8 +40,8 @@ agents can work with Floor: read deployments, functions, logs, alerts, devices, 
 - **`project` can be left out** of `alerts`, `queues`, `list_releases`, `list_deployments` and
   `search_logs`: a customer then gets each of their projects in turn (up to 20), a super user
   all of Floor's.
-- **`query_metrics` and `audit_log` are for super users**, whose API they read. Nobody else is
-  offered them.
+- **`query_metrics`, `audit_log` and `backup_status` are for super users**, whose API they read.
+  Nobody else is offered them.
 - **Answers are short.** JSON comes without spacing, and one over 100 kB is cut: a list between
   items, with how many there were.
 - **Two tools for the rest:** `list_api` finds an endpoint (`crates/mcp/src/api.txt`, which a test

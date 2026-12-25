@@ -8,7 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { type Camera, errorMessage } from '@/lib/api'
-import { useCreateCamera, useDevices } from '@/lib/queries'
+import { useDebounced } from '@/lib/debounce'
+import { useCreateCamera, useDevicePage } from '@/lib/queries'
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
 const STREAM = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
@@ -33,7 +34,8 @@ function nextStream(cameras: Camera[], device: string) {
 
 /** Names a camera and the device it's plugged into; the device starts pushing when someone watches. */
 export function AddCameraDialog({ slug, cameras, onClose }: { slug: string; cameras: Camera[]; onClose: () => void }) {
-  const fleet = useDevices(true, slug)
+  const [finding, setFinding] = useState('')
+  const fleet = useDevicePage(slug, { search: useDebounced(finding.trim()), limit: 50 })
   const create = useCreateCamera()
   const [label, setLabel] = useState('')
   const [device, setDevice] = useState('')
@@ -101,7 +103,8 @@ export function AddCameraDialog({ slug, cameras, onClose }: { slug: string; came
               placeholder={fleet.isPending ? 'Loading devices…' : 'Find a device'}
               empty="No device matches."
               invalid={tried && !!deviceError}
-              options={(fleet.data ?? []).map((d) => ({ value: d.hardware_id, label: d.hardware_id, hint: site(d) ?? undefined }))}
+              onSearch={setFinding}
+              options={(fleet.data?.devices ?? []).map((d) => ({ value: d.hardware_id, label: d.hardware_id, hint: site(d) ?? undefined }))}
             />
           </Field>
           <Field

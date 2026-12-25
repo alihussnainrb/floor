@@ -735,11 +735,11 @@ pub struct DataConfig {
     pub backups: Option<BackupsConfig>,
 }
 
-/// pgBackRest itself is configured in the Postgres container (deploy/pgbackrest); floord runs
-/// it, schedules it and reports on it.
+/// pgBackRest itself is configured where Postgres runs (/etc/pgbackrest on a server, through
+/// `floor-backups`; deploy/pgbackrest in development); floord runs it, schedules it and reports on it.
 #[derive(Debug, Deserialize)]
 pub struct BackupsConfig {
-    /// Where the repository is, as shown in the console, e.g. `Cloudflare R2 · floor-backups`.
+    /// Where the repository is, as shown in the console, e.g. `Amazon S3 · floor-backups`.
     pub repository: String,
 }
 

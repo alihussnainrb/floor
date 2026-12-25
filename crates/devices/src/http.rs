@@ -2,6 +2,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Extension, Json, Router};
 use floor::api::{
@@ -16,6 +17,7 @@ use floor_identity::{IdentityState, Principal};
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::list::{self, DeviceQuery};
 use crate::{codes, presence, protocol, provisioning, registry};
 
 /// Every project's devices: super users only (`/v1/admin`).
@@ -42,6 +44,7 @@ pub fn operator_router(state: IdentityState) -> Router {
         // device of another project.
         .route("/projects/{slug}/devices", get(project_devices))
         .route("/projects/{slug}/fleet/online", get(fleet_online))
+        .route("/projects/{slug}/fleet/counts", get(fleet_counts))
         .route(
             "/projects/{slug}/devices/{hw}",
             get(project_get)
@@ -55,6 +58,10 @@ pub fn operator_router(state: IdentityState) -> Router {
         .route(
             "/projects/{slug}/devices/{hw}/connection",
             get(project_connection),
+        )
+        .route(
+            "/projects/{slug}/devices/{hw}/neighbors",
+            get(project_neighbors),
         )
         .route("/projects/{slug}/devices/{hw}/revoke", post(project_revoke))
         .route("/projects/{slug}/devices/{hw}/admit", post(project_admit))
@@ -93,19 +100,20 @@ pub fn device_router(state: IdentityState) -> Router {
         .with_state(state)
 }
 
-#[derive(Debug, Deserialize)]
-struct ListParams {
-    project: Option<String>,
-    status: Option<String>,
+/// With `limit` or `cursor`, a page and where the next one starts. Without, every device as a
+/// plain list: what this answered before there were pages, for the CLIs and apps from then.
+async fn answer(s: &IdentityState, q: &DeviceQuery) -> Result<Response> {
+    if q.paged() {
+        return Ok(Json(list::page(&s.db, q).await?).into_response());
+    }
+    Ok(Json(list::all(&s.db, q).await?).into_response())
 }
 
 async fn list_devices(
     State(s): State<IdentityState>,
-    Query(q): Query<ListParams>,
-) -> Result<Json<Vec<Device>>> {
-    Ok(Json(
-        registry::list(&s.db, q.project.as_deref(), q.status.as_deref()).await?,
-    ))
+    Query(q): Query<DeviceQuery>,
+) -> Result<Response> {
+    answer(&s, &q).await
 }
 
 async fn get_device(State(s): State<IdentityState>, Path(id): Path<Uuid>) -> Result<Json<Device>> {
@@ -127,20 +135,35 @@ async fn delete_device(State(s): State<IdentityState>, Path(id): Path<Uuid>) -> 
 
 // ---- One project's devices ------------------------------------------------------------------
 
-#[derive(Debug, Deserialize)]
-struct StatusParam {
-    status: Option<String>,
-}
-
 async fn project_devices(
     State(s): State<IdentityState>,
     Path(slug): Path<String>,
-    Query(q): Query<StatusParam>,
-) -> Result<Json<Vec<Device>>> {
-    floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    Query(q): Query<DeviceQuery>,
+) -> Result<Response> {
+    let project = Some(slug);
+    answer(&s, &DeviceQuery { project, ..q }).await
+}
+
+/// How many devices match the list's filters, without the devices.
+async fn fleet_counts(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+    Query(q): Query<DeviceQuery>,
+) -> Result<Json<floor::api::FleetCounts>> {
+    let project = Some(slug);
     Ok(Json(
-        registry::list(&s.db, Some(&slug), q.status.as_deref()).await?,
+        list::counts(&s.db, &DeviceQuery { project, ..q }).await?,
     ))
+}
+
+/// The devices before and after this one in the console's list; `null` while it waits to join.
+async fn project_neighbors(
+    State(s): State<IdentityState>,
+    Path((slug, hw)): Path<(String, String)>,
+) -> Result<Json<Option<floor::api::DeviceNeighbors>>> {
+    let project = floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    let id = owned(&s, &slug, &hw).await?;
+    Ok(Json(list::neighbors(&s.db, project, id).await?))
 }
 
 /// How many devices were online over the last `hours` (default 24), for the project's home.

@@ -7,9 +7,7 @@
 #   sh deploy/backup/restore-drill.sh                          # latest point (end of WAL)
 #   sh deploy/backup/restore-drill.sh "2026-11-12 09:30:00+05"  # point-in-time
 #
-# Production: run it quarterly on a scratch VM with the same image and the R2 repository
-# settings (see docs/backups.md), with FLOOR_REPO_VOLUME unset and the PGBACKREST_REPO1_*
-# secrets in the environment.
+# For the development stack (deploy/compose.yml). On a server: sudo floor-backups drill.
 set -eu
 # Git Bash on Windows would rewrite container paths into Windows paths.
 export MSYS_NO_PATHCONV=1

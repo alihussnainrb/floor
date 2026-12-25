@@ -91,7 +91,7 @@ It downloads Floor's newest release from [GitHub](https://github.com/alihussnain
 3. writes the secrets once to `/etc/floor/floord.env` (mode 0600): the master key, the admin token and the database passwords;
 4. writes `/etc/floor/floord.toml` with your hostname, and runs Garage for the projects' files at `files.<your hostname>`;
 5. sets up the sandbox for [functions](/docs/build/functions): gVisor and Bun, about 120 MB of downloads. If this part fails, the install goes on and Floor runs without functions;
-6. starts everything, and starts it again at boot. Postgres backs up to pgBackRest on the same machine until you point it elsewhere.
+6. starts everything, and starts it again at boot. Postgres is backed up on the same disk until you [move the backups to S3](#5-keep-backups-off-the-server).
 
 Then `floor server install` writes your answers: secrets (the SMTP URL, GitHub's secret, the AI key) to `floord.env`, the rest to `floord.toml`. It restarts floord, adds your From address as Floor's sender, and prints what's on and the DNS records still to add.
 
@@ -127,7 +127,42 @@ sudo floor-superuser you@example.com --name "Your Name"
 
 Leave out `--name` for a super user you have already, and add `--forget-authenticator` if you lost the phone. Then add people for the projects in the admin panel under **People**, each with a team and a role.
 
-## 5. Upgrade
+## 5. Keep backups off the server
+
+Floor backs up Postgres, every project's database included: each change within a minute, and a full or differential backup every night, encrypted. A new server keeps them on its own disk, so losing the disk would lose the data and the backups together. Move them to an S3 bucket:
+
+1. In AWS, make a private bucket in a region near the server, and an access key that may do only this (`s3:ListBucket` on the bucket; `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on what's in it). `deploy/aws/backups-bucket.sh` in [Floor's repository](https://github.com/alihussnainrb/floor) makes both, from AWS CloudShell: `bash backups-bucket.sh my-floor-backups eu-central-1`.
+2. On the server, give Floor the bucket. It asks for the key, tries the bucket before it changes anything, and takes the first full backup:
+
+   ```bash
+   sudo floor-backups s3 --bucket my-floor-backups --region eu-central-1
+   ```
+
+3. Save what a restore needs in a password manager. Without the passphrase nobody can read the backups, you included:
+
+   ```bash
+   sudo floor-backups recovery
+   ```
+
+4. Prove that they restore. This restores a copy beside the live server, checks it and removes it; do it again every few months:
+
+   ```bash
+   sudo floor-backups drill
+   ```
+
+Another S3-compatible store works too: add `--endpoint s3.example.com`. `floor-backups status` says where backups are, and the admin panel shows it under **Backups**, with the last drill. Floor alerts you when changes stop arriving there.
+
+**If you lose the server**, install Floor on a new one with the same hostname and run this with what you saved; it can also stop at a moment you choose, with `--time "2026-11-12 09:30:00+05"`:
+
+```bash
+sudo floor-backups restore --bucket my-floor-backups --region eu-central-1
+```
+
+The backups hold the databases. They don't hold the projects' files and app bundles (Garage, on the server's disk) or your other settings in `/etc/floor`, so copy those yourself, and deploy your apps again after a restore.
+
+`floor-backups` comes with the next Floor release after 25 December 2026. `floor server upgrade` puts it on a server you already have.
+
+## 6. Upgrade
 
 ```bash
 floor server upgrade

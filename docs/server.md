@@ -98,8 +98,8 @@ email sender. `floor server upgrade` runs it with `FLOOR_UPGRADE=1`
 5. **The `floor` role:** a Postgres superuser, since floord creates each project's database
    and role.
 6. **Settings:**
-   - Postgres archives WAL to pgBackRest (on this machine, `/var/lib/pgbackrest`, until R2 is
-     set up) and logs to the journal;
+   - Postgres archives WAL to pgBackRest (on this machine, `/var/lib/pgbackrest`, until
+     `floor-backups s3` moves the backups to S3) and logs to the journal;
    - Valkey listens on this machine only, with a password, 128 MB and no persistence.
 7. **Start:** every service starts, and starts again at boot. `FLOOR_HOST` goes into
    `server.public_url` and the media URL.
@@ -115,8 +115,8 @@ email sender. `floor server upgrade` runs it with `FLOOR_UPGRADE=1`
   (`files.app.usefloor.dev`; `FLOOR_FILES_HOST` for another): a `*.app.usefloor.dev` DNS record pointing
   at the server covers it, and every other `<name>.app.usefloor.dev` too.
 - **`floord.toml`:** in `/etc/floor/floord.toml`.
-- **pgBackRest for R2:** `/etc/pgbackrest/pgbackrest.conf`, with the keys in
-  `/etc/pgbackrest/conf.d/secrets.conf`.
+- **Backups in S3:** `sudo floor-backups s3` ([backups.md](backups.md#keep-them-in-s3)). Until
+  then they're on the same disk as the data.
 
 Then run `systemctl restart floord`.
 
@@ -289,21 +289,8 @@ floord runs as `floor` with:
 
 ## Restoring onto a new server
 
-Follow [backups.md](backups.md#restore-to-a-new-server) with this server's commands:
-1. Install as above, with the same `floord.env` and pgBackRest settings.
-2. Stop Postgres and empty its data folder:
-
-   ```bash
-   sudo systemctl stop floord postgresql@17-main
-   sudo -u postgres find /var/lib/postgresql/17/main -mindepth 1 -delete
-   ```
-
-3. Restore, then start:
-
-   ```bash
-   sudo -u postgres pgbackrest --stanza=floor restore
-   sudo systemctl start postgresql@17-main floord
-   ```
+Install as above with the same hostname, then `sudo floor-backups restore`:
+[backups.md](backups.md#restore-to-a-new-server) has the steps.
 
 ## Tested
 

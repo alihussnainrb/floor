@@ -184,6 +184,21 @@ async fn sample(src: &Sources) -> String {
                     newest.unix_timestamp() as f64,
                 );
             }
+            // Postgres keeps what it can't ship on its own disk, 16 MB a segment, until it can.
+            if let Some(a) = b.archiving.filter(|a| a.enabled) {
+                let failing = a.last_failed_at > a.last_archived_at;
+                help(
+                    &mut out,
+                    "floor_backup_wal_failing",
+                    "1 while Postgres can't ship its change log to the backups.",
+                );
+                line(
+                    &mut out,
+                    "floor_backup_wal_failing",
+                    &[],
+                    f64::from(u8::from(failing)),
+                );
+            }
         }
         Ok(_) => {}
         Err(e) => tracing::debug!(error = %e, "sampling backups failed"),

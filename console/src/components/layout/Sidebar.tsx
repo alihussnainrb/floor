@@ -37,7 +37,7 @@ import { FLOOR_DOCS } from '@/lib/floor'
 import { type NavGroup, activeGroup, inAdmin } from '@/lib/nav'
 import { usePaneCrumbValue, usePaneStepperValue } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
-import { useAdminSummary, useAlerts, useConsoleConfig, useDevices, useFeatureRequests, useHomeName, useMe, useOrgs, useSuperAdmin, useTeamUsage } from '@/lib/queries'
+import { useAdminSummary, useAlerts, useConsoleConfig, useFleetCounts, useFeatureRequests, useHomeName, useMe, useOrgs, useSuperAdmin, useTeamUsage } from '@/lib/queries'
 import { setTheme, useTheme } from '@/lib/theme'
 import { MOD, cn, initials } from '@/lib/utils'
 
@@ -72,10 +72,10 @@ function environmentLabel(): 'Local' | 'Staging' | 'Production' {
 
 /** Counts that need someone, by group: devices waiting to join, alerts going off. */
 function useBadges(project?: Project): Badges {
-  // In a project: its own lists, which its team may read (the fleet card polls the same devices).
-  const devices = useDevices(!!project, project?.slug)
+  // In a project: its own numbers, which its team may read (the fleet card polls the same).
+  const fleet = useFleetCounts(project?.slug)
   const alerts = useAlerts(!!project, project?.slug)
-  const waiting = project ? (devices.data ?? []).filter((d) => d.status === 'pending' && d.project === project.slug).length : 0
+  const waiting = fleet.data?.pending ?? 0
   // One per rule, as Home and Alerts group them: nine lamps in one power cut are one problem.
   const firing = project
     ? groupAlerts((alerts.data?.active ?? []).filter((a) => a.state === 'firing' && a.labels.project === project.slug), project.slug).length
@@ -434,12 +434,9 @@ export function ProjectPill({ project, wide = false }: { project: Project; wide?
 
 /** The fleet in a strip: up to 8 segments, shared out, online first, then waiting, then offline. */
 function useFleetHealth(project?: Project) {
-  const devices = useDevices(!!project, project?.slug)
-  const mine = (devices.data ?? []).filter((d) => d.project === project?.slug && d.status !== 'revoked')
-  const online = mine.filter((d) => d.status === 'active' && d.online).length
-  const waiting = mine.filter((d) => d.status === 'pending').length
-  const offline = mine.filter((d) => d.status === 'active' && !d.online).length
-  return { ready: devices.isSuccess, total: mine.length, online, waiting, offline }
+  const { data } = useFleetCounts(project?.slug)
+  const { online = 0, pending: waiting = 0, offline = 0 } = data ?? {}
+  return { ready: !!data, total: online + waiting + offline, online, waiting, offline }
 }
 
 function FleetStrip({ online, waiting, offline }: { online: number; waiting: number; offline: number }) {
@@ -471,9 +468,9 @@ function EnvCard({ scope }: { scope: Scope }) {
   if (!project || !root) return null
   const prod = project.environment === 'production'
   const parts = [
-    `${fleet.online} online`,
-    fleet.waiting ? `${fleet.waiting} waiting` : '',
-    fleet.offline ? `${fleet.offline} offline` : '',
+    `${fleet.online.toLocaleString('en-GB')} online`,
+    fleet.waiting ? `${fleet.waiting.toLocaleString('en-GB')} waiting` : '',
+    fleet.offline ? `${fleet.offline.toLocaleString('en-GB')} offline` : '',
   ].filter(Boolean)
   return (
     <EnvSwitcher
@@ -653,7 +650,7 @@ export function PaneHeader({
       {stepper ? (
         <div className="flex items-center gap-1 text-[13px] text-muted-foreground tabular-nums">
           <span className="mr-1">
-            {stepper.index} of {stepper.total}
+            {stepper.index.toLocaleString('en-GB')} of {stepper.total.toLocaleString('en-GB')}
           </span>
           {[
             { to: stepper.prev, label: 'Previous', Icon: ChevronUpIcon },

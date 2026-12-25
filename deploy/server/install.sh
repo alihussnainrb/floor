@@ -77,6 +77,7 @@ install_floord() {
     install -m 0644 "$here/systemd/floord.service" /etc/systemd/system/floord.service
     install -m 0755 "$here/floor-deploy" /usr/local/sbin/floor-deploy
     install -m 0755 "$here/floor-superuser" /usr/local/sbin/floor-superuser
+    install -m 0755 "$here/floor-backups" /usr/local/sbin/floor-backups
     # Apps: each deployment a sandboxed floor-app@ instance, which floord (as floor) may start
     # and stop, and no other unit.
     install -m 0644 "$here/systemd/floor-app@.service" /etc/systemd/system/floor-app@.service
@@ -515,6 +516,14 @@ if [ -x /usr/local/bin/floord ]; then
     make_admin
 else
     echo "floord isn't installed yet: run again with FLOORD_BIN=… (then it starts)"
+fi
+
+say "Backups"
+if grep -qs '^repo1-type=s3' /etc/pgbackrest/pgbackrest.conf; then
+    echo "Postgres is backed up to S3 (sudo floor-backups status)"
+else
+    echo "Postgres is backed up to THIS server's disk only: losing it would lose the data and the backups."
+    echo "Keep them in S3: sudo floor-backups s3 --bucket NAME --region REGION (docs/backups.md)"
 fi
 
 say "Done"

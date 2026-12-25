@@ -5,7 +5,7 @@ description: "Connect an ESP32 to Floor with ESP-IDF or the Arduino core: claim,
 
 The [C SDK](/docs/services/device-sdk-c) comes ready for the ESP32: the network, the device key and the clock are written for you. Use the ESP-IDF port in an ESP-IDF project, or the `FloorDevice` library in an Arduino sketch.
 
-Both live in Floor's repository and aren't in the ESP Component Registry or the Arduino Library Manager yet. They're built for ESP-IDF 5 and the Arduino core 3.x, for the ESP32, S3 and C3.
+Both are on [GitHub Releases](https://github.com/alihussnainrb/floor/releases/tag/device-sdk-v0.4.0), as zips. They aren't in the ESP Component Registry or the Arduino Library Manager yet. They're built for ESP-IDF 5 and the Arduino core 3.x, for the ESP32, S3 and C3.
 
 ## Before you start
 
@@ -17,19 +17,15 @@ Both live in Floor's repository and aren't in the ESP Component Registry or the 
 The quickest start is the example, a whole device with Wi-Fi, a reading every few seconds, settings and commands:
 
 ```bash
-cd examples/devices/esp-idf
+V=0.4.0
+curl -fsSLO "https://github.com/alihussnainrb/floor/releases/download/device-sdk-v$V/floor-esp-idf-example-$V.zip"
+unzip floor-esp-idf-example-$V.zip && cd floor-esp-idf-example
 idf.py set-target esp32s3
 idf.py menuconfig          # "Floor example": Wi-Fi, project, claim code
 idf.py build flash monitor
 ```
 
-In your own project, point `CMakeLists.txt` at the SDK, before `include(...project.cmake)`:
-
-```cmake
-set(EXTRA_COMPONENT_DIRS "/path/to/floor/sdk-c")
-```
-
-and add `sdk-c` to your main component's `PRIV_REQUIRES`. Then, once Wi-Fi is up:
+In your own project, unzip `floor-device-c-0.4.0.zip` from the same release into `components/` and add `floor_device` to your main component's `PRIV_REQUIRES`. Then, once Wi-Fi is up:
 
 ```c
 #include "floor_esp.h"
@@ -85,13 +81,7 @@ Keep every SDK call in this one task. esp-mqtt runs its own, and `floor_esp_poll
 
 ## Arduino
 
-The library carries a copy of the C SDK, which a script puts in place:
-
-```bash
-sdk-arduino/tools/vendor.sh --zip dist/      # makes dist/FloorDevice-<version>.zip
-```
-
-Install the zip with **Sketch › Include Library › Add .ZIP Library**. Then:
+Download `FloorDevice-0.4.0.zip` from [the release](https://github.com/alihussnainrb/floor/releases/tag/device-sdk-v0.4.0) and install it with **Sketch › Include Library › Add .ZIP Library**. Then:
 
 ```cpp
 #include <WiFi.h>

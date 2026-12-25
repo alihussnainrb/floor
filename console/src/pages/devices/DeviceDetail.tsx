@@ -7,7 +7,6 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CommandsCard, ConfigCard, SendCommandDialog } from '@/components/devices/Control'
-import { deviceOrder } from '@/pages/devices/DevicesFleet'
 import { ConnectionBar, connectionStory, HealthTiles, reportedAgo } from '@/components/devices/Health'
 import { fieldLabel, reading } from '@/components/devices/typeText'
 import { ConnectActivity, ConnectRail } from '@/components/devices/ConnectActivity'
@@ -33,7 +32,7 @@ import {
   useDeviceCommands,
   useDeviceConnection,
   useDeviceUpdates,
-  useDevices,
+  useDeviceNeighbors,
   useRevokeDevice,
   useSendCommand,
   useUpdateDevice,
@@ -317,13 +316,16 @@ export function DeviceDetail() {
   const command = useSendCommand(device.data?.project ?? '', device.data?.hardware_id ?? '')
   useDocumentTitle(device.data?.hardware_id ?? 'Device')
   usePaneCrumb(device.data?.hardware_id)
-  const siblings = useDevices(true, slug)
-  const list = (siblings.data ?? []).filter((x) => x.status !== 'pending').sort(deviceOrder)
-  const at = list.findIndex((x) => x.id === id)
+  const near = useDeviceNeighbors(slug, id).data
   usePaneStepper(
-    at < 0
-      ? undefined
-      : { index: at + 1, total: list.length, prev: at > 0 ? paths.device(slug, list[at - 1].id) : undefined, next: at < list.length - 1 ? paths.device(slug, list[at + 1].id) : undefined },
+    near
+      ? {
+          index: near.at,
+          total: near.total,
+          prev: near.prev ? paths.device(slug, near.prev.id) : undefined,
+          next: near.next ? paths.device(slug, near.next.id) : undefined,
+        }
+      : undefined,
   )
 
   // A device from another project isn't one of this project's pages.

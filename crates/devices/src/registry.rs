@@ -26,7 +26,7 @@ pub(crate) fn parse_status(s: &str) -> DeviceStatus {
 }
 
 #[derive(sqlx::FromRow)]
-struct DeviceRow {
+pub(crate) struct DeviceRow {
     id: Uuid,
     project: String,
     hardware_id: String,
@@ -114,11 +114,20 @@ macro_rules! select_devices {
     };
 }
 
+/// The columns and joins of a [`DeviceRow`], for a query that adds its own `WHERE`.
+pub(crate) const SELECT: &str = select_devices!("");
+
+pub(crate) fn check_status(s: &str) -> Result<()> {
+    if matches!(s, "pending" | "active" | "revoked") {
+        return Ok(());
+    }
+    Err(Error::invalid("status must be pending, active or revoked"))
+}
+
+/// Every device, whole. A list for people reads pages: [`crate::list`].
 pub async fn list(db: &PgPool, project: Option<&str>, status: Option<&str>) -> Result<Vec<Device>> {
-    if let Some(s) = status
-        && !matches!(s, "pending" | "active" | "revoked")
-    {
-        return Err(Error::invalid("status must be pending, active or revoked"));
+    if let Some(s) = status {
+        check_status(s)?;
     }
     let rows: Vec<DeviceRow> = sqlx::query_as(select_devices!(
         "WHERE ($1::text IS NULL OR p.slug = $1) AND ($2::text IS NULL OR d.status = $2)
@@ -138,10 +147,8 @@ pub async fn list_in_org(
     org: Uuid,
     status: Option<&str>,
 ) -> Result<Vec<Device>> {
-    if let Some(s) = status
-        && !matches!(s, "pending" | "active" | "revoked")
-    {
-        return Err(Error::invalid("status must be pending, active or revoked"));
+    if let Some(s) = status {
+        check_status(s)?;
     }
     let rows: Vec<DeviceRow> = sqlx::query_as(select_devices!(
         "WHERE p.slug = $1 AND d.org_id = $2 AND ($3::text IS NULL OR d.status = $3)

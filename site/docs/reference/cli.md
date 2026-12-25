@@ -175,7 +175,7 @@ with another audience than Floor's URL. See [Deploy](/docs/ship/deploy) and
 | `floor cron set <project> <name> --schedule <cron> --queue <queue> [--payload <json>] [--timezone <tz>]` | Create or replace a schedule that enqueues a job each time it fires. |
 | `floor cron pause \| resume \| run \| delete <project> <name>` | Pause, resume, run now, or delete a schedule. |
 | `floor ingest list \| set \| test \| delete` | Rules that turn device messages into rows in a project's database. |
-| `floor backups status \| now` | Backups of the Postgres server, WAL archiving and restore drills. |
+| `floor backups status \| now` | Backups of the Postgres server, whether they are off the server, WAL archiving and restore drills. On the server itself, `sudo floor-backups` moves them to S3 and tries a restore: [Self-host Floor](/docs/ship/self-host#5-keep-backups-off-the-server). |
 
 ## Realtime and devices
 
@@ -187,7 +187,8 @@ with another audience than Floor's URL. See [Deploy](/docs/ship/deploy) and
 | `floor realtime access <project>` | Who may listen: devices, and each channel. |
 | `floor realtime declare <project> <channel> [--can <permission>] [--role <role>]… [--org]` | Declare an app channel, for a backend that isn't on the framework (that one declares its own in `channels.rs`). |
 | `floor realtime undeclare <project> <channel>` | Take one back. |
-| `floor devices list [<project>] [--status <status>]` | Devices: gateways, controllers, edge boxes. |
+| `floor devices list [<project>] [--status <status>]` | Devices: gateways, controllers, edge boxes. `--status` is `pending`, `active` or `revoked`. |
+| `floor devices list … [--online \| --offline] [--search <text>] [--org <slug>] [--type <type>] [--firmware <version>] [--limit <n>]` | Only the devices that match all of these, at most `--limit` of them ([Find devices in a large fleet](/docs/services/devices-and-mqtt#find-devices-in-a-large-fleet)). From version 0.7.1. |
 | `floor devices show <device>` | One device, by id or `project/HARDWARE-ID`. |
 | `floor devices config <device> [--set key=value]… [--remove key]…` | Show the desired and reported config, or change desired settings. |
 | `floor devices command <device> <name> [--args <json>] [--timeout <seconds>] [--no-wait]` | Send a command and wait for the device's answer. |

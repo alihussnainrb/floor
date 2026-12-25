@@ -29,23 +29,21 @@ function daysSince(iso: string) {
 
 const STEPS: { title: string; code?: string; body?: string }[] = [
   {
-    title: 'Start a server',
-    body: 'Any Linux VM with Docker (a Pakistani data centre, or a scratch VM). Copy deploy/ and the production environment file to it.',
-  },
-  {
-    title: 'Check the backups',
-    body: 'A drill restores into a throwaway container and compares it with what you expect, without touching anything.',
-    code: 'sh deploy/backup/restore-drill.sh',
+    title: 'Install Floor on a new server',
+    body: 'With the same hostname. Have what sudo floor-backups recovery printed at hand, and a key to the bucket.',
   },
   {
     title: 'Restore the databases',
-    body: 'pgBackRest fills the empty data volume from the newest backup and every WAL segment after it. Add --type=time --target="…" to stop at an earlier point.',
-    code: 'docker compose -f deploy/compose.yml run --rm --no-deps \\\n  --entrypoint pgbackrest postgres restore',
+    body: 'It asks for the key, the passphrase and the master key, then puts back the newest backup and every change after it. Add --time "…" to stop at an earlier point.',
+    code: 'sudo floor-backups restore --bucket NAME --region REGION',
   },
   {
-    title: 'Start the platform and move traffic',
-    body: 'Then point the DNS records for Floor and the product hostnames at the new server. Devices reconnect on their own.',
-    code: 'docker compose -f deploy/compose.yml up -d',
+    title: 'Move traffic',
+    body: 'Point the DNS records for Floor and the product hostnames at the new server, and turn the old one off. Devices reconnect on their own.',
+  },
+  {
+    title: 'Put back what isn’t in the backups',
+    body: 'The projects’ files and the other settings in /etc/floor. Deploy apps again.',
   },
 ]
 
@@ -116,6 +114,12 @@ export function BackupsCard() {
           {s.error && !(s.ok && s.error === 'no backups yet') ? (
             <p className="m-0 rounded-md bg-destructive-bg px-3 py-2 text-[14px] text-destructive">{s.error}</p>
           ) : null}
+          {s.off_server === false ? (
+            <p className="m-0 rounded-md bg-warning-bg px-3 py-2 text-[14px] text-warning">
+              These backups are on the same server as the data, so losing its disk loses both. Move
+              them to S3: run <span className="font-mono">sudo floor-backups s3</span> on the server.
+            </p>
+          ) : null}
           <dl className="m-0 grid grid-cols-[150px_1fr] gap-x-3 gap-y-2 text-[14px]">
             <Row label="Last full backup">
               {lastFull ? (
@@ -170,7 +174,7 @@ export function BackupsCard() {
                   {drill.target !== 'latest' ? ` · to ${drill.target}` : ''}
                 </>
               ) : (
-                <span className="text-warning">Never; run deploy/backup/restore-drill.sh</span>
+                <span className="text-warning">Never; run <span className="font-mono">sudo floor-backups drill</span> on the server</span>
               )}
             </Row>
             <Row label="Next backup">
