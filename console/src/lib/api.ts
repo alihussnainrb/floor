@@ -710,6 +710,58 @@ export interface Device {
   dropped_messages?: number
 }
 
+/** Which devices a list or its counts are about; what's left out matches any. */
+export interface DeviceFilter {
+  status?: DeviceStatus
+  /** Approved devices that are connected, or that aren't. */
+  online?: boolean
+  /** Part of the hardware id, name, type, firmware version or a label. */
+  search?: string
+  /** An organization's slug. */
+  org?: string
+  firmware?: string
+  kind?: string
+}
+
+export interface DevicePageQuery extends DeviceFilter {
+  /** `attention`: waiting, offline (the longest gone first), online, revoked. `recent`: the last heard from first. */
+  sort?: 'id' | 'attention' | 'recent'
+  /** At most 500. */
+  limit: number
+  cursor?: string
+}
+
+export interface DevicePage {
+  devices: Device[]
+  /** The next page's cursor. */
+  next: string | null
+}
+
+export interface FleetCount {
+  name: string
+  devices: number
+}
+
+/** How many devices match, without the devices. */
+export interface FleetCounts {
+  total: number
+  online: number
+  offline: number
+  pending: number
+  revoked: number
+  kinds: FleetCount[]
+  firmware: FleetCount[]
+  orgs: FleetCount[]
+}
+
+/** Where a device is in its project's list, and the ones beside it. */
+export interface DeviceNeighbors {
+  at: number
+  total: number
+  prev: { id: string; hardware_id: string } | null
+  next: { id: string; hardware_id: string } | null
+}
+
 // --- device types and telemetry ---
 
 export type FieldKind = 'float' | 'int' | 'counter' | 'bool'
@@ -903,6 +955,8 @@ export interface MapDevice {
   ts: string
   geofences: string[]
   alerts: string[]
+  last_seen_at?: string | null
+  site?: string | null
 }
 
 export interface MapType {
@@ -2255,13 +2309,13 @@ export const api = {
       { email, password, remember },
       { anonymous: true },
     ),
-  /** Every project's devices (super admins), or one project's. */
-  listDevices: (params: { project?: string; status?: DeviceStatus } = {}) => {
-    const q = new URLSearchParams()
-    if (params.status) q.set('status', params.status)
-    const base = params.project ? `/v1/projects/${enc(params.project)}/devices` : '/v1/admin/devices'
-    return request<Device[]>('GET', `${base}${q.size ? `?${q}` : ''}`)
-  },
+  /** One page of a project's devices, or of every project's (super admins). */
+  devicePage: (project: string | undefined, query: DevicePageQuery) =>
+    request<DevicePage>('GET', `${project ? `/v1/projects/${enc(project)}/devices` : '/v1/admin/devices'}${deviceQuery(query)}`),
+  /** These devices of a project, by hardware id: at most 100. */
+  devicesNamed: (slug: string, ids: string[]) => request<Device[]>('GET', `/v1/projects/${enc(slug)}/devices?ids=${enc(ids.join(','))}`),
+  fleetCounts: (slug: string, filter: DeviceFilter = {}) => request<FleetCounts>('GET', `/v1/projects/${enc(slug)}/fleet/counts${deviceQuery(filter)}`),
+  deviceNeighbors: (slug: string, id: string) => request<DeviceNeighbors | null>('GET', `${deviceUrl(slug, id)}/neighbors`),
   // A device's own calls go through its project, which its team may use.
   getDevice: (slug: string, id: string) => request<Device>('GET', deviceUrl(slug, id)),
   deviceConfig: (slug: string, hw: string) =>
@@ -3718,6 +3772,13 @@ const orNone = <T,>(p: Promise<T>): Promise<T | null> =>
 const logsBase = (project?: string) => (project ? `/v1/projects/${enc(project)}/logs` : '/v1/admin/logs')
 
 const messagesBase = (project?: string) => (project ? `/v1/projects/${enc(project)}/messages` : '/v1/admin/messages')
+
+/** A device list's filters as a query string, or nothing. */
+function deviceQuery(query: DeviceFilter | DevicePageQuery) {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== '') q.set(k, String(v))
+  return q.size ? `?${q}` : ''
+}
 
 const deviceUrl = (slug: string, id: string) => `/v1/projects/${enc(slug)}/devices/${enc(id)}`
 

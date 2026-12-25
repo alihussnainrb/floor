@@ -7,8 +7,9 @@ import { useNavigate } from 'react-router'
 import { Dialog, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { adminGroups, consoleGroups, projectGroups, teamGroups } from '@/lib/nav'
+import { useDebounced } from '@/lib/debounce'
 import { paths } from '@/lib/paths'
-import { useDevices, useEarlyAccessOn, useFloorTeam, useProjects, useSuperAdmin, useUsers } from '@/lib/queries'
+import { useDevicePage, useEarlyAccessOn, useFloorTeam, useProjects, useSuperAdmin, useUsers } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 import { DialogBackdrop, DialogContent } from '@ui-sdk/react/dialog'
@@ -66,7 +67,8 @@ function Results({
   const floorTeam = useFloorTeam()
   const earlyAccess = useEarlyAccessOn(superAdmin === true)
   // Devices and people across Floor are for super admins to search.
-  const devices = useDevices(superAdmin === true)
+  const typed = useDebounced(q.trim())
+  const devices = useDevicePage(undefined, { search: typed, limit: 20 }, superAdmin === true && !!typed)
   const users = useUsers(superAdmin === true)
   const [active, setActive] = useState(0)
 
@@ -102,16 +104,14 @@ function Results({
           })
         }
       }
-      for (const d of devices.data ?? []) {
-        if (matches(query, d.hardware_id, d.name)) {
-          out.push({
-            id: `d-${d.id}`,
-            group: 'Devices',
-            label: d.name || d.hardware_id,
-            hint: `${d.project} · ${d.status === 'pending' ? 'waiting to join' : d.status}`,
-            to: paths.device(d.project, d.id),
-          })
-        }
+      for (const d of devices.data?.devices ?? []) {
+        out.push({
+          id: `d-${d.id}`,
+          group: 'Devices',
+          label: d.name || d.hardware_id,
+          hint: `${d.project} · ${d.status === 'pending' ? 'waiting to join' : d.status}`,
+          to: paths.device(d.project, d.id),
+        })
       }
       for (const u of users.data ?? []) {
         if (matches(query, u.email, u.name)) {

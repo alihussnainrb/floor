@@ -116,7 +116,7 @@ POST /v1/projects/{slug}/device-types/{kind}/check
 GET /v1/projects/{slug}/device-types/{kind}/position
 PUT /v1/projects/{slug}/device-types/{kind}/position
 GET /v1/projects/{slug}/device-types/{kind}/versions/{version}
-GET /v1/projects/{slug}/devices
+GET /v1/projects/{slug}/devices  ?limit= (at most 500) gives a page {devices, next}, then ?cursor=<next>; without it, all of them. Filters: status, online=true|false, search, org, firmware, kind, ids=a,b; sort=id|attention|recent
 GET /v1/projects/{slug}/devices/{hw}
 PATCH /v1/projects/{slug}/devices/{hw}  {name?, kind?, labels?}
 DELETE /v1/projects/{slug}/devices/{hw}
@@ -141,6 +141,7 @@ PUT /v1/projects/{slug}/devices/{hw}/position  {lat, lon}
 DELETE /v1/projects/{slug}/devices/{hw}/position
 POST /v1/projects/{slug}/devices/{hw}/reject
 POST /v1/projects/{slug}/devices/{hw}/revoke
+GET /v1/projects/{slug}/devices/{hw}/neighbors  the ones before and after it in the console's list
 GET /v1/projects/{slug}/devices/{hw}/trail  where it has been
 GET /v1/projects/{slug}/devices/{hw}/updates  its firmware updates
 GET /v1/projects/{slug}/enrollment-groups
@@ -149,6 +150,7 @@ PATCH /v1/projects/{slug}/enrollment-groups/{id}
 DELETE /v1/projects/{slug}/enrollment-groups/{id}
 GET /v1/projects/{slug}/enrollments
 POST /v1/projects/{slug}/environments  a copy of the setup with its own data, at <project>-<name>: {name, hostnames?}
+GET /v1/projects/{slug}/fleet/counts  how many devices match, by state, type, firmware and organization: the device list's filters
 GET /v1/projects/{slug}/fleet/online  how many were online over time: ?hours=
 GET /v1/projects/{slug}/functions  the live version, its instances, how its events do, what it used on each of the last 7 days and what it printed lately
 GET /v1/projects/{slug}/geofences

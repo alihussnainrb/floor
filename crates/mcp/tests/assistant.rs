@@ -491,6 +491,13 @@ fn labels_read_like_the_design() {
         "Looked at project sl"
     );
     assert_eq!(
+        assistant::label(
+            "list_devices",
+            &a(json!({"project": "sl", "search": "clifton"}))
+        ),
+        "Searched sl's devices for “clifton”"
+    );
+    assert_eq!(
         assistant::label("read_api", &a(json!({"path": "/v1/projects/sl/devices"}))),
         "Looked at /projects/sl/devices"
     );

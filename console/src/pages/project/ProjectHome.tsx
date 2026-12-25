@@ -30,7 +30,7 @@ import { Card } from '@/components/ui/card'
 import { Skeleton, SkeletonRows } from '@/components/ui/skeleton'
 import { Stat, Stats } from '@/components/ui/stats'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { type Device, type Release, api, errorMessage } from '@/lib/api'
+import { type Device, type FleetCounts, type Release, api, errorMessage } from '@/lib/api'
 import { OFFLINE_RULE, groupAlerts } from '@/lib/alerts'
 import { projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
@@ -38,7 +38,9 @@ import {
   useAlerts,
   useCameras,
   useDeployments,
-  useDevices,
+  useDevicePage,
+  useDevicesNamed,
+  useFleetCounts,
   useFleetOnline,
   useMessageStats,
   useMessages,
@@ -54,20 +56,18 @@ import { cn, formatAgo, formatBytes, formatDate, formatDateTime, formatTime, lis
 
 /**
  * The fleet at a glance: a tile per device (online, waiting to join, offline), with a legend whose
- * counts are the same devices the tiles show.
+ * counts are the whole fleet's; the tiles are the first few of each.
  */
-function FleetStrip({ slug, devices }: { slug: string; devices: Device[] }) {
-  const online = devices.filter((d) => d.status === 'active' && d.online)
-  const waiting = devices.filter((d) => d.status === 'pending')
-  const offline = devices.filter((d) => d.status === 'active' && !d.online)
+function FleetStrip({ slug, counts, online, waiting, offline }: { slug: string; counts: FleetCounts; online: Device[]; waiting: Device[]; offline: Device[] }) {
+  const total = counts.online + counts.offline + counts.pending
   // Waiting first: they need someone. Then offline, then online.
   // Two rows: a few of each, so a big batch of one kind doesn't hide the others. The last tile
   // links to the rest.
-  const room = devices.length > 12 ? 11 : 12
+  const room = total > 12 ? 11 : 12
   const w = Math.min(waiting.length, Math.max(3, room - offline.length - online.length))
   const o = Math.min(offline.length, Math.max(3, room - w - online.length))
   const shown = [...waiting.slice(0, w), ...offline.slice(0, o), ...online.slice(0, room - w - o)]
-  const more = devices.length - shown.length
+  const more = total - shown.length
   return (
     <section aria-labelledby="ph-fleet" className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -75,20 +75,20 @@ function FleetStrip({ slug, devices }: { slug: string; devices: Device[] }) {
           Fleet
         </h2>
         <span className="text-faint">
-          {online.length} of {devices.length} online
+          {counts.online.toLocaleString('en-GB')} of {total.toLocaleString('en-GB')} online
         </span>
         <span className="ml-auto flex gap-3.5 text-[12px] text-muted-foreground">
           <span className="flex items-center gap-1.5">
             <span aria-hidden="true" className="size-2 rounded-full bg-success" />
-            Online {online.length}
+            Online {counts.online.toLocaleString('en-GB')}
           </span>
           <span className="flex items-center gap-1.5">
             <span aria-hidden="true" className="size-2 rounded-full border-[1.5px] border-warning" />
-            Waiting {waiting.length}
+            Waiting {counts.pending.toLocaleString('en-GB')}
           </span>
           <span className="flex items-center gap-1.5">
             <span aria-hidden="true" className="size-2 rounded-full bg-faint" />
-            Offline {offline.length}
+            Offline {counts.offline.toLocaleString('en-GB')}
           </span>
         </span>
       </div>
@@ -127,7 +127,7 @@ function FleetStrip({ slug, devices }: { slug: string; devices: Device[] }) {
             to={paths.devices(slug)}
             className="flex h-[52px] items-center justify-center rounded-lg border border-border text-[12.5px] text-muted-foreground no-underline hover:text-ink"
           >
-            {more} more
+            {more.toLocaleString('en-GB')} more
           </Link>
         ) : null}
       </div>
@@ -459,12 +459,24 @@ const toneColor: Record<Happening['tone'], string> = {
 /** How many deploys the list asks for (lib/queries): from there on the count is "or more". */
 const DEPLOYS_LISTED = 300
 
+/** How many of the devices that dropped, or asked to join, Home reads: the latest. */
+const LATEST = 50
+const NO_DEVICES: Device[] = []
+
+/** `7`, or `50+` when they are all that was read and there are more. */
+const atLeast = (n: number, read: number, total: number) => (n === read && total > read ? `${n}+` : String(n))
+
 /** A project's home: what's live, what just happened, and what needs someone. */
 export function ProjectHome() {
   const { project, root, slug = '' } = useScopedProject()
   // This project's own lists (its team may read them; super admins too).
   const on = !!slug
-  const devices = useDevices(on, slug)
+  const devices = useFleetCounts(slug)
+  // The numbers come from the counts. Of the devices themselves, only the latest few of each state.
+  const count = { online: devices.data?.online ?? 0, offline: devices.data?.offline ?? 0, pending: devices.data?.pending ?? 0 }
+  const waitingPage = useDevicePage(slug, { status: 'pending', sort: 'recent', limit: LATEST }, on && count.pending > 0)
+  const offlinePage = useDevicePage(slug, { online: false, sort: 'recent', limit: LATEST }, on && count.offline > 0)
+  const onlinePage = useDevicePage(slug, { online: true, limit: 12 }, on && count.online > 0)
   const cameras = useCameras(on, slug)
   const messaging = useMessaging(slug)
   const deploys = useDeployments(on, slug)
@@ -480,7 +492,6 @@ export function ProjectHome() {
   const mine = useMemo(() => {
     const own = <T extends { project?: string | null }>(xs: T[] | undefined) => (xs ?? []).filter((x) => x.project === slug)
     return {
-      devices: own(devices.data).filter((d) => d.status !== 'revoked'),
       cameras: own(cameras.data),
       deploys: own(deploys.data),
       releases: own(releases.data),
@@ -488,21 +499,27 @@ export function ProjectHome() {
       alerts: (alerts.data?.active ?? []).filter((a) => a.state === 'firing' && a.labels.project === slug),
       repo: own(repos.data)[0],
     }
-  }, [slug, devices.data, cameras.data, deploys.data, releases.data, messages.data, alerts.data, repos.data])
+  }, [slug, cameras.data, deploys.data, releases.data, messages.data, alerts.data, repos.data])
 
-  const active = mine.devices.filter((d) => d.status === 'active')
-  const online = active.filter((d) => d.online)
-  const offline = active.filter((d) => !d.online)
-  const pending = mine.devices.filter((d) => d.status === 'pending')
+  const online = (count.online && onlinePage.data?.devices) || NO_DEVICES
+  const offline = (count.offline && offlinePage.data?.devices) || NO_DEVICES
+  const pending = (count.pending && waitingPage.data?.devices) || NO_DEVICES
   const live = mine.cameras.filter((c) => c.status === 'live' || c.status === 'weak')
   const watching = mine.cameras.reduce((n, c) => n + c.readers, 0)
   const providers = messaging.data?.providers ?? []
   const troubled = providers.filter((p) => p.role !== 'off' && p.check_error)
   const channels = (['email', 'sms', 'whatsapp', 'push'] as const).filter((c) => providers.some((p) => p.channel === c && p.role !== 'off'))
   // Where each device is, so a group of alerts can say "in Clifton" when they all are.
-  const places = new Map(mine.devices.map((d) => [d.hardware_id, site(d)]))
+  const alerting = useDevicesNamed(
+    slug,
+    mine.alerts.filter((a) => a.rule !== OFFLINE_RULE).map((a) => a.labels.device ?? ''),
+  )
+  const placeOf = (hw: string) => {
+    const d = alerting.get(hw)
+    return d ? site(d) : null
+  }
   // Devices that dropped show once, from the device list: their alerts would say it again.
-  const alertGroups = groupAlerts(mine.alerts, slug, (id) => places.get(id)).filter((g) => g.rule !== OFFLINE_RULE)
+  const alertGroups = groupAlerts(mine.alerts, slug, placeOf).filter((g) => g.rule !== OFFLINE_RULE)
 
   const happenings = useMemo<Happening[]>(() => {
     const out: Happening[] = []
@@ -525,17 +542,18 @@ export function ProjectHome() {
       out.push({
         at: d.claimed_at,
         tone: 'wait',
-        text: batch.length > 1 ? `${batch.length} new devices asked to join` : <>A new device asked to join: <span className="font-mono text-[13px]">{d.hardware_id}</span></>,
+        text: batch.length > 1 ? `${atLeast(batch.length, pending.length, count.pending)} new devices asked to join` : <>A new device asked to join: <span className="font-mono text-[13px]">{d.hardware_id}</span></>,
         sub: batch.length > 1 ? listed(batch.map((x) => x.hardware_id)) : undefined,
         to: batch.length > 1 ? paths.devices(slug) : paths.device(slug, d.id),
       })
     }
-    for (const batch of together(offline.filter((d) => d.last_seen_at), (d) => d.last_seen_at!)) {
+    const gone = offline.filter((d) => d.last_seen_at)
+    for (const batch of together(gone, (d) => d.last_seen_at!)) {
       const [d] = batch
       out.push({
         at: d.last_seen_at!,
         tone: 'off',
-        text: batch.length > 1 ? `${batch.length} devices went offline` : `${d.name || d.hardware_id} went offline`,
+        text: batch.length > 1 ? `${atLeast(batch.length, gone.length, count.offline)} devices went offline` : `${d.name || d.hardware_id} went offline`,
         sub: batch.length > 1 ? listed(batch.map((x) => x.name || x.hardware_id)) : (site(d) ?? undefined),
         to: batch.length > 1 ? `${paths.devices(slug)}?show=offline` : paths.device(slug, d.id),
       })
@@ -547,13 +565,13 @@ export function ProjectHome() {
       out.push({ at: m.updated_at, tone: 'bad', text: `A${m.channel === 'sms' ? 'n SMS' : m.channel === 'email' ? 'n email' : m.channel === 'whatsapp' ? ' WhatsApp message' : ' push message'} failed`, sub: m.error ?? m.template ?? undefined, to: paths.messageLog(slug) })
     }
     return out.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8)
-  }, [mine, pending, offline, slug])
+  }, [mine, pending, offline, count.pending, count.offline, slug])
 
   const needs: Need[] = []
-  if (pending.length)
+  if (count.pending)
     needs.push({
       key: 'pending',
-      text: pending.length === 1 ? 'A device is waiting to join' : `${pending.length} devices are waiting to join`,
+      text: count.pending === 1 ? 'A device is waiting to join' : `${count.pending.toLocaleString('en-GB')} devices are waiting to join`,
       sub: 'Check the code each one shows before you let it in.',
       to: paths.devices(slug),
       action: 'Review',
@@ -572,7 +590,7 @@ export function ProjectHome() {
       icon: /battery/i.test(g.rule) ? BatteryLowIcon : BellIcon,
       tone: 'danger',
     })
-  if (offline.length === 1) {
+  if (count.offline === 1 && offline.length) {
     const [d] = offline
     needs.push({
       key: 'offline',
@@ -583,14 +601,16 @@ export function ProjectHome() {
       icon: WifiOffIcon,
       tone: 'muted',
     })
-  } else if (offline.length) {
+  } else if (count.offline > 1) {
     // "Clifton" is enough here: "Clifton, Karachi and Model Town, Lahore" reads as four places.
-    const where = new Set(offline.map((d) => (site(d) ?? '').split(',')[0]))
+    // Only when it's known of every one of them.
+    const where = new Set(offline.length === count.offline ? offline.map((d) => (site(d) ?? '').split(',')[0]) : [])
+    const names = offline.map((d) => d.name || d.hardware_id)
     const latest = offline.map((d) => d.last_seen_at ?? '').sort().at(-1)
     needs.push({
       key: 'offline',
-      text: `${offline.length} devices are offline${where.size === 1 && [...where][0] ? ` in ${[...where][0]}` : ''}`,
-      sub: [where.size > 1 ? listed([...where].filter(Boolean)) : listed(offline.map((d) => d.name || d.hardware_id)), latest ? `the last dropped ${formatAgo(latest)}` : null].filter(Boolean).join(' · '),
+      text: `${count.offline.toLocaleString('en-GB')} devices are offline${where.size === 1 && [...where][0] ? ` in ${[...where][0]}` : ''}`,
+      sub: [where.size > 1 ? listed([...where].filter(Boolean)) : names.length < count.offline ? null : listed(names), latest ? `the last dropped ${formatAgo(latest)}` : null].filter(Boolean).join(' · '),
       to: `${paths.devices(slug)}?show=offline`,
       action: 'Look',
       icon: WifiOffIcon,
@@ -625,7 +645,7 @@ export function ProjectHome() {
   for (const p of troubled)
     needs.push({ key: p.id, text: `${p.name} failed its last test`, sub: p.check_error ?? undefined, to: paths.providers(slug), action: 'Look', icon: MessageSquareIcon, tone: 'danger' })
 
-  const total = mine.devices.length
+  const total = count.online + count.offline + count.pending
   // Nothing in it yet: say what to do first, instead of a page of zeros.
   const loaded = devices.isSuccess && deploys.isSuccess && cameras.isSuccess && messaging.isSuccess
   // What the page can't tell yet, or couldn't find out: then it never says all is well.
@@ -635,7 +655,7 @@ export function ProjectHome() {
   const fresh = loaded && !total && !mine.cameras.length && !mine.deploys.length && !(stats.data?.total ?? 0)
   const attention = needs.length ? `${needs.length} ${needs.length === 1 ? 'thing needs' : 'things need'} you.` : null
   const summary = looking ? <Skeleton className="my-1 h-3.5 w-56" /> : fresh ? 'New and empty. Its address and sign-in are ready.' : [
-    !devices.data ? null : total ? `${total} ${total === 1 ? 'device' : 'devices'}${mine.cameras.length ? ` and ${mine.cameras.length} ${mine.cameras.length === 1 ? 'camera' : 'cameras'}` : ''}.` : 'No devices yet.',
+    !devices.data ? null : total ? `${total.toLocaleString('en-GB')} ${total === 1 ? 'device' : 'devices'}${mine.cameras.length ? ` and ${mine.cameras.length} ${mine.cameras.length === 1 ? 'camera' : 'cameras'}` : ''}.` : 'No devices yet.',
     attention ?? (missing.length ? null : 'Everything is running.'),
     missing.length ? 'Some of this page is missing.' : null,
   ]
@@ -689,10 +709,10 @@ export function ProjectHome() {
           <Stat
             to={paths.devices(slug)}
             label="Devices online"
-            value={devices.data ? online.length : '—'}
-            unit={devices.data ? `of ${total}` : undefined}
-            foot={!devices.data ? "Didn't load" : pending.length ? `${pending.length} waiting to join` : offline.length ? `${offline.length} offline` : total ? 'All connected' : 'None yet'}
-            footTone={pending.length ? 'warning' : offline.length ? 'danger' : 'muted'}
+            value={devices.data ? count.online.toLocaleString('en-GB') : '—'}
+            unit={devices.data ? `of ${total.toLocaleString('en-GB')}` : undefined}
+            foot={!devices.data ? "Didn't load" : count.pending ? `${count.pending.toLocaleString('en-GB')} waiting to join` : count.offline ? `${count.offline.toLocaleString('en-GB')} offline` : total ? 'All connected' : 'None yet'}
+            footTone={count.pending ? 'warning' : count.offline ? 'danger' : 'muted'}
           />
           <Stat
             to={paths.cameras(slug)}
@@ -728,9 +748,9 @@ export function ProjectHome() {
         </Stats>
         )}
 
-        {active.length ? <OnlineChart slug={slug} /> : null}
+        {count.online + count.offline ? <OnlineChart slug={slug} /> : null}
 
-        {total ? <FleetStrip slug={slug} devices={mine.devices} /> : null}
+        {devices.data && total ? <FleetStrip slug={slug} counts={devices.data} online={online} waiting={pending} offline={offline} /> : null}
 
         {fresh || looking || (missing.length && !happenings.length) ? null : (
         <section aria-labelledby="ph-happening" className="flex flex-col">

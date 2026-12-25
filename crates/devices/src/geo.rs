@@ -650,6 +650,8 @@ impl Geo {
             OffsetDateTime,
             Vec<String>,
             Vec<String>,
+            Option<OffsetDateTime>,
+            Option<String>,
         )> = sqlx::query_as(
             "SELECT d.id, d.hardware_id, d.name, d.kind, d.online,
                     ST_Y(p.at::geometry), ST_X(p.at::geometry), p.accuracy_m, p.heading, p.speed_kmh,
@@ -658,7 +660,9 @@ impl Geo {
                               JOIN geo.geofences g ON g.id = s.geofence_id
                               WHERE s.device_id = d.id AND s.inside), '{}'),
                     coalesce((SELECT array_agg(f.title ORDER BY f.fired_at DESC) FROM rules.firings f
-                              WHERE f.device_id = d.id AND f.cleared_at IS NULL), '{}')
+                              WHERE f.device_id = d.id AND f.cleared_at IS NULL), '{}'),
+                    d.last_seen_at,
+                    CASE jsonb_typeof(d.labels->'site') WHEN 'string' THEN nullif(d.labels->>'site', '') END
              FROM geo.positions p JOIN devices.devices d ON d.id = p.device_id
              WHERE p.project_id = $1 AND d.status = 'active'
              ORDER BY d.hardware_id",
@@ -684,6 +688,8 @@ impl Geo {
                 ts: r.11,
                 geofences: r.12,
                 alerts: r.13,
+                last_seen_at: r.14,
+                site: r.15,
             })
             .collect();
         Ok(ProjectMap {

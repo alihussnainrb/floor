@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { CheckIcon, CpuIcon, PlusIcon, TicketIcon } from 'lucide-react'
-import { useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import { ClaimCodesDialog } from '@/components/devices/ClaimCodesDialog'
 import { AdmitDialog } from '@/pages/devices/Provisioning'
@@ -25,11 +25,12 @@ import {
   TableRow,
   ShowAll,
 } from '@/components/ui/table'
-import { type Device, type EnrollmentGroup, api, errorMessage } from '@/lib/api'
+import { type Device, type DeviceFilter, type EnrollmentGroup, api, errorMessage } from '@/lib/api'
+import { useDebounced } from '@/lib/debounce'
 import { paths } from '@/lib/paths'
-import { useApproveDevice, useDevices, useRevokeDevice } from '@/lib/queries'
+import { useApproveDevice, useDevicePage, useFleetCounts, useRevokeDevice } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
-import { cn, formatAgo } from '@/lib/utils'
+import { cn, formatAgo, listed } from '@/lib/utils'
 
 /** One claim: its own pending state and error, so the other rows stay usable. */
 function QueueRow({ d, groups }: { d: Device; groups: EnrollmentGroup[] }) {
@@ -103,7 +104,8 @@ function QueueRow({ d, groups }: { d: Device; groups: EnrollmentGroup[] }) {
   )
 }
 
-function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
+/** Those waiting to join: the first of `total`, which `pending` holds. */
+function ApprovalQueue({ pending, total, slug }: { pending: Device[]; total: number; slug: string }) {
   // The enrollment groups a device can be let into (Provisioning sets them up).
   const groups = useQuery({ queryKey: ['projects', slug, 'provisioning', 'groups'], queryFn: () => api.enrollmentGroups(slug), enabled: !!slug })
   const approve = useApproveDevice()
@@ -116,6 +118,7 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
         <div className="min-w-0 flex-[1_1_360px]">
           <h2 id="df-claims" className="m-0 text-[14px] font-medium text-heading">
             Waiting to join
+            {total > pending.length ? <span className="font-normal text-muted-foreground"> · {n(pending.length)} of {n(total)}</span> : null}
           </h2>
           <p className="m-0 text-[13px] text-muted-foreground">
             {matched.length === pending.length
@@ -132,9 +135,9 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
               const done = new Set<string>()
               void confirm({
                 title: `Approve ${matched.length} devices?`,
-                description: `Each presented a claim code you registered: ${matched
-                  .map((d) => d.hardware_id)
-                  .join(', ')}. They can connect as soon as they're in.`,
+                description: `Each presented a claim code you registered: ${
+                  matched.length > 20 ? listed(matched.map((d) => d.hardware_id)) : matched.map((d) => d.hardware_id).join(', ')
+                }. They can connect as soon as they're in.`,
                 confirmLabel: `Approve ${matched.length}`,
                 destructive: false,
                 onConfirm: async () => {
@@ -147,7 +150,7 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
               })
             }}
           >
-            Approve all {matched.length}
+            Approve {total > pending.length ? 'these' : 'all'} {matched.length}
           </Button>
         ) : null}
       </div>
@@ -173,74 +176,87 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
 }
 
 const PAGE = 50
+/** How many of those waiting the queue holds: letting them in brings the next ones up. */
+const WAITING = 100
 
-/**
- * Offline first (the longest gone at the top), then online by ID, then revoked. Not by when an
- * online device last spoke: that changes every few seconds, and the list would never hold still.
- */
-export function deviceOrder(a: Device, b: Device) {
-  const rank = (d: Device) => (d.status === 'revoked' ? 2 : d.online ? 1 : 0)
-  const gone = rank(a) === 0 && rank(b) === 0 ? (a.last_seen_at ?? '').localeCompare(b.last_seen_at ?? '') : 0
-  return rank(a) - rank(b) || gone || a.hardware_id.localeCompare(b.hardware_id, undefined, { numeric: true })
+const n = (x: number) => x.toLocaleString('en-GB')
+
+/** A choice for each of `names`, and for one the address asks for that isn't among them. */
+function choices(all: string, names: string[], chosen: string) {
+  const list = chosen && !names.includes(chosen) ? [chosen, ...names] : names
+  return [{ value: '', label: all }, ...list.map((x) => ({ value: x, label: x }))]
 }
 
+/**
+ * The project's devices, a page at a time: Floor finds, filters and counts them, so ten thousand
+ * open as fast as ten. The filters are in the address and the page in the browser's history, so
+ * Back from a device returns to the same rows.
+ */
 export function DevicesFleet() {
-  const scoped = useProjectSlug()
-  const devices = useDevices(true, scoped)
+  const slug = useProjectSlug() ?? ''
   const [params, setParams] = useSearchParams()
+  const location = useLocation()
   const navigate = useNavigate()
   const codesOpen = params.get('add') === '1'
-  const setCodesOpen = (o: boolean) =>
+  const change = (values: Record<string, string>, state?: unknown) =>
     setParams(
       (p) => {
-        if (o) p.set('add', '1')
-        else p.delete('add')
+        for (const [k, v] of Object.entries(values)) {
+          if (v) p.set(k, v)
+          else p.delete(k)
+        }
         return p
       },
-      { replace: true },
+      { replace: true, state },
     )
-  const [query, setQuery] = useState('')
-  const [kind, setKind] = useState(() => params.get('type') ?? '')
-  const [status, setStatus] = useState(() => (params.get('status') === 'revoked' ? 'revoked' : ''))
-  const [presence, setPresence] = useState(() => (['online', 'offline'].includes(params.get('show') ?? '') ? params.get('show')! : 'all'))
-  const [page, setPage] = useState(0)
+  const setCodesOpen = (o: boolean) => change({ add: o ? '1' : '' }, location.state)
 
-  const all = (devices.data ?? []).filter((d) => !scoped || d.project === scoped)
-  const pending = all.filter((d) => d.status === 'pending')
-  const active = all.filter((d) => d.status === 'active')
-  const online = active.filter((d) => d.online)
-  const offline = active.filter((d) => !d.online)
-  const revoked = all.filter((d) => d.status === 'revoked')
-  const kinds = [...new Set(all.map((d) => d.kind).filter(Boolean))].sort()
-  const q = query.trim().toLowerCase()
-  const rows = all
-    .filter(
-      (d) =>
-        d.status !== 'pending' &&
-        (!q ||
-          d.hardware_id.toLowerCase().includes(q) ||
-          d.name.toLowerCase().includes(q) ||
-          (site(d) ?? '').toLowerCase().includes(q) ||
-          (d.firmware_version ?? '').toLowerCase().includes(q)) &&
-        (!kind || d.kind === kind) &&
-        (status ? d.status === status : d.status === 'active') &&
-        (presence === 'all' || (presence === 'online') === d.online),
-    )
-    .sort(deviceOrder)
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE))
-  const at = Math.min(page, pages - 1)
-  const shown = rows.slice(at * PAGE, at * PAGE + PAGE)
-  const filter = (fn: () => void) => {
-    fn()
-    setPage(0)
-  }
+  const kind = params.get('type') ?? ''
+  const firmware = params.get('firmware') ?? ''
+  const org = params.get('org') ?? ''
+  const revoked = params.get('status') === 'revoked'
+  const show = revoked ? 'all' : (['online', 'offline'].find((x) => x === params.get('show')) ?? 'all')
+  const [query, setQuery] = useState(() => params.get('q') ?? '')
+  const search = useDebounced(query.trim())
+  const asked = params.get('q') ?? ''
+  useEffect(() => {
+    // Another search starts at its first page; the same one keeps the page Back came to.
+    if (search !== asked) change({ q: search })
+    // Only what's typed moves the address.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search])
 
-  const none = devices.isSuccess && all.length === pending.length
-  const summary = all.length
-    ? `${all.length - revoked.length} ${all.length - revoked.length === 1 ? 'device' : 'devices'}: ${[
-        `${online.length} online`,
-        offline.length ? `${offline.length} offline` : null,
-        pending.length ? `${pending.length} waiting to join` : null,
+  // Where each page so far started; the last is the one shown.
+  const cursors: string[] = (location.state as { cursors?: string[] } | null)?.cursors ?? []
+  const turn = (to: string[]) => navigate({ search: location.search }, { replace: true, state: { cursors: to } })
+
+  const filter: DeviceFilter = { search: asked, kind, firmware, org }
+  const fleet = useFleetCounts(slug)
+  const matching = useFleetCounts(slug, filter)
+  const list = useDevicePage(slug, {
+    ...filter,
+    ...(revoked ? { status: 'revoked' } : show === 'all' ? { status: 'active' } : { online: show === 'online' }),
+    sort: 'attention',
+    limit: PAGE,
+    cursor: cursors.at(-1),
+  })
+  const waiting = useDevicePage(slug, { status: 'pending', limit: WAITING }, !!fleet.data?.pending)
+  const pending = fleet.data?.pending ? (waiting.data?.devices ?? []) : []
+
+  const all = fleet.data
+  const joined = all ? all.total - all.pending : 0
+  const found = matching.data
+  const total = !found ? null : revoked ? found.revoked : show === 'online' ? found.online : show === 'offline' ? found.offline : found.online + found.offline
+  const rows = list.data?.devices ?? []
+  const start = cursors.length * PAGE
+
+  const none = !!all && joined === 0
+  const here = all ? all.total - all.revoked : 0
+  const summary = all?.total
+    ? `${n(here)} ${here === 1 ? 'device' : 'devices'}: ${[
+        `${n(all.online)} online`,
+        all.offline ? `${n(all.offline)} offline` : null,
+        all.pending ? `${n(all.pending)} waiting to join` : null,
       ]
         .filter(Boolean)
         .join(', ')
@@ -254,14 +270,12 @@ export function DevicesFleet() {
         description={summary}
         actions={
           <>
-            {scoped ? (
-              <Button variant="secondary" asChild>
-                <Link to={paths.provisioning(scoped)} className="no-underline">
-                  <TicketIcon />
-                  Claim codes
-                </Link>
-              </Button>
-            ) : null}
+            <Button variant="secondary" asChild>
+              <Link to={paths.provisioning(slug)} className="no-underline">
+                <TicketIcon />
+                Claim codes
+              </Link>
+            </Button>
             {none && !pending.length ? null : (
               <Button onClick={() => setCodesOpen(true)}>
                 <PlusIcon />
@@ -272,7 +286,7 @@ export function DevicesFleet() {
         }
       />
 
-      {pending.length ? <ApprovalQueue pending={pending} slug={scoped ?? ''} /> : null}
+      {pending.length ? <ApprovalQueue pending={pending} total={fleet.data?.pending ?? 0} slug={slug} /> : null}
 
       {none ? (
         <EmptyState
@@ -286,52 +300,72 @@ export function DevicesFleet() {
           }
         >
           A device appears here when it asks to join. Make claim codes to let yours in by themselves, or try a pretend one with{' '}
-          <span className="font-mono text-[13px]">floor devices simulate {scoped ?? '<project>'}</span>.
+          <span className="font-mono text-[13px]">floor devices simulate {slug}</span>.
         </EmptyState>
       ) : (
         <Card aria-label="Fleet" className="overflow-hidden">
           <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
-            <SearchInput aria-label="Search devices" placeholder="ID, site or firmware" value={query} onChange={(e) => filter(() => setQuery(e.target.value))} />
+            <SearchInput aria-label="Search devices" placeholder="ID, name, site or firmware" value={query} onChange={(e) => setQuery(e.target.value)} />
             <Select
               pill
               aria-label="Type"
               value={kind}
-              onValueChange={(v) => filter(() => setKind(v))}
-              options={[{ value: '', label: 'All types' }, ...kinds.map((k) => ({ value: k, label: k }))]}
+              onValueChange={(v) => change({ type: v })}
+              options={choices('All types', (all?.kinds ?? []).map((x) => x.name).sort(), kind)}
             />
+            {firmware || (all?.firmware.length ?? 0) > 1 ? (
+              <Select
+                pill
+                aria-label="Firmware"
+                value={firmware}
+                onValueChange={(v) => change({ firmware: v })}
+                options={choices('All firmware', (all?.firmware ?? []).map((x) => x.name).sort((a, b) => b.localeCompare(a, undefined, { numeric: true })), firmware)}
+              />
+            ) : null}
+            {org || all?.orgs.length ? (
+              <Select
+                pill
+                aria-label="Organization"
+                value={org}
+                onValueChange={(v) => change({ org: v })}
+                options={choices('All organizations', (all?.orgs ?? []).map((x) => x.name).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), org)}
+              />
+            ) : null}
             <Select
               pill
               aria-label="Status"
-              value={status}
-              onValueChange={(v) => filter(() => setStatus(v))}
+              value={revoked ? 'revoked' : ''}
+              onValueChange={(v) => change({ status: v, show: '' })}
               options={[
                 { value: '', label: 'Approved' },
-                { value: 'revoked', label: `Revoked${revoked.length ? ` (${revoked.length})` : ''}` },
+                { value: 'revoked', label: `Revoked${all?.revoked ? ` (${n(all.revoked)})` : ''}` },
               ]}
             />
-            <ToggleGroup
-              type="single"
-              variant="segment"
-              size="sm"
-              aria-label="Online or offline"
-              className="sm:ml-auto"
-              value={presence}
-              onValueChange={(v) => v && filter(() => setPresence(v))}
-            >
-              <ToggleGroupItem value="all">All {devices.data ? active.length : ''}</ToggleGroupItem>
-              <ToggleGroupItem value="online">Online {devices.data ? online.length : ''}</ToggleGroupItem>
-              <ToggleGroupItem value="offline">Offline {devices.data ? offline.length : ''}</ToggleGroupItem>
-            </ToggleGroup>
+            {revoked ? null : (
+              <ToggleGroup
+                type="single"
+                variant="segment"
+                size="sm"
+                aria-label="Online or offline"
+                className="sm:ml-auto"
+                value={show}
+                onValueChange={(v) => v && change({ show: v === 'all' ? '' : v })}
+              >
+                <ToggleGroupItem value="all">All {found ? n(found.online + found.offline) : ''}</ToggleGroupItem>
+                <ToggleGroupItem value="online">Online {found ? n(found.online) : ''}</ToggleGroupItem>
+                <ToggleGroupItem value="offline">Offline {found ? n(found.offline) : ''}</ToggleGroupItem>
+              </ToggleGroup>
+            )}
           </div>
-          {devices.isLoadingError ? (
-            <LoadError error={devices.error} what="the devices" />
-          ) : devices.isPending ? (
+          {list.isLoadingError ? (
+            <LoadError error={list.error} what="the devices" />
+          ) : list.isPending ? (
             <SkeletonRows />
-          ) : rows.length === 0 ? (
+          ) : rows.length === 0 && !cursors.length ? (
             <p className="m-0 px-4 py-4 text-subtle">No devices match these filters.</p>
           ) : (
             <>
-              <Table stackBelow={640} stack="lines" className="text-[14px]">
+              <Table stackBelow={640} stack="lines" aria-busy={list.isPlaceholderData} className={cn('text-[14px] transition-opacity', list.isPlaceholderData && 'opacity-60')}>
                 <TableHeader>
                   <tr>
                     <TableHead>Device</TableHead>
@@ -342,7 +376,7 @@ export function DevicesFleet() {
                   </tr>
                 </TableHeader>
                 <TableBody>
-                  {shown.map((d) => {
+                  {rows.map((d) => {
                     const gone = d.status === 'active' && !d.online
                     return (
                       <TableRow
@@ -387,16 +421,27 @@ export function DevicesFleet() {
                 </TableBody>
               </Table>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-4 py-2.5">
-                <span className="text-[13px] text-muted-foreground">
-                  {shown.length === rows.length ? rows.length : `${at * PAGE + 1}-${at * PAGE + shown.length} of ${rows.length}`}{' '}
-                  {status === 'revoked' ? 'revoked ' : ''}{rows.length === 1 ? 'device' : 'devices'}{offline.length && presence === 'all' && !status ? ', offline first' : ''}
+                <span className="text-[13px] text-muted-foreground tabular-nums">
+                  {!rows.length
+                    ? 'No more devices'
+                    : total === null
+                      ? `${n(start + 1)}-${n(start + rows.length)}`
+                      : total <= rows.length && !start
+                        ? `${n(rows.length)} ${revoked ? 'revoked ' : ''}${rows.length === 1 ? 'device' : 'devices'}`
+                        : `${n(start + 1)}-${n(start + rows.length)} of ${n(total)} ${revoked ? 'revoked ' : ''}devices`}
+                  {rows.length && found?.offline && show === 'all' && !revoked ? ', offline first' : ''}
                 </span>
-                {pages > 1 ? (
+                {cursors.length || list.data?.next ? (
                   <span className="flex gap-2">
-                    <Button size="sm" variant="secondary" disabled={at === 0} onClick={() => setPage(at - 1)}>
+                    <Button size="sm" variant="secondary" disabled={!cursors.length || list.isPlaceholderData} onClick={() => turn(cursors.slice(0, -1))}>
                       Previous
                     </Button>
-                    <Button size="sm" variant="secondary" disabled={at >= pages - 1} onClick={() => setPage(at + 1)}>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!list.data?.next || list.isPlaceholderData}
+                      onClick={() => turn([...cursors, list.data!.next!])}
+                    >
                       Next
                     </Button>
                   </span>

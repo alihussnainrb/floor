@@ -359,6 +359,33 @@ A product backend hears about presence and command results through webhooks
 (`device.online`, `device.offline`, `device.command`; see [webhooks.md](webhooks.md)), or live
 over the realtime hub.
 
+## The device list
+
+`GET /v1/projects/{slug}/devices` (and `/v1/admin/devices`, across projects) in
+`crates/devices/src/list.rs`:
+
+- **Pages:** with `limit` (1-500) or `cursor` it answers `{devices, next}`; `next` is the cursor of
+  the page after, `null` on the last. Without either it answers every device as a plain array, as
+  before there were pages: older CLIs and apps read that. A backend's `cx.devices` is always the whole
+  list too.
+- **Filters:** `status`, `online`, `search` (hardware id, name, type, firmware and label values),
+  `org`, `kind`, `firmware`, `ids` (up to 100).
+- **Order:** `sort=id` (the default; nothing a device does moves it, so use it to read a whole
+  fleet), `attention` (waiting, then offline with the longest gone first) or `recent`. A device
+  that changes state between two pages can be missed or seen twice in the last two.
+- **A cursor is the last device's place in the order**, not a count to skip, so a late page costs
+  what the first does. It's opaque to callers and belongs to one `sort`.
+- **`GET …/fleet/counts`** takes the same filters and counts the matches by state, type, firmware
+  and organization in one query (the 200 largest of each).
+- **`GET …/devices/{hw}/neighbors`** has the devices before and after one, for the arrows on its
+  page.
+- **Indexes:** `devices_project_state_idx` (project, status, online, hardware id) serves the
+  states and the counts. `last_seen_at` has none on purpose: it changes with every message, and an
+  index would make each of those writes dearer. Sorting 10,000 devices by it takes about 6 ms.
+
+In the console, never read the whole list: `useDevicePage` for rows, `useFleetCounts` for numbers,
+`useDevicesNamed` for a few known devices.
+
 ## Provisioning
 
 **Fleet › Provisioning** decides who gets in:
@@ -397,6 +424,7 @@ hub sends its `devices` and `mqtt:` messages only to that organization's members
 ```bash
 floor claim-codes create sl --count 50 --label "Johar Town batch" --auto-approve   # printed once
 floor devices list --status pending
+floor devices list sl --offline --search "johar town" --limit 20   # also --online --org --type --firmware
 floor devices approve sl/SL-GW-0231
 floor devices revoke sl/SL-GW-0217     # no new tokens; the current one stops within the hour
 ```

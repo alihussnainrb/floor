@@ -26,6 +26,8 @@ import {
   type CreateRoute,
   type UpdateRoute,
   type Device,
+  type DeviceFilter,
+  type DevicePageQuery,
   type CreateClaimCodes,
   type CreateClient,
   type BlobRule,
@@ -534,13 +536,58 @@ export function useRotateClientSecret(slug: string) {
 
 // Devices -------------------------------------------------------------------------------------
 
-/** Every project's devices (super admins), or (with `project`) one project's. */
-export function useDevices(enabled = true, project?: string) {
+/** One page of a project's devices, or (without one) of every project's, for super admins. */
+export function useDevicePage(project: string | undefined, query: DevicePageQuery, enabled = true) {
   return useQuery({
-    queryKey: project ? [...keys.devices, 'project', project] : keys.devices,
-    queryFn: () => api.listDevices({ project }),
+    queryKey: [...keys.devices, 'page', project ?? '', query],
+    queryFn: () => api.devicePage(project, query),
     refetchInterval: 10_000,
+    // The rows stay while the next page or a filter's answer comes; another project's don't.
+    placeholderData: (before, q) => (q?.queryKey[2] === (project ?? '') ? before : undefined),
     enabled,
+  })
+}
+
+/** How many of a project's devices match, by state, type, firmware and organization. */
+export function useFleetCounts(slug: string | undefined, filter: DeviceFilter = {}, enabled = true) {
+  return useQuery({
+    queryKey: [...keys.devices, 'counts', slug, filter],
+    queryFn: () => api.fleetCounts(slug!, filter),
+    refetchInterval: 10_000,
+    placeholderData: (before, q) => (q?.queryKey[2] === slug ? before : undefined),
+    enabled: enabled && !!slug,
+  })
+}
+
+/**
+ * The devices a page mentions, by hardware id, for their site, name and state. Past the first
+ * `most` they're left out, and the page says nothing about those.
+ */
+export function useDevicesNamed(slug: string, hardwareIds: string[], most = 300) {
+  const ids = [...new Set(hardwareIds)].filter(Boolean).sort().slice(0, most)
+  const chunks = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100))
+  return useQueries({
+    queries: chunks.map((chunk) => ({
+      queryKey: [...keys.devices, 'named', slug, chunk],
+      queryFn: () => api.devicesNamed(slug, chunk),
+      refetchInterval: 30_000,
+      enabled: !!slug,
+    })),
+    combine: byHardwareId,
+  })
+}
+
+function byHardwareId(results: { data?: Device[] }[]) {
+  return new Map(results.flatMap((r) => r.data ?? []).map((d) => [d.hardware_id, d]))
+}
+
+/** The devices before and after one in the list. */
+export function useDeviceNeighbors(slug: string, id: string) {
+  return useQuery({
+    queryKey: [...keys.device(id), 'neighbors'],
+    queryFn: () => api.deviceNeighbors(slug, id),
+    refetchInterval: 30_000,
+    enabled: !!slug && !!id,
   })
 }
 

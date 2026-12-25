@@ -66,7 +66,7 @@ import {
 import { usePaneCrumb } from '@/lib/crumb'
 import { useDocumentTitle } from '@/lib/media'
 import { paths } from '@/lib/paths'
-import { useDevices } from '@/lib/queries'
+import { useDevicesNamed } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn, formatDateTime, formatTime, formatWhen, plural } from '@/lib/utils'
 
@@ -1157,10 +1157,13 @@ function labelsText(f: RuleFiring) {
 
 function FiringCard({ d, unit }: { d: RuleDetail; unit?: string | null }) {
   const slug = useProjectSlug() ?? ''
-  const devices = useDevices(true, slug)
   const [all, setAll] = useState(false)
+  const shown = all ? d.firing : d.firing.slice(0, 8)
   // A device's page goes by its id; the rule knows it by its hardware id.
-  const page = new Map((devices.data ?? []).map((x) => [x.hardware_id, x.id]))
+  const known = useDevicesNamed(
+    slug,
+    shown.map((f) => f.device),
+  )
   return (
     <Card aria-labelledby="rule-firing" className="gap-0 overflow-hidden p-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3">
@@ -1190,11 +1193,11 @@ function FiringCard({ d, unit }: { d: RuleDetail; unit?: string | null }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(all ? d.firing : d.firing.slice(0, 8)).map((f) => (
+            {shown.map((f) => (
               <TableRow key={f.device}>
                 <TableCell>
-                  {page.has(f.device) ? (
-                    <Link to={paths.device(slug, page.get(f.device)!)} className="font-medium text-heading no-underline hover:underline">
+                  {known.has(f.device) ? (
+                    <Link to={paths.device(slug, known.get(f.device)!.id)} className="font-medium text-heading no-underline hover:underline">
                       {f.device}
                     </Link>
                   ) : (

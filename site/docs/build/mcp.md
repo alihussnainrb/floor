@@ -20,7 +20,7 @@ Curated read tools:
 | `list_deployments`, `get_deployment` | deployments, and one with its events, build log and what it changes in who may do what |
 | `list_roles` | a project's roles and how many people hold each; with organizations on, what each organization role may do, whether your code or the console says so, and which routes check it |
 | `get_functions` | a project's [functions](/docs/build/functions): the live version, how each event handler does, the latest failures, the instances running, the processor time and memory they used on each of the last 7 days, and what they printed lately |
-| `list_devices` | a project's devices, by text, state, organization or firmware, with counts by state and firmware |
+| `list_devices` | a project's devices, by text, state, type, organization or firmware: how many match, counted by each of those, and up to 500 of them at a time |
 | `get_device` | one device: state, firmware, health, whether it sends too fast, the configuration it has and should have, and whether it answers Floor Connect |
 | `device_logs`, `device_diagnostics` | a Linux device's own system logs, and a health check run on it now |
 | `search_logs` | what your apps print, with each request and trigger |
