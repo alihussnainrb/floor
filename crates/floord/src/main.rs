@@ -354,6 +354,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             mtx_recordings_path: m.mtx_recordings_path.clone(),
             recordings_dir: m.recordings_dir.clone(),
             segment: m.segment.clone(),
+            unit: m.unit.clone().filter(|u| !u.is_empty()),
             weak_kbps: m.weak_kbps,
             ..floor_media::MediaConfig::dev()
         },

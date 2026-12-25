@@ -11,12 +11,15 @@
 //! - **Snapshots**: one JPEG frame through ffmpeg, waking an idle camera briefly if needed.
 //! - **Recording**: MediaMTX records cameras marked `record` in segments; Floor uploads finished
 //!   segments to the project's blob storage and deletes them after `record_days`.
+//! - **MediaMTX itself** runs only while a project has a camera, when Floor is given its unit
+//!   ([`MediaConfig::unit`]).
 
 pub mod cameras;
 pub mod http;
 pub mod leases;
 mod mtx;
 pub mod recordings;
+mod server;
 pub mod snapshot;
 
 use std::collections::{HashMap, HashSet};
@@ -51,6 +54,12 @@ pub struct MediaConfig {
     pub recordings_dir: Option<PathBuf>,
     /// Recording segment length, e.g. `5m`.
     pub segment: String,
+    /// MediaMTX's systemd unit, e.g. `mediamtx.service`: Floor starts it with the first camera
+    /// and stops it after the last one. `None`: MediaMTX is always running, and not Floor's to
+    /// start.
+    pub unit: Option<String>,
+    /// The `systemctl` that does it.
+    pub systemctl: PathBuf,
     /// Below this, a publishing camera shows as weak.
     pub weak_kbps: i64,
     /// A lease lapses this long after its last renewal (viewers renew at half of it).
@@ -69,6 +78,8 @@ impl MediaConfig {
             mtx_recordings_path: "/recordings".into(),
             recordings_dir: None,
             segment: "5m".into(),
+            unit: None,
+            systemctl: "systemctl".into(),
             weak_kbps: 300,
             lease_ttl: Duration::from_secs(60),
             grace: Duration::from_secs(30),
@@ -90,6 +101,9 @@ pub(crate) struct PathStatus {
 #[derive(Default)]
 pub(crate) struct Live {
     pub reachable: bool,
+    /// Whether Floor last started (`true`) or stopped MediaMTX's unit; `None` before the first
+    /// time, and after a failure, which is then tried again.
+    pub running: Option<bool>,
     pub paths: HashMap<String, PathStatus>,
     pub polled_at: Option<Instant>,
     /// Camera → when it started being wanted this time.
@@ -181,7 +195,10 @@ impl MediaState {
 
     /// One round: poll, expire leases, reconcile pushes and recording.
     pub async fn tick(&self) {
-        self.poll().await;
+        // Before devices are told to push: MediaMTX is there by the time they do.
+        if self.run_server().await {
+            self.poll().await;
+        }
         if let Err(e) = leases::expire(self).await {
             tracing::warn!(error = %e, "expiring viewer leases failed");
         }

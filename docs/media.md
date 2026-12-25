@@ -7,6 +7,12 @@ apps watch over WebRTC (WHEP). Floor's `media` module is the control plane on to
   uplink.
 - **Viewer tokens**, **live status**, **snapshots** and **recording**.
 
+**MediaMTX runs only while a project has a camera.** With `unit` set (`install.sh` sets it), floord
+starts `mediamtx.service` when the first camera is added, before it tells the device to push, and
+stops it after the last one is deleted: about 40 MB saved on a server without cameras. The console and
+`floor media status` say it's off rather than down. A device can't publish while it's off, but a
+stream that isn't a camera can't be watched either.
+
 ## Cameras
 
 A camera is a stream one of the project's devices pushes to `<project>/<device>/<stream>`:
@@ -127,6 +133,7 @@ ffmpeg = "ffmpeg"                             # unset: no snapshots
 mtx_recordings_path = "/recordings"           # the recordings folder as MediaMTX sees it
 recordings_dir = "/var/lib/floor/recordings"  # the same folder as floord sees it
 segment = "5m"
+unit = "mediamtx.service"                     # floord runs it while a project has a camera; unset or "": it always runs
 weak_kbps = 300
 ```
 

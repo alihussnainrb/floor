@@ -154,6 +154,12 @@ async fn services(s: &SettingsState) -> Vec<ServiceStatus> {
     match &s.media {
         None => out.push(service("MediaMTX", "not set up (media)", "off", None)),
         Some(m) => match floor_media::cameras::overview(m).await {
+            Ok(o) if !o.needed => out.push(service(
+                "MediaMTX",
+                "starts with the first camera",
+                "off",
+                None,
+            )),
             Ok(o) => out.push(service(
                 "MediaMTX",
                 format!("{} cameras, {} live", o.cameras, o.live),

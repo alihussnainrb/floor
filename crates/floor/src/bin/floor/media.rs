@@ -128,7 +128,9 @@ pub async fn media(client: &Client, cmd: MediaCmd, json: bool) -> anyhow::Result
             }
             println!(
                 "MediaMTX  {}",
-                if o.mediamtx {
+                if !o.needed {
+                    "off until a project has a camera"
+                } else if o.mediamtx {
                     "answering"
                 } else {
                     "not answering"

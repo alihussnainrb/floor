@@ -2867,6 +2867,8 @@ export interface ViewerLease {
 
 export interface MediaOverview {
   mediamtx: boolean
+  /** False while no project has a camera: Floor keeps the video server stopped until one does. */
+  needed: boolean
   cameras: number
   live: number
   weak: number

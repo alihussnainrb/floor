@@ -86,7 +86,7 @@ Secrets can sit in the file too (`password`, `smtp_url`, `client_secret`, `api_k
 
 It downloads Floor's newest release from [GitHub](https://github.com/alihussnainrb/floor/releases) (floord, the console and the install files, built by the repository's `floord-release` workflow), checks it against the release's `SHA256SUMS`, unpacks it in `/var/lib/floor-releases` and runs the install script in it. That script is safe to run again; it never overwrites secrets or data. It:
 
-1. installs Postgres 17 with TimescaleDB, PostGIS and pgvector, Valkey (Redis 7 on Ubuntu), pgBackRest, Podman and ffmpeg, plus MediaMTX checked against a pinned SHA-256;
+1. installs Postgres 17 with TimescaleDB, PostGIS and pgvector, Valkey (Redis 7 on Ubuntu), pgBackRest, Podman and ffmpeg, plus MediaMTX checked against a pinned SHA-256, which runs only while a project has a camera;
 2. sizes Postgres for the machine's memory, and adds a swap file under 6 GB;
 3. writes the secrets once to `/etc/floor/floord.env` (mode 0600): the master key, the admin token and the database passwords;
 4. writes `/etc/floor/floord.toml` with your hostname, and runs Garage for the projects' files at `files.<your hostname>`;

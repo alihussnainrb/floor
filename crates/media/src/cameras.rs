@@ -262,6 +262,7 @@ pub async fn overview(s: &MediaState) -> Result<MediaOverview> {
     .await?;
     Ok(MediaOverview {
         mediamtx: s.mediamtx_reachable(),
+        needed: s.config.unit.is_none() || !cams.is_empty(),
         cameras: cams.len() as i64,
         live: count(CameraStatus::Live),
         weak: count(CameraStatus::Weak),
