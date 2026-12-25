@@ -570,6 +570,8 @@ export interface RestoreDrill {
 export interface BackupStatus {
   configured: boolean
   repository: string
+  /** false: on the server's own disk, with the data. null until floord has asked pgBackRest. */
+  off_server: boolean | null
   ok: boolean
   error: string | null
   backups: Backup[]

@@ -2949,8 +2949,12 @@ pub struct RestoreDrill {
 pub struct BackupStatus {
     /// `false` when floord has no `data.backups` settings.
     pub configured: bool,
-    /// Where backups go, e.g. `Cloudflare R2 · floor-backups`.
+    /// Where backups go, as floord's settings call it, e.g. `Amazon S3 · floor-backups`.
     pub repository: String,
+    /// Whether they are kept off this server, as pgBackRest itself says: `false` when losing the
+    /// server's disk loses them too. Unset until floord has asked, soon after it starts.
+    #[serde(default)]
+    pub off_server: Option<bool>,
     pub ok: bool,
     pub error: Option<String>,
     /// Newest first.

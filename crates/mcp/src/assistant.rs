@@ -612,6 +612,7 @@ const FLOOR_WIDE: &[&str] = &[
     "audit_log",
     "list_releases",
     "queues",
+    "backup_status",
 ];
 
 fn tools(customer: bool, ui: &[UiTool]) -> Vec<ToolDefinition> {
@@ -689,6 +690,11 @@ fn tools(customer: bool, ui: &[UiTool]) -> Vec<ToolDefinition> {
         (
             "queues",
             "Job queues: waiting, running, failed and dead jobs per queue.",
+            no_args(),
+        ),
+        (
+            "backup_status",
+            "Floor's own backups: where they are kept and whether that is off the server, the newest ones, how far back a restore can go, whether the change log (WAL) arrives, and the last restore drills.",
             no_args(),
         ),
         (
@@ -806,6 +812,7 @@ pub fn label(name: &str, a: &Map<String, Value>) -> String {
         "audit_log" => "Looked at the audit log".into(),
         "list_releases" => "Looked at releases".into(),
         "queues" => "Looked at job queues".into(),
+        "backup_status" => "Looked at the backups".into(),
         "read_api" => format!(
             "Looked at {}",
             short(
@@ -970,6 +977,7 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
         }
         "list_releases" => "/v1/admin/releases".into(),
         "queues" => "/v1/admin/queues".into(),
+        "backup_status" => "/v1/admin/backups".into(),
         "read_api" => {
             let p: ReadParam = args(a)?;
             api_path(&p.path)?;

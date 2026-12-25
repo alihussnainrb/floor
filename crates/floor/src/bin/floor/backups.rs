@@ -54,6 +54,12 @@ pub async fn backups(client: &Client, cmd: BackupsCmd, json: bool) -> anyhow::Re
                 return Ok(());
             }
             println!("Repository   {}", s.repository);
+            if s.off_server == Some(false) {
+                println!(
+                    "             ON THE SERVER'S OWN DISK: losing it loses the backups too \
+                     (sudo floor-backups s3, on the server)"
+                );
+            }
             println!(
                 "Status       {}",
                 match (&s.ok, &s.error) {

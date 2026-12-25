@@ -32,7 +32,7 @@ Curated read tools:
 
 `alerts`, `queues`, `list_releases`, `list_deployments` and `search_logs` take a `project`; without one they go through each of your projects.
 
-If you run Floor yourself, a super user's token also gets `query_metrics` (PromQL over Floor's metrics) and `audit_log` (who changed what).
+If you run Floor yourself, a super user's token also gets `query_metrics` (PromQL over Floor's metrics), `audit_log` (who changed what) and `backup_status` (whether the server's backups are off the server, how far back they go, and the last restore drills).
 
 Tools that control a Linux device, through [Floor Connect](/docs/services/floor-connect):
 
