@@ -29,7 +29,7 @@ PR #19 is merged and live since 2026-12-24.
 | Issue | What | State |
 |---|---|---|
 | YAR-177 | Protocol spec, `docs/functions.md` | done in PR #19 |
-| YAR-178 | `@usefloor/functions` (routes, access, events, cx, build, manifest, `testApp`) | done and reviewed in PR #19; 0.1.0 is on npm since 2026-12-25; left: sub-minute guard |
+| YAR-178 | `@usefloor/functions` (routes, access, events, cx, build, manifest, `testApp`) | done and reviewed in PR #19; 0.1.0 is on npm since 2026-12-25 |
 | YAR-179 | Rust 0.7 functions mode | done (`crates/floor/src/functions`, `examples/functions/gate-rust`); left: publish 0.7 to crates.io |
 | YAR-180 | Engine: deliver triggers as signed HTTP | done in PR #19 (`crates/engine/src/functions`: `manifest`, `queue`, `deliver`) |
 | YAR-181 | Bindings socket in floord | done in PR #19 (`crates/engine/src/functions/bindings.rs`) |
