@@ -125,16 +125,18 @@ export function BillLines({ lines, paid, costs = true }: { lines: BillLine[]; pa
 /** A neutral callout: a toned icon chip, its words, and an action on the right. */
 export function Callout({
   tone,
+  icon,
   title,
   children,
   action,
 }: {
   tone: 'warning' | 'danger'
+  icon?: LucideIcon
   title: React.ReactNode
   children?: React.ReactNode
   action?: React.ReactNode
 }) {
-  const Icon: LucideIcon = tone === 'danger' ? CircleAlertIcon : TriangleAlertIcon
+  const Icon: LucideIcon = icon ?? (tone === 'danger' ? CircleAlertIcon : TriangleAlertIcon)
   return (
     <Card role={tone === 'danger' ? 'alert' : 'status'} className="flex-row flex-wrap items-center gap-3 px-4 py-3.5">
       <span

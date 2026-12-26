@@ -9,6 +9,7 @@ import {
   type RequestStatus,
   type AccountsMode,
   type FeatureStatus,
+  type FunctionCallQuery,
   authApi,
   type AuthDomainEnrollment,
   type AuthSettings,
@@ -1387,6 +1388,35 @@ export function useDeployment(slug: string, id: string) {
     // Follow it closely while it builds; a finished one changes only when promoted or removed.
     refetchInterval: (q) =>
       q.state.data && !['pending', 'deploying'].includes(q.state.data.status) ? 30_000 : 3_000,
+  })
+}
+
+/** A project's functions: the live version, its instances and handlers, and the last days. */
+export function useFunctions(slug: string) {
+  return useQuery({ queryKey: ['functions', slug, 'status'], queryFn: () => api.functions(slug), refetchInterval: 10_000 })
+}
+
+/** A page of the last day's calls, newest first. `live` keeps asking for new ones. */
+export function useFunctionCalls(slug: string, query: FunctionCallQuery, live: boolean) {
+  return useQuery({
+    queryKey: ['functions', slug, 'calls', query],
+    queryFn: () => api.functionCalls(slug, query),
+    refetchInterval: live ? 2_000 : false,
+    placeholderData: (before, q) => (q?.queryKey[1] === slug ? before : undefined),
+  })
+}
+
+/** One call. `follow` keeps looking after it's over: its job was put back in the queue. */
+export function useFunctionCall(slug: string, id: string, follow = false) {
+  return useQuery({
+    queryKey: ['functions', slug, 'call', id],
+    queryFn: () => api.functionCall(slug, id),
+    refetchInterval: (q) => {
+      const c = q.state.data
+      if (c?.result === 'running') return 1_000
+      // The event's last try isn't over, or there's another to come.
+      return follow || ['running', 'retried'].includes(c?.tries[0]?.result ?? '') ? 3_000 : false
+    },
   })
 }
 

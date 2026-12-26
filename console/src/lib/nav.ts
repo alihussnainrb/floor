@@ -59,6 +59,7 @@ const CUSTOMER_PAGES = new Set([
   '/fleet/provisioning',
   '/fleet/cameras',
   '/code/deploys',
+  '/code/functions',
   '/data',
   '/data/sql',
   '/data/files',
@@ -119,6 +120,7 @@ function allProjectGroups(slug: string, root: string): NavGroup[] {
       icon: CodeIcon,
       items: [
         { label: 'Deploys', to: paths.deploys(slug) },
+        { label: 'Functions', to: paths.functions(slug) },
       ],
     },
     {
