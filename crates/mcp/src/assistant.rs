@@ -67,8 +67,9 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
-    AuditParam, DeploymentParam, DeploymentsParam, DevicesParam, FunctionsParam, LogsParam,
-    MetricsParam, ProjectParam, ReadDocParam, SearchDocsParam, enc, forward, qs,
+    AuditParam, DeploymentParam, DeploymentsParam, DevicesParam, FunctionCallParam,
+    FunctionCallsParam, FunctionsParam, LogsParam, MetricsParam, ProjectParam, ReadDocParam,
+    SearchDocsParam, enc, forward, qs,
 };
 
 /// The user agent of the assistant's calls: the audit log's client.
@@ -663,6 +664,16 @@ fn tools(customer: bool, ui: &[UiTool]) -> Vec<ToolDefinition> {
             schema::<FunctionsParam>(),
         ),
         (
+            "list_function_calls",
+            "Every call of a project's functions in the last 24 hours, one by one, newest first: requests, MQTT messages, device events, jobs and schedules, how each ended, how long it took and why it failed. `result` \"failed\" has what went wrong.",
+            schema::<FunctionCallsParam>(),
+        ),
+        (
+            "get_function_call",
+            "One call of a project's functions, by its id: every try, where the time went, who called, what the handler got and what it printed. The console's page of a call has its id in its path.",
+            schema::<FunctionCallParam>(),
+        ),
+        (
             "list_devices",
             "A project's devices: how many match, by state, type, firmware version and organization, and a page of them (hardware id, name, type, state, firmware, organization, labels, last seen), with `next` for the page after.",
             schema::<DevicesParam>(),
@@ -796,6 +807,20 @@ pub fn label(name: &str, a: &Map<String, Value>) -> String {
         ),
         "list_roles" => format!("Looked at {}'s roles", project.unwrap_or("?")),
         "get_functions" => format!("Looked at {}'s functions", project.unwrap_or("?")),
+        "list_function_calls" => match str_arg(a, "search") {
+            Some(q) => format!(
+                "Searched the calls of {}'s functions for “{}”",
+                project.unwrap_or("?"),
+                short(q, 50)
+            ),
+            None => format!(
+                "Looked at the calls of {}'s functions",
+                project.unwrap_or("?")
+            ),
+        },
+        "get_function_call" => {
+            format!("Looked at a call of {}'s functions", project.unwrap_or("?"))
+        }
         "list_devices" => match str_arg(a, "search") {
             Some(q) => format!(
                 "Searched {}'s devices for “{}”",
@@ -946,6 +971,11 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
             return Ok(Read::Together(paths, crate::devices_answer));
         }
         "get_functions" => return Ok(Read::Functions(args(a)?)),
+        "list_function_calls" => {
+            let path = crate::function_calls_path(&args(a)?);
+            return Ok(Read::Together(vec![path], crate::function_calls_answer));
+        }
+        "get_function_call" => crate::function_call_path(&args(a)?),
         "whoami" => "/v1/auth/me".into(),
         "list_projects" => "/v1/projects".into(),
         "get_project" => {

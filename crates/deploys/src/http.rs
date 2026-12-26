@@ -14,6 +14,7 @@ use floor::api::{
     GithubRepositories, GithubTokenExchange, LinkRepo, LinkedRepo, PutDeployVariable, ReleaseFile,
 };
 use floor_core::{Error, Result};
+use floor_engine::functions::calls;
 use floor_identity::Principal;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -77,6 +78,8 @@ pub fn operator_router(state: DeploysState) -> Router {
             axum::routing::delete(unlink),
         )
         .route("/projects/{slug}/functions", get(functions_status))
+        .route("/projects/{slug}/functions/calls", get(functions_calls))
+        .route("/projects/{slug}/functions/calls/{id}", get(functions_call))
         .route("/projects/{slug}/deploy-variables", get(vars))
         .route(
             "/projects/{slug}/deploy-variables/{environment}/{name}",
@@ -346,11 +349,52 @@ async fn unlink(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+struct FunctionsParams {
+    lines: Option<bool>,
+}
+
 async fn functions_status(
     State(s): State<DeploysState>,
     Path(slug): Path<String>,
+    Query(p): Query<FunctionsParams>,
 ) -> Result<Json<functions::Status>> {
-    Ok(Json(functions::status(&s, &slug).await?))
+    let lines = p.lines.unwrap_or(true);
+    Ok(Json(functions::status(&s, &slug, lines).await?))
+}
+
+#[derive(Deserialize)]
+struct CallsParams {
+    limit: Option<usize>,
+    before: Option<Uuid>,
+    kind: Option<String>,
+    result: Option<String>,
+    cold: Option<bool>,
+    q: Option<String>,
+}
+
+async fn functions_calls(
+    State(s): State<DeploysState>,
+    Path(slug): Path<String>,
+    Query(p): Query<CallsParams>,
+) -> Result<Json<calls::Page>> {
+    let some = |v: Option<String>| v.filter(|v| !v.is_empty());
+    let filter = calls::Filter {
+        limit: p.limit.unwrap_or(50),
+        before: p.before,
+        kind: some(p.kind),
+        result: some(p.result),
+        cold: p.cold.unwrap_or(false),
+        q: some(p.q),
+    };
+    Ok(Json(functions::calls(&s, &slug, &filter).await?))
+}
+
+async fn functions_call(
+    State(s): State<DeploysState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+) -> Result<Json<functions::CallStatus>> {
+    Ok(Json(functions::call(&s, &slug, id).await?))
 }
 
 async fn vars(

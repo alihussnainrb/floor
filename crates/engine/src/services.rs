@@ -30,6 +30,10 @@ pub struct ClaimedJob {
     pub attempt: u32,
     /// Its queue won't retry it if this attempt fails.
     pub last: bool,
+    /// How many attempts its queue makes.
+    pub tries: u32,
+    /// Since when it could have been claimed, when that's known.
+    pub due: Option<time::OffsetDateTime>,
 }
 
 /// How long a backend has for a job before its queue gives it to someone else.
@@ -1373,6 +1377,8 @@ impl Services for FloorServices {
                     json: j.payload.to_string(),
                     attempt: j.attempt.max(1) as u32,
                     last: j.attempt >= j.max_attempts,
+                    tries: j.max_attempts.max(1) as u32,
+                    due: j.run_at,
                 })
                 .collect())
         })

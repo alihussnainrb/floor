@@ -20,6 +20,8 @@ agents can work with Floor: read deployments, functions, logs, alerts, devices, 
     who sets them and the routes that check them;
   - `get_functions`: the live version, its handlers' counts, the latest failures and instances as
     JSON, then the newest lines the functions printed as text (`lines`, 100 unless it says);
+  - `list_function_calls`: the last day's calls, a line each, by kind, result, cold start or a
+    search; `get_function_call`: one of them as JSON, with its tries, timing and printed lines;
   - `list_devices` (search, state, type, organization, firmware): counts of every match from
     `fleet/counts`, and a page of the devices with `next` for the one after
     ([the device list](devices.md#the-device-list)); `get_device` (with its configuration);

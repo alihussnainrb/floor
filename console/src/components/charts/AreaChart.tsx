@@ -16,7 +16,7 @@ function niceStep(span: number, ticks = 3) {
 }
 
 /** A smooth path through the points (monotone cubic: never overshoots between two readings). */
-function smooth(xy: [number, number][]) {
+export function smooth(xy: [number, number][]) {
   if (xy.length < 2) return xy.length ? `M${xy[0][0]},${xy[0][1]}` : ''
   const n = xy.length
   const d: number[] = []

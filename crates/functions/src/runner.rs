@@ -77,7 +77,8 @@ impl Runner {
 
 /// What to run.
 pub(crate) struct Launch<'a> {
-    pub id: &'a str,
+    /// Its number: its folder's, its unit's and its sandbox's.
+    pub number: u32,
     /// The instance's folder; its sockets are in `sock`.
     pub dir: &'a Path,
     pub app: &'a Path,
@@ -174,7 +175,7 @@ async fn systemctl(args: &[&str]) -> io::Result<String> {
 
 impl Child {
     pub async fn start(config: &Config, l: Launch<'_>, log: &Arc<Log>) -> io::Result<Self> {
-        let id = l.id.to_owned();
+        let (number, id) = (l.number, l.number.to_string());
         let bun = l.bun.then_some(config.bun.as_path());
         match &config.runner {
             Runner::Process => {
@@ -188,7 +189,7 @@ impl Child {
                 c.current_dir(l.app).envs(l.env);
                 Ok(Self {
                     id,
-                    process: logged(c, log)?,
+                    process: logged(c, number, log)?,
                     kind: Kind::Process,
                     knows_addresses: false,
                 })
@@ -216,7 +217,7 @@ impl Child {
                 }
                 Ok(Self {
                     id,
-                    process: logged(c, log)?,
+                    process: logged(c, number, log)?,
                     kind: Kind::Gvisor {
                         runsc: g.runsc.clone(),
                         state,
@@ -259,7 +260,7 @@ impl Child {
                 let to = log.clone();
                 let output = tokio::spawn(async move {
                     while let Ok((s, _)) = output.accept().await {
-                        tokio::spawn(read_lines(s, to.clone()));
+                        tokio::spawn(read_lines(s, number, to.clone()));
                     }
                 })
                 .abort_handle();
@@ -470,18 +471,19 @@ pub(crate) async fn stop_left_units() {
 }
 
 /// Starts `c` with what it prints going to `log`.
-fn logged(mut c: Command, log: &Arc<Log>) -> io::Result<tokio::process::Child> {
+fn logged(mut c: Command, number: u32, log: &Arc<Log>) -> io::Result<tokio::process::Child> {
     let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     if let Some(out) = child.stdout.take() {
-        tokio::spawn(read_lines(out, log.clone()));
+        tokio::spawn(read_lines(out, number, log.clone()));
     }
     if let Some(err) = child.stderr.take() {
-        tokio::spawn(read_lines(err, log.clone()));
+        tokio::spawn(read_lines(err, number, log.clone()));
     }
     Ok(child)
 }
 
-async fn read_lines(from: impl AsyncRead + Unpin, log: Arc<Log>) {
+/// Reads what instance `number` prints.
+async fn read_lines(from: impl AsyncRead + Unpin, number: u32, log: Arc<Log>) {
     let mut from = BufReader::new(from);
     let mut line = Vec::new();
     loop {
@@ -498,12 +500,12 @@ async fn read_lines(from: impl AsyncRead + Unpin, log: Arc<Log>) {
         };
         from.consume(used);
         if ended {
-            log.printed(&String::from_utf8_lossy(&line));
+            log.printed(number, &String::from_utf8_lossy(&line));
             line.clear();
         }
     }
     if !line.is_empty() {
-        log.printed(&String::from_utf8_lossy(&line));
+        log.printed(number, &String::from_utf8_lossy(&line));
     }
 }
 

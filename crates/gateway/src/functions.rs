@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::{HeaderValue, Response, StatusCode, Uri, header};
+use http::{HeaderName, HeaderValue, Response, StatusCode, Uri, header};
 use hyper::body::{Body, Frame, SizeHint};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
@@ -28,7 +28,34 @@ type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Who runs functions for the gateway's routes (floor-functions).
 pub trait Functions: Send + Sync + 'static {
     /// The instance that serves this route, started first when none runs.
-    fn open(&self, route: Uuid) -> BoxFut<'_, Result<Open, Refused>>;
+    fn open<'a>(&'a self, route: Uuid, asked: Asked<'a>) -> BoxFut<'a, Result<Open, Refused>>;
+}
+
+/// What a request is, for the project's calls.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Asked<'a> {
+    pub method: &'a str,
+    /// Without its query, which may have secrets in it.
+    pub path: &'a str,
+    /// Its bearer token.
+    pub token: Option<&'a str>,
+    /// Its `User-Agent`.
+    pub agent: Option<&'a str>,
+}
+
+impl<'a> Asked<'a> {
+    pub(crate) fn of<B>(req: &'a http::Request<B>) -> Self {
+        let header = |name| req.headers().get(name).and_then(|v| v.to_str().ok());
+        Self {
+            method: req.method().as_str(),
+            path: req.uri().path(),
+            token: header(header::AUTHORIZATION).and_then(|v| {
+                let (scheme, token) = v.split_once(' ')?;
+                scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+            }),
+            agent: header(header::USER_AGENT),
+        }
+    }
 }
 
 /// A running instance, for one request.
@@ -36,8 +63,19 @@ pub struct Open {
     pub socket: PathBuf,
     /// How long it may take to start answering.
     pub within: Duration,
+    /// What tells the instance which call this is, for what it prints.
+    pub header: Option<(HeaderName, HeaderValue)>,
     /// Kept until the answer is all sent.
-    pub hold: Box<dyn std::any::Any + Send>,
+    pub hold: Box<dyn Hold>,
+}
+
+/// A request at its instance. Dropped before it's told of an answer, the caller left.
+pub trait Hold: Send {
+    /// The function answers with this. The rest of the answer may still come.
+    fn answered(&mut self, status: StatusCode);
+
+    /// It didn't answer, or not to the end; the caller gets this status, if it's not too late.
+    fn failed(&mut self, status: StatusCode, why: &str);
 }
 
 /// Why a request doesn't get to its function. The caller sees this, so it says nothing of the
@@ -145,20 +183,30 @@ impl tower::Service<Uri> for Sockets {
 /// An answer from an instance: it's in use until this is all sent, or dropped, or took too long.
 pub(crate) struct HeldBody {
     inner: ProxyBody,
-    hold: Option<Box<dyn std::any::Any + Send>>,
+    hold: Option<Box<dyn Hold>>,
+    status: StatusCode,
     until: Pin<Box<Sleep>>,
 }
 
 impl HeldBody {
     pub fn new(
         inner: ProxyBody,
-        hold: Box<dyn std::any::Any + Send>,
+        status: StatusCode,
+        hold: Box<dyn Hold>,
         until: tokio::time::Instant,
     ) -> Self {
         Self {
             inner,
+            status,
             hold: Some(hold),
             until: Box::pin(tokio::time::sleep_until(until)),
+        }
+    }
+
+    /// The answer ends before it was all there.
+    fn cut(&mut self, why: &str) {
+        if let Some(mut h) = self.hold.take() {
+            h.failed(self.status, why);
         }
     }
 }
@@ -173,12 +221,14 @@ impl Body for HeldBody {
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         let this = &mut *self;
         if this.until.as_mut().poll(cx).is_ready() {
-            this.hold = None;
+            this.cut("its answer took too long");
             return Poll::Ready(Some(Err("the function took too long".into())));
         }
         let poll = Pin::new(&mut this.inner).poll_frame(cx);
-        if matches!(poll, Poll::Ready(None | Some(Err(_)))) {
-            this.hold = None;
+        match poll {
+            Poll::Ready(None) => this.hold = None,
+            Poll::Ready(Some(Err(_))) => this.cut("it stopped before its answer was all sent"),
+            _ => {}
         }
         poll
     }

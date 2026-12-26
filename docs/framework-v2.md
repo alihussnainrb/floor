@@ -37,7 +37,7 @@ PR #19 is merged and live since 2026-12-24.
 | YAR-183 | Deploys: releases carry the manifest and migrations | done in PR #19 (`crates/deploys/src/functions.rs`) |
 | YAR-184 | CLI | done: `floor build` and `floor deploy`, `floor new --ts` and `--functions`, `floor dev` (`crates/engine/src/functions/dev.rs`, `crates/floor/src/bin/floor/dev_functions.rs`) |
 | YAR-185 | cgroup metering (blocks YAR-174) | done (`crates/functions/src/usage.rs`); billing it is YAR-174 |
-| YAR-186 | Console Functions page | needs a design pass |
+| YAR-186 | Console Functions page | done: every call, one by one (`docs/functions.md`, "Every call"; `console/src/pages/functions`) |
 | YAR-187 | Move the gate example and Floor's backends | the gate example is done in PR #19; Floor's backends not started |
 
 ## Next steps, in order
@@ -47,7 +47,7 @@ PR #19 is merged and live since 2026-12-24.
    public docs say so: once the CLI is out, take away the notes that
    `grep -rni "released yet\|Until version 0.7\|Until that's released" site/docs` finds, and
    `--floor-path` from step 1 of `site/docs/build/functions.md`.
-2. YAR-186: the console's Functions page. YAR-174: bill function CPU, which is measured now.
+2. YAR-174: bill function CPU, which is measured now.
 
 Smaller things seen on the way:
 

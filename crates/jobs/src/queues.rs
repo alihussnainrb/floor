@@ -254,6 +254,7 @@ struct ClaimRow {
     max_attempts: i32,
     lease_token: Uuid,
     lease_until: OffsetDateTime,
+    run_at: OffsetDateTime,
 }
 
 async fn claim_once(
@@ -277,7 +278,7 @@ async fn claim_once(
                 started_at = now()
          FROM next WHERE j.id = next.id
          RETURNING j.id, j.queue, j.payload, j.attempts, j.max_attempts, j.lease_token,
-                   j.lease_until",
+                   j.lease_until, j.run_at",
     )
     .bind(project_id)
     .bind(queue)
@@ -295,6 +296,7 @@ async fn claim_once(
             max_attempts: r.max_attempts,
             lease_token: r.lease_token,
             lease_until: r.lease_until,
+            run_at: Some(r.run_at),
         })
         .collect();
     jobs.sort_by_key(|j| j.id);

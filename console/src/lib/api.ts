@@ -490,6 +490,131 @@ export interface Job {
   finished_at: string | null
 }
 
+export type CallKind = 'request' | 'mqtt' | 'device' | 'event' | 'job' | 'cron'
+export type CallResult = 'running' | 'ok' | 'rejected' | 'failed' | 'retried' | 'dropped' | 'left'
+
+/** One call of a project's functions, as in a list. Floor keeps each for 24 hours. */
+export interface FunctionCall {
+  id: string
+  /** The same, short: `req_…`, `evt_…` or `job_…`. An event's tries have one name. */
+  name: string
+  at: string
+  kind: CallKind
+  /** A request's path, or the handler. */
+  what: string
+  /** What an event was about: a device, `zone 6`. */
+  about: string | null
+  method: string | null
+  result: CallResult
+  /** What it answered with. */
+  status: number | null
+  /** What went wrong. */
+  why: string | null
+  /** The event's id, the same for all its tries; a job's own. */
+  event: string | null
+  attempt: number
+  max_attempts: number
+  took_ms: number
+  queue_ms: number
+  /** How long it waited for an instance to start; null when one ran already. */
+  start_ms: number | null
+  ran_ms: number | null
+}
+
+export interface FunctionCallDetail extends FunctionCall {
+  /** Every try of the event, newest first, this one among them. */
+  tries: FunctionCall[]
+  instance_since: string | null
+  /** Others that waited for the same start. */
+  waited_with: number | null
+  deployment: string
+  commit_sha: string | null
+  caller: { kind: 'user' | 'service' | 'device'; id: string; name: string | null } | null
+  /** The start of the caller's `User-Agent`. */
+  agent: string | null
+  /** The start of an event, as the handler got it. A request's isn't kept. */
+  body: string | null
+  body_bytes: number | null
+  lines: { at: string; level?: 'debug' | 'info' | 'warn' | 'error'; text: string }[]
+  /** Lines before those that weren't kept. */
+  lines_lost: number
+}
+
+export interface FunctionCalls {
+  /** Newest first. */
+  calls: FunctionCall[]
+  /** `before` for the next page. */
+  next: string | null
+  /** Calls of the last day that weren't kept: the project had more than its share. */
+  left_out: number
+}
+
+export interface FunctionCallQuery {
+  limit?: number
+  before?: string
+  kind?: string
+  result?: string
+  cold?: boolean
+  q?: string
+}
+
+/** What a project's functions used on one UTC day. */
+export interface FunctionsDay {
+  /** `2026-12-24`. */
+  day: string
+  calls: number
+  starts: number
+  cpu_ms: number
+  /** Memory times how long: 256 MB for a minute is 15,360. */
+  memory_mb_s: number
+}
+
+export interface FunctionHandler {
+  name: string
+  kind: CallKind
+  waiting: number
+  ok: number
+  retried: number
+  dropped: number
+  rejected: number
+}
+
+export interface FunctionsStatus {
+  /** The version that's live; null when nothing runs as functions. */
+  live: {
+    deployment: string
+    target: string
+    commit_sha: string
+    since: string
+    /** Where its requests come from, with the path they start with. */
+    url: string | null
+    runtime: 'bun' | 'native'
+    routes: { method: string; path: string; access: { public?: true } }[]
+    memory_mb: number
+    cpu: number
+    /** The hosts it may reach; null means any. */
+    outbound: string[] | null
+    concurrency: number
+    idle_secs: number
+  } | null
+  /** Set while the team's plan holds calls back: none runs, or a few a second do. */
+  held_back: 'stopped' | 'slowed' | null
+  events: {
+    /** The machine whose `floor dev` gets the events for now. */
+    dev?: string
+    in_flight: number
+    waiting: number
+    /** Why no instance runs, while events wait for one that doesn't start. */
+    not_running: string | null
+    /** Since when the handlers' counts count. */
+    counted_since: string
+    handlers: FunctionHandler[]
+  } | null
+  instances: { deployment: string; state: 'starting' | 'running' | 'stopping'; since: string; in_use: number; memory_mb: number; memory_used_mb: number | null }[]
+  /** The last days that they ran, today first. */
+  usage: FunctionsDay[]
+}
+
 export interface QueueStats {
   project: string
   queue: string
@@ -2587,6 +2712,11 @@ export const api = {
     request<IngestRule>('PUT', `/v1/projects/${enc(slug)}/ingest/${enc(name)}`, body),
   deleteIngestRule: (slug: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/ingest/${enc(name)}`),
+  functions: (slug: string) => request<FunctionsStatus>('GET', `/v1/projects/${enc(slug)}/functions?lines=false`),
+  functionCalls: (slug: string, { cold, ...query }: FunctionCallQuery) =>
+    request<FunctionCalls>('GET', `/v1/projects/${enc(slug)}/functions/calls${qs({ ...query, cold: cold ? 'true' : undefined })}`),
+  functionCall: (slug: string, id: string) =>
+    request<FunctionCallDetail>('GET', `/v1/projects/${enc(slug)}/functions/calls/${enc(id)}`),
   backups: () => request<BackupStatus>('GET', '/v1/admin/backups'),
   startBackup: (kind?: 'full' | 'diff') => request<BackupRun>('POST', '/v1/admin/backups', { kind }),
   queues: () => request<QueueStats[]>('GET', '/v1/admin/queues'),

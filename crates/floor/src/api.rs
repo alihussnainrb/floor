@@ -3132,6 +3132,13 @@ pub struct ClaimedJob {
     pub lease_token: Uuid,
     #[serde(with = "time::serde::rfc3339")]
     pub lease_until: OffsetDateTime,
+    /// Since when it could have been claimed.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub run_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

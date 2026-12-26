@@ -146,6 +146,8 @@ fn job(n: u32) -> ClaimedJob {
         json: format!(r#"{{"n":{n}}}"#),
         attempt: 1,
         last: false,
+        tries: 5,
+        due: None,
     }
 }
 
