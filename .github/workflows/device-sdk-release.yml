@@ -7,9 +7,9 @@ name: device-sdk-release
 #
 # Release: set the version in sdk-device-rs/Cargo.toml (and Cargo.lock), sdk-c/idf_component.yml,
 # sdk-c/CMakeLists.txt, sdk-c/include/floor/floor.h and sdk-arduino/library.properties, write the
-# release's notes in docs/releases/device-sdk-<version>.md, merge, wait for the deploy (devices may
-# use what the new floord takes), then
-#   git tag device-sdk-v0.4.0 && git push origin device-sdk-v0.4.0
+# release's notes in docs/releases/device-sdk-<version>.md, and merge. After the deploy (devices may
+# use what the new floord takes), release.yml starts this for betas, and for the stable version
+# once it's approved (docs/packages.md).
 # By hand (Actions › device-sdk-release › Run workflow): give the tag. If it doesn't exist yet,
 # it's made on the commit the run was started from.
 
@@ -49,16 +49,19 @@ jobs:
         run: |
           # An existing tag is released from its own commit.
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then git checkout -q "$TAG"; fi
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' sdk-device-rs/Cargo.toml | head -1)
-          if [ "$TAG" != "device-sdk-v$version" ]; then
-            echo "::error::The SDKs are $version, so the tag must be device-sdk-v$version, not '$TAG'"
-            exit 1
-          fi
-          test -f "docs/releases/device-sdk-$version.md" || { echo "::error::No notes in docs/releases/device-sdk-$version.md"; exit 1; }
+          case "$TAG" in device-sdk-v*) ;; *) echo "::error::The tag must look like device-sdk-v1.2.3, not '$TAG'"; exit 1 ;; esac
+          version=$(deploy/release.sh version "$TAG")
+          case "$version" in
+            *-beta.*) ;;
+            *) test -f "docs/releases/device-sdk-$version.md" || { echo "::error::No notes in docs/releases/device-sdk-$version.md"; exit 1; } ;;
+          esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
+      # A beta's version is written into the files, which cargo package takes only with this.
       - run: deploy/package-device-sdks.sh dist
+        env:
+          FLOOR_ALLOW_DIRTY: ${{ contains(steps.check.outputs.version, '-beta.') && '1' || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: device-sdks
@@ -76,6 +79,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.package.outputs.sha }}
+      - name: The version (a beta's is written into the files)
+        run: deploy/release.sh version "$TAG"
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: dtolnay/rust-toolchain@stable
       - run: rustup target add "$(uname -m)-unknown-linux-musl"
@@ -138,7 +143,14 @@ jobs:
           else
             pre=()
             case "$VERSION" in *-*) pre=(--prerelease) ;; esac
+            notes="docs/releases/device-sdk-$VERSION.md"
+            case "$VERSION" in
+              *-beta.*)
+                notes=/tmp/notes.md
+                echo "The device SDKs, $VERSION: a beta, made from $SHA. For devices in use, take the newest release that isn't a beta." > "$notes"
+                ;;
+            esac
             gh release create "$TAG" dist/* "${pre[@]}" --target "$SHA" --latest=false \
               --title "Device SDKs $VERSION" \
-              --notes-file "docs/releases/device-sdk-$VERSION.md"
+              --notes-file "$notes"
           fi

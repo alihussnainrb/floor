@@ -144,6 +144,24 @@ jobs:
       - run: bun run lint
       - run: bun run build
 
+  # What a merge releases (release.yml): a beta's version fits every package's files and Cargo.lock.
+  release-versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: What this would release
+        run: deploy/release.sh plan
+      - name: Write a beta's version into each package
+        run: |
+          for package in functions sdk cli device-sdk floord; do
+            deploy/release.sh version "$package-v99.0.0-beta.1"
+          done
+          cargo metadata --locked --format-version 1 > /dev/null
+          deploy/package-device-sdks.sh dist c arduino
+
   # The TypeScript framework for functions (docs/functions.md): its tests run the built bundle
   # on a Unix socket against a stand-in for floord's bindings socket.
   sdk-functions:

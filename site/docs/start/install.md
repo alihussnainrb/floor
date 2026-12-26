@@ -33,6 +33,8 @@ cargo install usefloor --features cli
 
 To upgrade, run the install command again. For a given version: `curl -fsSL https://usefloor.dev/install.sh | sh -s -- --version 0.2.0`, or on Windows set `$env:FLOOR_VERSION = "0.2.0"` first.
 
+**Betas** have what will be in the next version, before it's released. You only get one by asking for it. Take a version that ends in `-beta.` and a number from [Floor's releases on GitHub](https://github.com/alihussnainrb/floor/releases), and give it the same way: `--version 0.8.0-beta.1`. The TypeScript packages tag theirs `beta`, as in `bun add @usefloor/floor@beta`.
+
 ## 2. Sign in
 
 ```bash

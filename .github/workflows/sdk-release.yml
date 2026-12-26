@@ -7,8 +7,8 @@ name: sdk-release
 # kept. The very first publish (before the package exists on npmjs to set that up) takes the
 # NPM_TOKEN secret instead; delete it after.
 #
-# Release: set the version in sdk-ts/package.json and its CHANGELOG, merge, then
-#   git tag sdk-v0.4.2 && git push origin sdk-v0.4.2
+# Release: set the version in sdk-ts/package.json and its CHANGELOG, and merge. release.yml
+# starts this for betas, and for the stable version once it's approved. By hand: give the tag.
 
 on:
   push:
@@ -49,14 +49,10 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: npm install -g npm@latest
         working-directory: .
-      - name: Check the tag against package.json
+      - name: The version (a beta's is written into package.json)
         id: check
         run: |
-          version=$(jq -r .version package.json)
-          if [ "${TAG#sdk-v}" != "$version" ]; then
-            echo "::error::$TAG says ${TAG#sdk-v}, but sdk-ts/package.json is $version"
-            exit 1
-          fi
+          version=$(../deploy/release.sh version "$TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
@@ -72,7 +68,10 @@ jobs:
             echo "::notice::npmjs already has @usefloor/floor $version; it stays as it was"
           else
             pre=()
-            case "$version" in *-*) pre=(--tag next) ;; esac
+            case "$version" in
+              *-beta.*) pre=(--tag beta) ;;
+              *-*) pre=(--tag next) ;;
+            esac
             # A trusted publisher allowed only to stage leaves the version for a maintainer to
             # approve on npmjs.com (Staged Packages) or with `npm stage approve`.
             if ! npm publish --access public "${pre[@]}"; then
@@ -91,4 +90,4 @@ jobs:
           case "$version" in *-*) pre=(--prerelease) ;; esac
           gh release create "$TAG" "${pre[@]}" --target "$GITHUB_SHA" --latest=false \
             --title "@usefloor/floor $version" \
-            --notes "The TypeScript SDK, $version: \`bun add @usefloor/floor\`. Changes: sdk-ts/CHANGELOG.md."
+            --notes "The TypeScript SDK, $version: \`bun add @usefloor/floor@$version\`. Changes: sdk-ts/CHANGELOG.md."

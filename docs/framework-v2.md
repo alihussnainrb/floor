@@ -42,7 +42,7 @@ PR #19 is merged and live since 2026-12-24.
 
 ## Next steps, in order
 
-1. Publish `usefloor` 0.7 to crates.io (the `cli-release` workflow). `@usefloor/functions` 0.1.0 is
+1. Publish `usefloor` 0.7 to crates.io (approve it: docs/packages.md, "Releasing"). `@usefloor/functions` 0.1.0 is
    on npm, so `floor new --ts` works without `--floor-path`; `--functions` needs it until then. The
    public docs say so: once the CLI is out, take away the notes that
    `grep -rni "released yet\|Until version 0.7\|Until that's released" site/docs` finds, and
