@@ -152,7 +152,9 @@ GET /v1/projects/{slug}/enrollments
 POST /v1/projects/{slug}/environments  a copy of the setup with its own data, at <project>-<name>: {name, hostnames?}
 GET /v1/projects/{slug}/fleet/counts  how many devices match, by state, type, firmware and organization: the device list's filters
 GET /v1/projects/{slug}/fleet/online  how many were online over time: ?hours=
-GET /v1/projects/{slug}/functions  the live version, its instances, how its events do, what it used on each of the last 7 days and what it printed lately
+GET /v1/projects/{slug}/functions  the live version, its instances, how its events do, what it used on each of the last 7 days and what it printed lately (?lines=false leaves that out)
+GET /v1/projects/{slug}/functions/calls  every call of the last 24 hours, newest first: ?limit (at most 200), ?before=<next>, ?kind=request|mqtt|device|event|job|cron, ?result=failed|dropped|rejected|ok|left, ?cold=true, ?q=part of a path, handler, device or id
+GET /v1/projects/{slug}/functions/calls/{id}  one call: its tries, where the time went, who called, what it got and printed
 GET /v1/projects/{slug}/geofences
 POST /v1/projects/{slug}/geofences
 GET /v1/projects/{slug}/geofences/crossings

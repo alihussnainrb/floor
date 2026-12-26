@@ -51,6 +51,10 @@ pub(super) struct Claimed {
     pub attempt: u32,
     /// Its queue won't retry it after this attempt.
     pub last: bool,
+    /// How many attempts its queue makes.
+    pub tries: u32,
+    /// How long it had been due when it was claimed.
+    pub waited: Duration,
     /// When its lease runs out: it must be finished before.
     pub until: Instant,
 }
@@ -91,6 +95,9 @@ pub(super) struct Work {
     pub batch: bool,
     /// The attempt this is, from 1.
     pub attempt: u32,
+    /// Since when it has waited for its turn: a batch, since it was full or its window over; one
+    /// that's tried again, since its time came.
+    pub since: Instant,
     /// The lane it came from: a deploy may have replaced it since.
     from: u64,
     counted: (usize, usize),
@@ -131,6 +138,8 @@ struct Lane {
     waiting_bytes: usize,
     held: Option<Work>,
     state: LaneState,
+    /// Since when a batch may go.
+    full_since: Instant,
 }
 
 /// What a handler is to the queue: the same kind before and after a deploy keeps its events.
@@ -339,6 +348,7 @@ impl Queue {
             waiting_bytes: 0,
             held: None,
             state: LaneState::Gathering,
+            full_since: now,
         });
         lane.waiting.push_back(Waiting {
             seq,
@@ -358,6 +368,7 @@ impl Queue {
         if lane.state == LaneState::Gathering {
             if full {
                 lane.state = LaneState::Ready;
+                lane.full_since = now;
                 h.ready.push_back(key);
             } else if new && let Some(b) = batch {
                 // The window starts with the batch's first message.
@@ -436,6 +447,10 @@ impl Queue {
             let most = h.batch.map_or(1, |b| b.max);
             let mut items = Vec::new();
             let mut counted = (0, 0);
+            let since = match (h.batch, lane.waiting.front()) {
+                (None, Some(w)) => w.since,
+                _ => lane.full_since,
+            };
             while items.len() < most
                 && let Some(w) = lane.waiting.front()
                 && (items.is_empty() || counted.1 + w.bytes <= MAX_BATCH_BYTES)
@@ -466,6 +481,7 @@ impl Queue {
                 items,
                 batch: h.batch.is_some(),
                 attempt: 1,
+                since,
                 from: lane.id,
                 counted,
             });
@@ -516,12 +532,15 @@ impl Queue {
     }
 
     /// `w`'s next attempt may be made: it goes before what's waiting.
-    pub fn release(&mut self, handler: &Arc<str>, lane: &Arc<str>) {
+    pub fn release(&mut self, handler: &Arc<str>, lane: &Arc<str>, now: Instant) {
         if let Some(h) = self.handlers.get_mut(handler)
             && let Some(l) = h.lanes.get_mut(lane)
             && l.state == LaneState::Backoff
         {
             l.state = LaneState::Ready;
+            if let Some(w) = &mut l.held {
+                w.since = now;
+            }
             h.ready.push_front(lane.clone());
         }
     }
@@ -555,6 +574,7 @@ impl Queue {
         };
         if left.is_zero() {
             lane.state = LaneState::Ready;
+            lane.full_since = now;
             h.ready.push_back(key.clone());
             return None;
         }
@@ -663,7 +683,7 @@ mod tests {
         let id = a1.id.clone();
         assert!(q.hold(a1).is_none());
         assert!(q.next().is_none(), "the lane waits with it");
-        q.release(&h, &Arc::from("a"));
+        q.release(&h, &Arc::from("a"), Instant::now());
         let again = q.next().unwrap();
         assert_eq!((text(&again), again.attempt), (vec!["a:1".into()], 2));
         assert_eq!(again.id, id, "the id stays the same");

@@ -688,12 +688,16 @@ async fn what_an_earlier_floord_left_is_cleaned_up() {
 async fn requests_start_an_instance_and_are_billed() {
     use axum::http::StatusCode;
     use floor_core::meter::{self, FUNCTION_CALLS, FUNCTION_WALL_MS, Gate};
-    use floor_gateway::functions::Functions as _;
+    use floor_gateway::functions::{Asked, Functions as _};
 
     let w = world(1024, quick()).await;
     let requests = Requests::new(w.pool.clone());
     let route = Uuid::now_v7();
-    let r = requests.open(route).await.map(|_| ()).unwrap_err();
+    let r = requests
+        .open(route, Asked::default())
+        .await
+        .map(|_| ())
+        .unwrap_err();
     assert_eq!(
         (r.status, r.code),
         (StatusCode::SERVICE_UNAVAILABLE, "unavailable")
@@ -701,7 +705,11 @@ async fn requests_start_an_instance_and_are_billed() {
 
     let v = w.live("shop", "v1", 1);
     requests.serve(route, v);
-    let open = requests.open(route).await.map_err(|r| r.message).unwrap();
+    let open = requests
+        .open(route, Asked::default())
+        .await
+        .map_err(|r| r.message)
+        .unwrap();
     assert!(open.socket.ends_with("fn.sock"));
     assert_eq!(open.within, Duration::from_secs(60));
     assert_eq!(w.pool.status("shop")[0].in_use, 1);
@@ -721,7 +729,7 @@ async fn requests_start_an_instance_and_are_billed() {
     // So many at once, and no more; the next gets in when one is done.
     let mut open = Vec::new();
     let busy = loop {
-        match requests.open(route).await {
+        match requests.open(route, Asked::default()).await {
             Ok(o) => open.push(o),
             Err(r) => break r,
         }
@@ -731,7 +739,13 @@ async fn requests_start_an_instance_and_are_billed() {
         (256, "busy", Some(1))
     );
     open.pop();
-    drop(requests.open(route).await.map_err(|r| r.code).unwrap());
+    drop(
+        requests
+            .open(route, Asked::default())
+            .await
+            .map_err(|r| r.code)
+            .unwrap(),
+    );
     drop(open);
 
     // Billing's holds: ten a second, then none at all. Neither wakes anything up.
@@ -742,13 +756,22 @@ async fn requests_start_an_instance_and_are_billed() {
     gate(true, &[]);
     let mut codes = Vec::new();
     for _ in 0..11 {
-        codes.push(requests.open(route).await.map_or_else(|r| r.code, |_| "ok"));
+        codes.push(
+            requests
+                .open(route, Asked::default())
+                .await
+                .map_or_else(|r| r.code, |_| "ok"),
+        );
     }
     assert_eq!(codes[..10], ["ok"; 10]);
     assert_eq!(codes[10], "too_many");
     gate(false, &[FUNCTION_CALLS]);
     w.none_left("shop").await;
-    let r = requests.open(route).await.map(|_| ()).unwrap_err();
+    let r = requests
+        .open(route, Asked::default())
+        .await
+        .map(|_| ())
+        .unwrap_err();
     assert_eq!((r.code, r.retry_after), ("paused", None));
     assert!(w.states("shop").is_empty());
     meter::set_gates(HashMap::new());
@@ -756,7 +779,11 @@ async fn requests_start_an_instance_and_are_billed() {
     // A version that doesn't start: the caller isn't told why, the project's log is.
     let route = Uuid::now_v7();
     requests.serve(route, w.live("broken", "gone", 1));
-    let r = requests.open(route).await.map(|_| ()).unwrap_err();
+    let r = requests
+        .open(route, Asked::default())
+        .await
+        .map(|_| ())
+        .unwrap_err();
     assert_eq!((r.code, r.retry_after), ("unavailable", Some(2)));
     assert!(!r.message.contains("files are gone"));
     assert!(

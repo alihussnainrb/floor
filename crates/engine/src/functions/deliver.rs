@@ -18,6 +18,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use sha2::Sha256;
 use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use uuid::Uuid;
 
 /// How much of an answer is read: enough for its reason.
 const MAX_ANSWER: usize = 1024;
@@ -116,6 +117,8 @@ pub(super) struct Post<'a> {
     pub id: &'a str,
     pub kind: &'a str,
     pub attempt: u32,
+    /// Which call this is, for what it prints ([`super::calls::HEADER`]).
+    pub call: Option<Uuid>,
     pub body: Bytes,
 }
 
@@ -124,7 +127,7 @@ pub(super) struct Post<'a> {
 pub(super) enum Answer {
     Done,
     /// 429, 5xx, no answer in time, or the connection dropped: worth another try.
-    Failed(String),
+    Failed(Option<u16>, String),
     /// Any other answer: the function doesn't want this event, now or later.
     Rejected(u16, String),
     /// Nothing listens there: the event never reached the function.
@@ -165,14 +168,16 @@ impl Http {
 
     pub async fn post(&self, p: Post<'_>, secrets: &[String], within: Duration) -> Answer {
         let signature = sign(secrets, OffsetDateTime::now_utc().unix_timestamp(), &p);
-        let req = Request::post(format!("http://function/_floor/events/{}", p.handler))
+        let mut req = Request::post(format!("http://function/_floor/events/{}", p.handler))
             .header(header::CONTENT_TYPE, "application/json")
             .header("floor-event-id", p.id)
             .header("floor-event-type", p.kind)
             .header("floor-attempt", p.attempt)
-            .header("floor-signature", signature)
-            .body(Full::new(p.body));
-        let req = match req {
+            .header("floor-signature", signature);
+        if let Some(call) = p.call {
+            req = req.header(super::calls::HEADER, call.to_string());
+        }
+        let req = match req.body(Full::new(p.body)) {
             Ok(r) => r,
             Err(e) => return Answer::Rejected(0, format!("the event can't be sent: {e}")),
         };
@@ -183,12 +188,12 @@ impl Http {
         })
         .await;
         match answered {
-            Err(_) => Answer::Failed(format!("no answer within {within:.0?}")),
+            Err(_) => Answer::Failed(None, format!("no answer within {within:.0?}")),
             Ok(Err(e)) if e.is_connect() => Answer::Unreachable(format!(
                 "nothing answers there: {}",
                 std::error::Error::source(&e).map_or_else(|| e.to_string(), ToString::to_string)
             )),
-            Ok(Err(_)) => Answer::Failed("the connection dropped before an answer".into()),
+            Ok(Err(_)) => Answer::Failed(None, "the connection dropped before an answer".into()),
             Ok(Ok((status, body))) => answer(status.as_u16(), body),
         }
     }
@@ -199,7 +204,7 @@ pub(super) fn answer(status: u16, body: String) -> Answer {
     let body = reason(body);
     match status {
         200..300 => Answer::Done,
-        429 | 500.. => Answer::Failed(format!("{status}: {body}")),
+        429 | 500.. => Answer::Failed(Some(status), body),
         _ => Answer::Rejected(status, body),
     }
 }
@@ -236,6 +241,7 @@ mod tests {
             id,
             kind: "mqtt.message",
             attempt: 1,
+            call: None,
             body: Bytes::from_static(br#"{"topic":"gate/dev-1/events"}"#),
         }
     }

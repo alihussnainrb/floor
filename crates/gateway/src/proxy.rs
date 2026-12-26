@@ -22,7 +22,7 @@ use hyper_util::rt::TokioIo;
 use time::OffsetDateTime;
 
 use crate::GatewayState;
-use crate::functions::{self, HeldBody, Open, Refused};
+use crate::functions::{self, Asked, HeldBody, Open, Refused};
 use crate::table::{Route, Upstream, request_host};
 use crate::traffic::Traffic;
 
@@ -298,7 +298,8 @@ async fn route(
             let Some(f) = state.functions() else {
                 return Refused::unavailable().answer();
             };
-            return match f.open(route.id).await {
+            let opened = f.open(route.id, Asked::of(&req)).await;
+            return match opened {
                 Ok(open) => call(state, conn, &route, open, client, request_id, req).await,
                 Err(refused) => refused.answer(),
             };
@@ -452,7 +453,7 @@ async fn call(
     state: &GatewayState,
     conn: Conn,
     route: &Route,
-    open: Open,
+    mut open: Open,
     client: IpAddr,
     request_id: &str,
     req: Request<Incoming>,
@@ -481,6 +482,9 @@ async fn call(
     headers.remove(header::UPGRADE);
     forwarded_headers(state, conn, client, request_id, &mut headers);
     strip_floor_headers(&mut headers);
+    if let Some((name, value)) = open.header.take() {
+        headers.insert(name, value);
+    }
     if let Some(h) = host {
         headers.insert(header::HOST, h);
     }
@@ -493,6 +497,8 @@ async fn call(
     let within = open.within.min(functions::LONGEST);
     let resp = match tokio::time::timeout(within, state.instances.request(out)).await {
         Err(_) => {
+            let why = format!("no answer within {} s", within.as_secs());
+            open.hold.failed(StatusCode::GATEWAY_TIMEOUT, &why);
             return Refused {
                 status: StatusCode::GATEWAY_TIMEOUT,
                 code: "timeout",
@@ -505,8 +511,14 @@ async fn call(
         Ok(Err(e)) => {
             tracing::debug!(route = %route.id, error = ?e, "a function's instance didn't answer");
             return if e.is_connect() {
+                open.hold.failed(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "its instance ended before it got the request",
+                );
                 Refused::unavailable().answer()
             } else {
+                open.hold
+                    .failed(StatusCode::BAD_GATEWAY, "it stopped before it answered");
                 Refused {
                     status: StatusCode::BAD_GATEWAY,
                     code: "no_answer",
@@ -519,6 +531,10 @@ async fn call(
         Ok(Ok(r)) => r,
     };
     if resp.status() == StatusCode::SWITCHING_PROTOCOLS {
+        open.hold.failed(
+            StatusCode::BAD_GATEWAY,
+            "it switched protocols, which a function can't",
+        );
         return text(
             StatusCode::BAD_GATEWAY,
             "The upstream switched protocols unasked.",
@@ -526,8 +542,10 @@ async fn call(
     }
     let (mut parts, body) = resp.into_parts();
     strip_hop_by_hop(&mut parts.headers, false);
+    open.hold.answered(parts.status);
     let body = body.map_err(|e| Box::new(e) as BoxError).boxed_unsync();
-    Response::from_parts(parts, HeldBody::new(body, open.hold, until).boxed_unsync())
+    let body = HeldBody::new(body, parts.status, open.hold, until);
+    Response::from_parts(parts, body.boxed_unsync())
 }
 
 /// Whether a path has a `.` or `..` segment, plainly or percent-encoded.

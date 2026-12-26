@@ -17,6 +17,7 @@
 //! in [`bindings`].
 
 pub mod bindings;
+pub mod calls;
 mod deliver;
 pub(crate) mod dev;
 pub mod manifest;
@@ -24,7 +25,7 @@ mod queue;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -37,6 +38,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
+use self::calls::{Began, Call, Calls, Went};
 use self::deliver::{Answer, Http, Post};
 use self::manifest::{Manifest, On};
 use self::queue::{Caps, Claimed, Item, Message, Queue, Shape, Timer, Work};
@@ -110,6 +112,12 @@ pub trait Instances: Send + Sync + 'static {
 /// idle.
 pub struct Instance {
     pub at: Upstream,
+    /// Its number among those that run.
+    pub number: u32,
+    /// Since when it runs.
+    pub since: OffsetDateTime,
+    /// Whoever asked waited for it to start: with how many others. None when it ran already.
+    pub waited_with: Option<u32>,
     pub hold: Box<dyn std::any::Any + Send + Sync>,
 }
 
@@ -193,6 +201,8 @@ struct State {
     http: Option<Http>,
     counts: HashMap<Arc<str>, HandlerCounts>,
     failures: VecDeque<Failure>,
+    /// Since when `counts` counts.
+    counted_since: OffsetDateTime,
     /// Dropped since they were last logged, and when that was.
     unlogged: (u64, Option<Instant>),
 }
@@ -212,6 +222,8 @@ struct Inner {
     projects: RwLock<HashMap<String, Arc<Project>>>,
     /// Every `floor dev`, by its session.
     devs: Mutex<HashMap<String, Arc<dev::Dev>>>,
+    /// Where each call is kept, when it is.
+    calls: OnceLock<Calls>,
 }
 
 /// Every project's functions on this floord.
@@ -239,6 +251,7 @@ impl Functions {
                 instances: RwLock::default(),
                 projects: RwLock::default(),
                 devs: Mutex::default(),
+                calls: OnceLock::new(),
             }),
         }
     }
@@ -246,6 +259,16 @@ impl Functions {
     /// Who starts instances. Until this is called, events wait.
     pub fn set_instances(&self, i: Arc<dyn Instances>) {
         *self.inner.instances.write().expect("functions lock") = Some(i);
+    }
+
+    /// Where each call is kept from now on. Only the first counts.
+    pub fn set_calls(&self, calls: Calls) {
+        let _ = self.inner.calls.set(calls);
+    }
+
+    /// Every call of the last day, where they're kept.
+    pub fn calls(&self) -> Option<&Calls> {
+        self.inner.calls.get()
     }
 
     fn project(&self, name: &str) -> Option<Arc<Project>> {
@@ -287,6 +310,7 @@ impl Functions {
                         http: None,
                         counts: HashMap::new(),
                         failures: VecDeque::new(),
+                        counted_since: OffsetDateTime::now_utc(),
                         unlogged: (0, None),
                     }),
                     job_over: tokio::sync::Notify::new(),
@@ -643,6 +667,12 @@ impl Functions {
                     json: j.json,
                     attempt: j.attempt,
                     last: j.last,
+                    tries: j.tries,
+                    waited: j.due.map_or(Duration::ZERO, |t| {
+                        (OffsetDateTime::now_utc() - t)
+                            .try_into()
+                            .unwrap_or_default()
+                    }),
                     until,
                 };
                 match handler_of(&st, &queue) {
@@ -708,15 +738,17 @@ impl Functions {
             let running = st.devs.iter().find(|r| Arc::ptr_eq(&r.version, &v));
             let dev = running.map(|r| r.dev.clone());
             tokio::spawn(async move {
+                let mut call = None;
                 // A bug here must not take one of the project's places for good.
-                let outcome = AssertUnwindSafe(me.attempt(&p, &v, dev.as_deref(), &work))
-                    .catch_unwind()
-                    .await
-                    .unwrap_or_else(|_| {
-                        let why = Answer::Failed("Floor failed to deliver it".into());
-                        Outcome::Answered(why, Duration::ZERO)
-                    });
-                me.settle(&p, work, outcome, dev.is_some());
+                let outcome =
+                    AssertUnwindSafe(me.attempt(&p, &v, dev.as_deref(), &work, &mut call))
+                        .catch_unwind()
+                        .await
+                        .unwrap_or_else(|_| {
+                            let why = Answer::Failed(None, "Floor failed to deliver it".into());
+                            Outcome::Answered(why, Duration::ZERO)
+                        });
+                me.settle(&p, work, outcome, dev.is_some(), call);
             });
         }
     }
@@ -752,6 +784,7 @@ impl Functions {
         v: &Arc<Version>,
         dev: Option<&dev::Dev>,
         w: &Work,
+        call: &mut Option<Call>,
     ) -> Outcome {
         let within = match w.job() {
             Some(j) => {
@@ -770,14 +803,22 @@ impl Functions {
             Ok(b) => b,
             Err(e) => return Outcome::NotStarted(format!("reading the event's device: {e}")),
         };
+        let body = Bytes::from(body);
+        *call = self
+            .calls()
+            .map(|c| c.begin(&v.project, v.project_id, self.began(v, w, &body)));
         let post = Post {
             handler: &w.handler,
             id: &w.id,
             kind: &kind,
             attempt: w.job().map_or(w.attempt, |j| j.attempt),
-            body: Bytes::from(body),
+            call: call.as_ref().map(Call::id),
+            body,
         };
         if let Some(dev) = dev {
+            if let Some(c) = call {
+                c.runs_in_dev();
+            }
             let started = Instant::now();
             return match dev.post(post, within).await {
                 Answer::Unreachable(why) => Outcome::NotStarted(why),
@@ -799,12 +840,47 @@ impl Functions {
                 _ => st.http.insert(Http::new(instance.at.clone())).clone(),
             }
         };
+        if let Some(c) = call {
+            c.runs_on(&instance);
+        }
         let started = Instant::now();
         let answer = http.post(post, &v.secrets, within).await;
         drop(instance.hold);
         match answer {
             Answer::Unreachable(why) => Outcome::NotStarted(why),
             a => Outcome::Answered(a, started.elapsed()),
+        }
+    }
+
+    /// What this delivery is, for the project's calls.
+    fn began(&self, v: &Version, w: &Work, body: &Bytes) -> Began {
+        let job = w.job();
+        let about = match w.items.first() {
+            Some(Item::Mqtt(_)) if w.batch => match w.items.len() {
+                1 => Some("1 message".to_owned()),
+                n => Some(format!("{n} messages")),
+            },
+            Some(Item::Mqtt(m)) => Some(m.device().to_owned()),
+            Some(Item::Device { event, device, .. }) => Some(format!("{device} {event}")),
+            Some(Item::Event(e)) => Some(e.kind.clone()),
+            Some(Item::Job(j)) if kind_of(w) == "job" => calls::in_short(&j.json),
+            _ => None,
+        };
+        Began {
+            kind: kind_of(w),
+            what: w.handler.to_string(),
+            about: about.filter(|a| !a.is_empty()),
+            method: None,
+            deployment: v.deployment.clone(),
+            event: job
+                .map(|j| j.job.id)
+                .or_else(|| Uuid::try_parse(w.id.strip_prefix("evt_")?).ok()),
+            attempt: job.map_or(w.attempt, |j| j.attempt),
+            tries: job.map_or(self.inner.config.retry_after.len() as u32 + 1, |j| j.tries),
+            queued: w.since.elapsed() + job.map_or(Duration::ZERO, |j| j.waited),
+            body: Some(body.clone()),
+            token: None,
+            agent: None,
         }
     }
 
@@ -924,12 +1000,22 @@ impl Functions {
     }
 
     /// A delivery is over: what it means for the event, its lane and the project.
-    fn settle(&self, p: &Arc<Project>, w: Work, outcome: Outcome, in_dev: bool) {
+    fn settle(
+        &self,
+        p: &Arc<Project>,
+        w: Work,
+        outcome: Outcome,
+        in_dev: bool,
+        call: Option<Call>,
+    ) {
         let mut st = p.state.lock().expect("project lock");
         st.inflight = st.inflight.saturating_sub(1);
         let kind = kind_of(&w);
         let (answer, took) = match outcome {
             Outcome::NotStarted(why) => {
+                if let Some(c) = call {
+                    c.never_was();
+                }
                 self.not_started(p, &mut st, w, &why);
                 return;
             }
@@ -957,20 +1043,24 @@ impl Functions {
         .record(took.as_secs_f64());
 
         let tries = self.inner.config.retry_after.len() as u32 + 1;
-        let (outcome, why) = match answer {
-            Answer::Done => ("ok", None),
+        let last = w.job().map_or(w.attempt >= tries, |j| j.last);
+        let again = if last { Went::Dropped } else { Went::Retried };
+        let (went, status, why) = match answer {
+            Answer::Done => (Went::Ok, None, None),
             Answer::Rejected(status, body) => {
-                let mut why = format!("{status}: {body}");
-                if status == 0 {
-                    why = body;
-                }
-                ("rejected", Some(why))
+                (Went::Rejected, Some(status).filter(|s| *s > 0), Some(body))
             }
-            Answer::Failed(why) | Answer::Unreachable(why) => {
-                let last = w.job().map_or(w.attempt >= tries, |j| j.last);
-                (if last { "dropped" } else { "retried" }, Some(why))
-            }
+            Answer::Failed(status, why) => (again, status, Some(why)),
+            Answer::Unreachable(why) => (again, None, Some(why)),
         };
+        if let Some(c) = call {
+            c.over(went, status, why.as_deref());
+        }
+        let outcome = went.name();
+        let why = why.map(|why| match status {
+            Some(s) => format!("{s}: {why}"),
+            None => why,
+        });
         count(&p.name, kind, outcome, 1);
         {
             let c = st.counts.entry(w.handler.clone()).or_default();
@@ -1018,7 +1108,7 @@ impl Functions {
                 tokio::spawn(async move {
                     tokio::time::sleep(after).await;
                     let mut st = p.state.lock().expect("project lock");
-                    st.queue.release(&handler, &lane);
+                    st.queue.release(&handler, &lane, Instant::now());
                     me.pump(&p, &mut st);
                 });
             }
@@ -1094,6 +1184,7 @@ impl Functions {
             waiting: st.queue.len(),
             max_waiting: self.inner.config.max_waiting,
             not_running: st.down.as_ref().map(|d| d.why.clone()),
+            counted_since: st.counted_since,
             handlers: v
                 .manifest
                 .handlers
@@ -1175,6 +1266,9 @@ pub struct FunctionsStatus {
     pub max_waiting: usize,
     /// Why no instance runs, while events wait for one that doesn't start.
     pub not_running: Option<String>,
+    /// Since when the handlers' counts count: since Floor started, or later.
+    #[serde(with = "time::serde::rfc3339")]
+    pub counted_since: OffsetDateTime,
     pub handlers: Vec<HandlerStatus>,
     /// The latest events that weren't taken, newest first.
     pub failures: Vec<Failure>,

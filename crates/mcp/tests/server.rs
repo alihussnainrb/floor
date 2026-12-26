@@ -99,6 +99,26 @@ fn others() -> Router {
             }),
         )
         .route(
+            "/projects/{slug}/functions/calls",
+            // (What it was asked comes back as where the next page starts.)
+            get(|RawQuery(q): RawQuery| async move {
+                Json(json!({
+                    "calls": [{
+                        "id": "01a2", "at": "2026-12-26T14:32:06.511Z", "kind": "request",
+                        "what": "/api/zones", "method": "GET", "result": "failed", "status": 500,
+                        "attempt": 1, "max_attempts": 1, "took_ms": 41
+                    }],
+                    "next": q, "left_out": 0
+                }))
+            }),
+        )
+        .route(
+            "/projects/{slug}/functions/calls/{id}",
+            get(|Path((_, id)): Path<(String, String)>| async move {
+                Json(json!({ "id": id, "lines": [{ "text": "no rows" }] }))
+            }),
+        )
+        .route(
             "/projects/{slug}/logs",
             get(|Path(slug): Path<String>| async move {
                 if slug == "quiet" {
@@ -521,6 +541,23 @@ async fn a_customer_reads_all_their_projects_or_one(db: PgPool) {
     assert!(text.starts_with("No functions are live"), "{text}");
     let (text, failed) = c.call("get_functions", json!({ "project": "other" })).await;
     assert!(failed && text.contains("404"), "{text}");
+
+    // Their calls, a line each, and one of them.
+    let args = json!({ "project": "sl", "result": "failed", "search": "zone 6", "limit": 500, "cold": true });
+    let text = c.ok("list_function_calls", args).await;
+    assert!(
+        text.starts_with(
+            "2026-12-26T14:32:06.511Z request GET /api/zones: failed 500, 41 ms id 01a2\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"limit=100&result=failed&q=zone%206&cold=true\""),
+        "{text}"
+    );
+    let args = json!({ "project": "sl", "id": "01a2" });
+    let text = c.ok("get_function_call", args).await;
+    assert!(text.contains("no rows"), "{text}");
 
     // What they may not read says where theirs is.
     let args = json!({ "method": "GET", "path": "/v1/admin/alerts" });

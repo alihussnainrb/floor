@@ -13,6 +13,7 @@ mod answer;
 mod api;
 pub mod assistant;
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::Router;
@@ -59,6 +60,8 @@ changes things exactly like the console would, and is recorded in Floor's audit 
 name of the person who connected you. Prefer the specific tools. For anything else, list_api finds the endpoint in Floor's /v1 API and \
 call_api calls it. database_tables and run_sql read a project's own database. get_functions says how a project's \
 functions do: which are live, their events, the latest failures and what they printed. \
+list_function_calls has every request, event and job they had in the last 24 hours, and get_function_call one of \
+them with what it printed. \
 search_docs says how something works and how to write code for Floor. list_roles says who may do what in a project. On a Linux device that answers Floor Connect, \
 device_logs and device_diagnostics read its system's logs and a health check. device_screenshot \
 shows you its screen, and device_exec, device_read_file, device_write_file and the device_shell \
@@ -177,6 +180,33 @@ pub struct FunctionsParam {
     pub lines: Option<u32>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FunctionCallsParam {
+    /// The project's slug.
+    pub project: String,
+    /// `request`, `mqtt`, `device`, `event`, `job` or `cron` (a schedule).
+    pub kind: Option<String>,
+    /// `failed` (5xx, no answer, and events tried again or dropped), `dropped`, `rejected` (4xx),
+    /// `ok`, `running` or `left` (the caller went first).
+    pub result: Option<String>,
+    /// Only calls that waited for an instance to start.
+    pub cold: Option<bool>,
+    /// Part of a path, a handler's name, a device, or a call's id.
+    pub search: Option<String>,
+    /// How many, newest first (default 25, at most 100).
+    pub limit: Option<u32>,
+    /// The page after: what the answer before gave for it.
+    pub before: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FunctionCallParam {
+    /// The project's slug.
+    pub project: String,
+    /// The call's id, from list_function_calls.
+    pub id: String,
+}
+
 fn functions_path(project: &str) -> String {
     format!("/v1/projects/{}/functions", enc(project))
 }
@@ -185,6 +215,37 @@ fn functions_path(project: &str) -> String {
 pub(crate) fn functions_answer(reply: &Reply, lines: Option<u32>, max: usize) -> Answer {
     let lines = lines.unwrap_or(100).min(1000) as usize;
     reply.read(max, |status| answer::functions(status, lines, max))
+}
+
+fn function_calls_path(p: &FunctionCallsParam) -> String {
+    let mut path = format!(
+        "{}/calls?limit={}",
+        functions_path(&p.project),
+        p.limit.unwrap_or(25).clamp(1, 100)
+    );
+    for (name, value) in [
+        ("kind", &p.kind),
+        ("result", &p.result),
+        ("q", &p.search),
+        ("before", &p.before),
+    ] {
+        if let Some(v) = value.as_deref().filter(|v| !v.is_empty()) {
+            let _ = write!(path, "&{name}={}", enc(v));
+        }
+    }
+    if p.cold == Some(true) {
+        path.push_str("&cold=true");
+    }
+    path
+}
+
+fn function_call_path(p: &FunctionCallParam) -> String {
+    format!("{}/calls/{}", functions_path(&p.project), enc(&p.id))
+}
+
+/// A page of a project's calls, a line each.
+pub(crate) fn function_calls_answer(read: &[Reply], max: usize) -> Answer {
+    read[0].read(max, |page| answer::function_calls(&page, max))
 }
 
 /// What [`roles_answer`] reads: the project's roles, its Auth settings, and its organizations'
@@ -950,6 +1011,43 @@ impl FloorMcp {
             .send("get_functions", &parts, Method::GET, &path, None)
             .await?;
         Ok(result(functions_answer(&reply, p.lines, MAX_ANSWER)))
+    }
+
+    #[tool(
+        description = "Every call of a project's functions in the last 24 hours, one by one, newest first: requests, MQTT messages, device events, jobs and schedules, with how each ended, how long it took, whether it waited for a start, and why it failed. Filter by kind, result (`failed` for what went wrong), cold starts or part of its path, handler or device. get_function_call has the rest of one.",
+        annotations(
+            title = "List the calls of a project's functions",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn list_function_calls(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<FunctionCallsParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = function_calls_path(&p);
+        let reply = self
+            .send("list_function_calls", &parts, Method::GET, &path, None)
+            .await?;
+        Ok(result(function_calls_answer(&[reply], MAX_ANSWER)))
+    }
+
+    #[tool(
+        description = "One call of a project's functions: every try and what it answered, the time it waited in the queue, waited for a start and ran (ms), the version and instance that had it, who called (a request), what the handler got (an event) and what it printed.",
+        annotations(
+            title = "Get one call of a project's functions",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn get_function_call(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<FunctionCallParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.get("get_function_call", &parts, &function_call_path(&p))
+            .await
     }
 
     #[tool(
