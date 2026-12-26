@@ -609,7 +609,9 @@ pub(crate) async fn serve_http(
                 let rt = rt.clone();
                 let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
                     let rt = rt.clone();
-                    async move { Ok::<_, Infallible>(handle(&rt, req).await) }
+                    // (Only a function has events; Floor says which call this is.)
+                    let of = rt.events.as_ref().and(crate::logs::call_of(req.headers()));
+                    async move { Ok::<_, Infallible>(crate::logs::during(of, handle(&rt, req)).await) }
                 });
                 let mut signal = stop.clone();
                 conns.spawn(async move {

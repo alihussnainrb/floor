@@ -312,6 +312,7 @@ impl Runtime {
         };
         // On its own task, so a panic is a 500, not the backend gone; past its time, a 504.
         let limit = route.limits.timeout();
+        let fut = crate::logs::during(crate::logs::call(), fut);
         let task = tokio::spawn(fut.instrument(span.clone()));
         let abort = task.abort_handle();
         let r = match tokio::time::timeout(limit, task).await {
@@ -371,10 +372,12 @@ impl Runtime {
             return;
         };
         let res = crate::hooks::ResponseInfo { status, duration };
+        let call = crate::logs::call();
         tokio::spawn(async move {
             let _permit = permit;
             for h in hooks {
-                let r = tokio::spawn(h(cx.clone(), info.clone(), res.clone())).await;
+                let run = h(cx.clone(), info.clone(), res.clone());
+                let r = tokio::spawn(crate::logs::during(call.clone(), run)).await;
                 match r {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => {
@@ -523,13 +526,16 @@ impl Runtime {
         let started = Instant::now();
         let span = crate::logs::trigger_span(what);
         let r = match start(cx) {
-            Ok(fut) => match tokio::spawn(fut.instrument(span.clone())).await {
-                Ok(r) => r,
-                Err(e) => {
-                    span.in_scope(|| tracing::error!(error = %e, "a trigger handler panicked"));
-                    Err(Error::Internal(anyhow::anyhow!("the handler panicked")))
+            Ok(fut) => {
+                let fut = crate::logs::during(crate::logs::call(), fut);
+                match tokio::spawn(fut.instrument(span.clone())).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        span.in_scope(|| tracing::error!(error = %e, "a trigger handler panicked"));
+                        Err(Error::Internal(anyhow::anyhow!("the handler panicked")))
+                    }
                 }
-            },
+            }
             Err(e) => Err(e),
         };
         let said = r.as_ref().copied().map_err(ToString::to_string);
