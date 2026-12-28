@@ -151,7 +151,8 @@ After CI passes on `main`, `.github/workflows/deploy.yml`:
 - runs the whole install again when `deploy/server/` changed since the last release, or when
   the workflow is run by hand with mode `full`;
 - sets where projects get their addresses (`[deploys] projects_domain` and `trusted_projects` in
-  `floord.toml`) to what `deploy.yml` says, which is where to change it. floord reads the new file
+  `floord.toml`) and what customers' own domains point at (`[gateway] domains_host`) to what
+  `deploy.yml` says, which is where to change them. floord reads the new file
   first (`floord check`) and the old one stays when it wouldn't start with it;
 - keeps the last 5 releases in `/var/lib/floor-releases`, and `current` says which commit runs.
 

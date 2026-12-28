@@ -34,6 +34,9 @@ jobs:
       CARGO_TERM_COLOR: always
       # Every project here answers at <project>.<this>.
       PROJECTS_DOMAIN: app.usefloor.dev
+      # What customers' own domains CNAME to. It's in their DNS, so it can't change: keep its
+      # record leading straight to this server.
+      DOMAINS_HOST: domains.usefloor.dev
       REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v5
@@ -62,6 +65,7 @@ jobs:
           {
             echo "FLOOR_PROJECTS_DOMAIN=$PROJECTS_DOMAIN"
             echo "FLOOR_TRUSTED_PROJECTS=true"
+            echo "FLOOR_DOMAINS_HOST=$DOMAINS_HOST"
           } > out/deploy/server/deploy.env
           echo "$REVISION" > out/REVISION
           tar -czf floor-release.tgz -C out .

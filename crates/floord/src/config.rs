@@ -503,6 +503,9 @@ pub struct GatewayConfig {
     /// records should hold. Empty: what `server.public_url`'s hostname resolves to.
     #[serde(default)]
     pub public_ips: Vec<std::net::IpAddr>,
+    /// The hostname customers' own domains CNAME to, e.g. `domains.example.com`. It has to lead
+    /// straight to this server. Unset: `server.public_url`'s.
+    pub domains_host: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -884,19 +887,18 @@ impl Config {
                 bail!("server.admin_url must be a different origin from server.public_url");
             }
         }
+        if let Some(host) = self.gateway.as_ref().and_then(|g| g.domains_host.as_ref())
+            && floor_core::validate::hostname(&host.to_ascii_lowercase()).is_err()
+        {
+            bail!("gateway.domains_host: {host:?} isn't a hostname like domains.example.com");
+        }
         self.projects_domain()?;
         Ok(())
     }
 
-    /// `deploys.projects_domain`, once it's known not to be Floor's own.
-    pub fn projects_domain(&self) -> anyhow::Result<Option<ProjectsDomain>> {
-        let Some(domain) = &self.deploys.projects_domain else {
-            return Ok(None);
-        };
-        let public = hostname_of(&self.server.public_url);
-        let admin = self.server.admin_url.as_deref().and_then(hostname_of);
-        // Where else browsers reach Floor: stored files and video.
-        let others: Vec<String> = [
+    /// Where else browsers reach Floor: stored files and video.
+    fn other_hostnames(&self) -> Vec<String> {
+        [
             self.data
                 .blob
                 .as_ref()
@@ -906,7 +908,30 @@ impl Config {
         .into_iter()
         .flatten()
         .filter_map(|url| hostname_of(url))
-        .collect();
+        .collect()
+    }
+
+    /// The hostnames that lead to Floor itself.
+    pub fn own_hostnames(&self) -> Vec<String> {
+        let urls = [
+            Some(&self.server.public_url),
+            self.server.admin_url.as_ref(),
+        ];
+        urls.into_iter()
+            .flatten()
+            .filter_map(|url| hostname_of(url))
+            .chain(self.other_hostnames())
+            .collect()
+    }
+
+    /// `deploys.projects_domain`, once it's known not to be Floor's own.
+    pub fn projects_domain(&self) -> anyhow::Result<Option<ProjectsDomain>> {
+        let Some(domain) = &self.deploys.projects_domain else {
+            return Ok(None);
+        };
+        let public = hostname_of(&self.server.public_url);
+        let admin = self.server.admin_url.as_deref().and_then(hostname_of);
+        let others = self.other_hostnames();
         let domain = ProjectsDomain::new(
             domain,
             public.as_deref(),
@@ -1041,6 +1066,24 @@ mod tests {
             assert_eq!(domain.unwrap().address("gate"), "gate.app.floor.example");
             jail.set_env("FLOORD_DEPLOYS__PROJECTS_DOMAIN", "admin.other.example");
             assert!(Config::load(None).is_err(), "the admin panel's");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn customers_domains_point_at_a_hostname() {
+        Jail::expect_with(|jail| {
+            jail.set_env("FLOORD_DATABASE__URL", "postgres://x");
+            jail.set_env("FLOORD_SECURITY__MASTER_KEY", "k");
+            jail.set_env("FLOORD_SECURITY__ADMIN_TOKEN", "x".repeat(32));
+            jail.set_env("FLOORD_GATEWAY__DOMAINS_HOST", "domains.floor.example");
+            assert!(Config::load(None).is_ok());
+            jail.set_env(
+                "FLOORD_GATEWAY__DOMAINS_HOST",
+                "https://domains.floor.example",
+            );
+            let e = Config::load(None).unwrap_err().to_string();
+            assert!(e.contains("gateway.domains_host"), "{e}");
             Ok(())
         });
     }

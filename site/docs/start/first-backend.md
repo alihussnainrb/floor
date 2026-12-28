@@ -232,7 +232,7 @@ memory_mb = 128
 cpu = 0.5
 ```
 
-`mount = "/api"` is that path on the project's own address. `floor projects show gate` prints the address under `hostnames`. (If it has none, the Floor you use doesn't give projects one: add a hostname of your own to the project first.)
+`mount = "/api"` is that path on the project's own address. `floor projects show gate` prints the address under `hostnames`. (If it has none, the Floor you use doesn't give projects one: [add a domain of your own](/docs/ship/deploy#use-your-own-domain) first.)
 
 The backend has migrations, so the project needs a database. Make it once, then deploy:
 

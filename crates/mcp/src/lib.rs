@@ -59,7 +59,7 @@ changes things exactly like the console would, and is recorded in Floor's audit 
 name of the person who connected you. Prefer the specific tools. For anything else, list_api finds the endpoint in Floor's /v1 API and \
 call_api calls it. database_tables and run_sql read a project's own database. get_functions says how a project's \
 functions do: which are live, their events, the latest failures and what they printed. \
-search_docs says how something works and how to write code for Floor. list_roles says who may do what in a project. On a Linux device that answers Floor Connect, \
+search_docs says how something works and how to write code for Floor. list_roles says who may do what in a project, and list_domains where it answers and which DNS records its domains still need. On a Linux device that answers Floor Connect, \
 device_logs and device_diagnostics read its system's logs and a health check. device_screenshot \
 shows you its screen, and device_exec, device_read_file, device_write_file and the device_shell \
 tools control it, once an owner of the team has turned on \"AI tools can control devices\" for the project; when they answer that it's \
@@ -179,6 +179,10 @@ pub struct FunctionsParam {
 
 fn functions_path(project: &str) -> String {
     format!("/v1/projects/{}/functions", enc(project))
+}
+
+fn domains_path(project: &str) -> String {
+    format!("/v1/projects/{}/domains", enc(project))
 }
 
 /// A project's functions, with the newest `lines` of what they printed (100 when it's left out).
@@ -930,6 +934,19 @@ impl FloorMcp {
             );
         }
         Ok(result(roles_answer(&read, MAX_ANSWER)))
+    }
+
+    #[tool(
+        description = "A project's addresses and domains: its address on Floor and the team's own domains, how far each is (needs_proof, needs_dns, ready, getting_certificate, certificate_failed, live, away, let_go), what to do about it, and the DNS records to add (`proof` and `dns.records`) or remove. To add or check one, see list_api \"domains\".",
+        annotations(title = "List domains", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_domains(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<ProjectParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.get("list_domains", &parts, &domains_path(&p.project))
+            .await
     }
 
     #[tool(

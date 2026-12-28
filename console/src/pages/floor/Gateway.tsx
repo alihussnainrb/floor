@@ -1,9 +1,10 @@
-import { CheckIcon, ChevronDownIcon, CircleCheckIcon, CopyIcon, EllipsisIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
+import { ChevronDownIcon, CircleCheckIcon, EllipsisIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { FloorMark } from '@/components/brand/FloorLogo'
+import { CopyValue, Records } from '@/components/gateway/Records'
 import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { ProjectDot } from '@/components/layout/ScopeSwitcher'
@@ -27,13 +28,11 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { SkeletonRows } from '@/components/ui/skeleton'
 import {
   type Certificate,
   type CreateRoute,
   type DomainCheck,
-  type DomainRecord,
   errorMessage,
   type GatewayRoute,
   type RouteKind,
@@ -119,66 +118,6 @@ function dnsBadge(d: DomainCheck | undefined) {
 /** DNS no longer stands in the way of its certificate. */
 function dnsReady(d: DomainCheck | undefined) {
   return !d || d.state === 'valid' || d.state === 'proxied' || d.state === 'unknown'
-}
-
-function CopyValue({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      className="size-7 shrink-0 text-muted-foreground"
-      aria-label={copied ? 'Copied' : `Copy ${label}`}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text)
-          setCopied(true)
-          setTimeout(() => setCopied(false), 2000)
-        } catch {
-          // clipboard blocked: the value is selectable
-        }
-      }}
-    >
-      {copied ? <CheckIcon className="size-3.5 text-success" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
-    </Button>
-  )
-}
-
-function Records({ records, cloudflare, tone }: { records: DomainRecord[]; cloudflare: boolean; tone?: 'remove' }) {
-  return (
-    <div className={cn('overflow-hidden rounded-xl border bg-card', tone === 'remove' ? 'border-destructive-border' : 'border-border')}>
-      <Table stackBelow={cloudflare ? 600 : 480} className="text-[14px]">
-        <TableHeader className={tone === 'remove' ? 'bg-destructive-bg' : undefined}>
-          <TableRow>
-            <TableHead>Type</TableHead>
-            <TableHead>Name</TableHead>
-            <TableHead>Value</TableHead>
-            {cloudflare ? <TableHead>Proxy</TableHead> : null}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {records.map((r) => (
-            <TableRow key={`${r.kind} ${r.name} ${r.value}`}>
-              <TableCell className="font-mono text-heading">{r.kind}</TableCell>
-              <TableCell>
-                <span className="inline-flex max-w-full items-center gap-1">
-                  <span className="font-mono break-all text-heading select-all">{r.name}</span>
-                  {tone === 'remove' ? null : <CopyValue text={r.name} label={`name ${r.name}`} />}
-                </span>
-              </TableCell>
-              <TableCell>
-                <span className="inline-flex max-w-full items-center gap-1">
-                  <span className="font-mono break-all text-heading select-all">{r.value}</span>
-                  {tone === 'remove' ? null : <CopyValue text={r.value} label={`value ${r.value}`} />}
-                </span>
-              </TableCell>
-              {cloudflare ? <TableCell className="text-subtle">{tone === 'remove' ? '—' : 'DNS only'}</TableCell> : null}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
-  )
 }
 
 /** How to connect the address: the records to add (and remove) at its DNS provider. */

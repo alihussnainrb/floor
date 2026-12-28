@@ -199,6 +199,43 @@ by it.
   `mqtt_host` the hostname it last connected to MQTT at. Floor's own address goes on working for
   every project's devices.
 
+## Customers' own domains
+
+A team's owner adds `app.example.com` to a project in its Settings › General, with
+`floor domains add`, or with `POST /v1/projects/<slug>/domains`. The code is
+`crates/gateway/src/own.rs`, the table `core.domains`.
+
+- **Proof first.** Floor gives a TXT record to make: `_floor.app.example.com` holding
+  `floor-domain=<token>`. The hostname joins `core.project_hostnames` when that's found. Routes,
+  certificates, deploys and sign-in go by that table, so an unproven name is served nowhere and
+  asks for no certificate. Several projects may wait for one hostname; the first to prove it has
+  it.
+- **Where Floor looks.** The TXT record, and any answer of "nothing there", is asked of the zone's
+  own nameservers, because public resolvers remember that a record was missing.
+- **When.** Every minute for the first hour, every 10 minutes up to 3 days, then not until someone
+  asks. A connected one every 30 minutes. A lookup that fails changes nothing.
+- **Letting go.** A proven domain that points elsewhere for 14 days leaves the project, and its
+  certificate isn't renewed. The team's owners get an email after an hour (after 8 days for one
+  that never pointed here), always at least 6 days before. It comes back if it points here again
+  and nobody else has proven it.
+- **Who.** Owners add and remove; everyone in the team can list and check. A hostname that a super
+  user or the admin token adds counts as vouched for: no proof, and never let go. So do the ones
+  projects had before this existed.
+- **Environments.** `staging.app.example.com` on `sac-staging` goes by the proof of
+  `app.example.com` on `sac`.
+- **Not allowed:** Floor's own hostnames and anything under them, and names on `projects_domain`.
+- **Limits.** 25 domains a project. A team may ask for 30 certificates in 3 hours, because Let's
+  Encrypt gives a whole Floor 300, and one hostname 4 in an hour. More wait 15 minutes at a time.
+  Floor's own team isn't counted.
+- **Alerts.** [Two rules](observability.md#alerts) fire for a certificate that keeps failing and a
+  domain that points elsewhere.
+
+**`domains_host`** is the hostname customers' CNAMEs hold; without it, `server.public_url`'s. Those
+records are in other people's DNS, so moving the console elsewhere later breaks them. On a Floor
+with customers, set a name kept for this (`domains.example.com`, straight to this server) before
+the first one is added. `FLOOR_DOMAINS_HOST` sets it with `install.sh`; Floor's own server has
+`domains.usefloor.dev`, from `deploy.yml`.
+
 ## Access logs and traffic
 
 Every request is recorded in four places:
@@ -232,6 +269,8 @@ mqtt_proxy_protocol = true                   # devices' addresses to the broker 
 trusted_proxies = ["cloudflare"]
 # public_ips = ["203.0.113.10"]              # this server's public addresses; default: what
                                              # server.public_url's hostname resolves to
+# domains_host = "domains.example.com"       # what customers' domains CNAME to; default:
+                                             # server.public_url's hostname
 
 [gateway.acme]
 contact = ["mailto:ops@example.com"]

@@ -122,7 +122,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_jobs::http::admin_router(parts.jobs))
         .merge(floor_webhooks::http::admin_router(parts.webhooks))
         .merge(floor_notify::http::admin_router(parts.notify.clone()))
-        .merge(floor_gateway::http::admin_router(parts.gateway))
+        .merge(floor_gateway::http::admin_router(parts.gateway.clone()))
         .merge(floor_media::http::admin_router(parts.media))
         .merge(floor_releases::http::admin_router(parts.releases))
         .merge(floor_ai::http::admin_router(parts.ai))
@@ -158,6 +158,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_engine::http::operator_router(parts.engine.clone()))
         .merge(floor_ops::http::operator_router(parts.ops))
         .merge(floor_deploys::http::operator_router(parts.deploys.clone()))
+        .merge(floor_gateway::http::project_router(parts.gateway.clone()))
         .merge(crate::billing::http::team_router(parts.billing.clone()))
         .layer(middleware::from_fn_with_state(
             identity.clone(),

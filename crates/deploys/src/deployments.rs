@@ -297,12 +297,21 @@ async fn address(
                 projects::claim_address(&s.db, project, d).await?;
             }
             _ => {
+                if let Some((name, value)) =
+                    floor_gateway::own::missing_proof(&s.db, project.id, &host).await?
+                {
+                    return Err(Error::invalid(format!(
+                        "{host} isn't proven to be yours yet: add a TXT record at {name} with the \
+                         value {value}, run `floor domains check {slug} {host}`, then deploy again"
+                    )));
+                }
                 let has = match project.hostnames.as_slice() {
                     [] => "none".to_owned(),
                     has => has.join(", "),
                 };
                 return Err(Error::invalid(format!(
-                    "{host} isn't one of {slug}'s hostnames ({has}); add it to the project first"
+                    "{host} isn't one of {slug}'s hostnames ({has}); add it first with \
+                     `floor domains add {slug} {host}`, or in the console under Settings › General"
                 )));
             }
         }

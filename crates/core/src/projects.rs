@@ -194,6 +194,22 @@ pub async fn create_environment(
     })?;
     not_retired(&mut tx, id, &slug).await?;
     insert_hostnames(&mut tx, id, &hostnames).await?;
+    // Who proved `sac.example.com` has `staging.sac.example.com` too. It's let go like any other
+    // when it doesn't point here.
+    sqlx::query(
+        "INSERT INTO core.domains (project_id, hostname, token, created_by, proven_at)
+         SELECT $1, $3 || '.' || d.hostname, replace(gen_random_uuid()::text, '-', ''),
+                d.created_by, now()
+           FROM core.domains d
+          WHERE d.project_id = $2 AND d.proven_at IS NOT NULL AND NOT d.vouched
+            AND $3 || '.' || d.hostname = ANY($4)",
+    )
+    .bind(id)
+    .bind(parent.id)
+    .bind(&name)
+    .bind(&hostnames)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     tracing::info!(project = %parent.slug, environment = %name, %slug, "environment created");
@@ -240,6 +256,15 @@ pub async fn update(db: &PgPool, slug: &str, input: UpdateProject) -> Result<Pro
             .bind(&hostnames)
             .execute(&mut *tx)
             .await?;
+        // Nor are they on its list of domains; ones still to be proven stay.
+        sqlx::query(
+            "DELETE FROM core.domains
+              WHERE project_id = $1 AND hostname <> ALL($2) AND proven_at IS NOT NULL",
+        )
+        .bind(id)
+        .bind(&hostnames)
+        .execute(&mut *tx)
+        .await?;
         let kept: Vec<String> =
             sqlx::query_scalar("SELECT hostname FROM core.project_hostnames WHERE project_id = $1")
                 .bind(id)

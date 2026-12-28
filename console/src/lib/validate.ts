@@ -24,14 +24,14 @@ export function secretNameError(s: string): string | null {
   return null
 }
 
-/** Split a comma/space/newline separated list into normalised hostnames. */
-export function parseHostnames(raw: string): string[] {
-  return [
-    ...new Set(
-      raw
-        .split(/[\s,]+/)
-        .map((h) => h.trim().toLowerCase().replace(/\.$/, ''))
-        .filter(Boolean),
-    ),
-  ]
+/** The hostname in what someone typed or pasted: `https://App.example.com/login` is `app.example.com`. */
+export function pastedHostname(raw: string): string {
+  const s = raw.trim()
+  if (/\s/.test(s)) return s.toLowerCase()
+  try {
+    // Also turns letters DNS doesn't have (`münchen.de`) into the ones it does.
+    return new URL(s.includes('://') ? s : `https://${s}`).hostname.replace(/\.$/, '')
+  } catch {
+    return s.toLowerCase()
+  }
 }

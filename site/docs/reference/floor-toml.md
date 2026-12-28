@@ -73,7 +73,9 @@ mount = "sac.example.com/api"
 
 Where it answers: one of the project's hostnames, and the path it serves under. The backend sees
 the whole path (`/api/visits`), so its routes in `api/` line up with a mount at `/api`. Under the
-dashboard's hostname, the dashboard calls it without CORS.
+dashboard's hostname, the dashboard calls it without CORS. A [domain of your
+own](/docs/ship/deploy#use-your-own-domain) must be added to the project and proven first, or the
+deploy stops and says which record is missing.
 
 A path alone is on the project's own address. The default is `/api`:
 
@@ -202,7 +204,9 @@ Required. The built files, relative to `floor.toml`. It must hold at least one f
 
 ### `hostname`
 
-One of the project's hostnames. A site serves a whole hostname, not a path. Without it, the site
+One of the project's hostnames: a [domain of your own](/docs/ship/deploy#use-your-own-domain) must be
+added and proven first, or the deploy stops and says which record is missing. A site serves a whole
+hostname, not a path. Without it, the site
 serves at the project's own address (see [`mount`](#mount)).
 
 ### `spa`

@@ -658,6 +658,11 @@ fn tools(customer: bool, ui: &[UiTool]) -> Vec<ToolDefinition> {
             schema::<ProjectParam>(),
         ),
         (
+            "list_domains",
+            "A project's addresses and own domains: how far each is, what to do about it, and the DNS records to add or remove.",
+            schema::<ProjectParam>(),
+        ),
+        (
             "get_functions",
             "A project's functions (code Floor starts on demand): the live version, how its event handlers do, the latest failures, the instances running, what they used on each of the last 7 days and what they printed lately.",
             schema::<FunctionsParam>(),
@@ -795,6 +800,7 @@ pub fn label(name: &str, a: &Map<String, Value>) -> String {
             short(str_arg(a, "id").unwrap_or("?"), 12)
         ),
         "list_roles" => format!("Looked at {}'s roles", project.unwrap_or("?")),
+        "list_domains" => format!("Looked at {}'s domains", project.unwrap_or("?")),
         "get_functions" => format!("Looked at {}'s functions", project.unwrap_or("?")),
         "list_devices" => match str_arg(a, "search") {
             Some(q) => format!(
@@ -944,6 +950,10 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
         "list_devices" => {
             let paths = crate::devices_paths(args(a)?)?.to_vec();
             return Ok(Read::Together(paths, crate::devices_answer));
+        }
+        "list_domains" => {
+            let p: ProjectParam = args(a)?;
+            crate::domains_path(&p.project)
         }
         "get_functions" => return Ok(Read::Functions(args(a)?)),
         "whoami" => "/v1/auth/me".into(),

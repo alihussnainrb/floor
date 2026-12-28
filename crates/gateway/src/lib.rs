@@ -25,6 +25,7 @@ pub mod functions;
 pub mod http;
 mod limit;
 mod mqtts;
+pub mod own;
 mod proxy;
 pub mod routes;
 mod table;
@@ -98,6 +99,10 @@ pub struct GatewayConfig {
     /// This server's public addresses, which addresses' A and AAAA records should hold. Empty:
     /// what `server_hostname` resolves to.
     pub public_ips: Vec<IpAddr>,
+    /// The hostname customers' domains are told to CNAME to, when it isn't `server_hostname`.
+    pub domains_host: Option<String>,
+    /// Names no project may add as a domain of its own, nor any under them: Floor's own.
+    pub kept_names: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -196,7 +201,21 @@ impl GatewayConfig {
             projects_domain: None,
             server_hostname: None,
             public_ips: vec![],
+            domains_host: None,
+            kept_names: vec![],
         }
+    }
+
+    /// The hostname that stands for this server in DNS.
+    pub(crate) fn points_at(&self) -> Option<&str> {
+        self.domains_host
+            .as_deref()
+            .or(self.server_hostname.as_deref())
+    }
+
+    /// Whether Floor compares addresses' DNS with this server at all.
+    pub(crate) fn compares_dns(&self) -> bool {
+        self.acme.as_ref().is_some_and(|a| a.check_dns)
     }
 
     pub fn enabled(&self) -> bool {
@@ -238,6 +257,10 @@ pub struct GatewayState {
     instances: functions::InstanceClient,
     /// Says who holds a port on this machine before a connection to it is used.
     port_check: Arc<RwLock<Option<PortCheck>>>,
+    /// Where names are looked up.
+    names: Arc<dyn domains::Names>,
+    /// Told when a customer's domain stops pointing here, and when Floor lets it go.
+    domain_news: Arc<RwLock<Option<own::Listener>>>,
 }
 
 /// A request is about to go to this upstream: note it. A future comes back when the app must
@@ -299,7 +322,28 @@ impl GatewayState {
             functions: Arc::default(),
             instances: functions::client(),
             port_check,
+            names: Arc::new(domains::PublicDns),
+            domain_news: Arc::default(),
         })
+    }
+
+    /// Look names up here instead of in public DNS (tests).
+    pub fn with_names(mut self, names: Arc<dyn domains::Names>) -> Self {
+        self.names = names;
+        self
+    }
+
+    pub(crate) fn names(&self) -> Arc<dyn domains::Names> {
+        self.names.clone()
+    }
+
+    /// Who tells a team about its domains (floord, by email).
+    pub fn set_domain_news(&self, f: own::Listener) {
+        *self.domain_news.write().expect("domain news lock") = Some(f);
+    }
+
+    pub(crate) fn domain_news(&self) -> Option<own::Listener> {
+        self.domain_news.read().expect("domain news lock").clone()
     }
 
     /// Who runs functions, for `functions` routes.
@@ -415,7 +459,8 @@ impl GatewayState {
             return;
         }
         certs::spawn(self.clone());
-        if self.config.acme.as_ref().is_some_and(|a| a.check_dns) {
+        own::spawn(self.clone());
+        if self.config.compares_dns() {
             domains::spawn(self.clone());
         }
         let state = self.clone();
