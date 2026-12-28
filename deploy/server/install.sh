@@ -9,6 +9,12 @@
 #                Needed the first time; later runs read it from /etc/floor/floord.toml.
 #   FLOOR_ADMIN_HOST  optional: the admin panel's own hostname (server.admin_url), e.g.
 #                admin.example.com. Unset keeps the /admin pages on FLOOR_HOST.
+#   FLOOR_PROJECTS_DOMAIN  optional: give every project an address, <project>.<domain>
+#                (deploys.projects_domain; docs/deploys.md, Project addresses). Sets it in
+#                floord.toml, also over another one there. Unset leaves the file as it is.
+#   FLOOR_TRUSTED_PROJECTS=true
+#                with it: the domain may be Floor's own, because every project belongs to people
+#                you trust.
 #   FLOORD_BIN, CONSOLE_DIR
 #                install or upgrade floord and the console (optional).
 #   PUBLIC_IP    what WebRTC viewers reach MediaMTX at (default: this machine's public address).
@@ -28,6 +34,11 @@ admin_password="${FLOOR_ADMIN_PASSWORD:-}"
 unset FLOOR_ADMIN_EMAIL FLOOR_ADMIN_NAME FLOOR_ADMIN_PASSWORD
 
 here="$(cd "$(dirname "$0")" && pwd)"
+
+# A release for one server brings that server's own settings (deploy.yml writes them).
+if [ -f "$here/deploy.env" ]; then
+    . "$here/deploy.env"
+fi
 
 # Pinned releases and their SHA-256 (from each project's release checksums).
 MEDIAMTX_VERSION=v1.21.2
@@ -112,7 +123,43 @@ install_floord() {
     systemctl restart floor-apps-firewall.service
 }
 
-# Restart floord and wait for it to answer; put the previous binary back if it doesn't.
+# Set where projects get their addresses in floord.toml. floord reads the new file first: one it
+# wouldn't start with is never put in place.
+toml_changed=
+set_projects_domain() { # domain trusted
+    local toml=/etc/floor/floord.toml
+    awk -v domain="$1" -v trusted="$2" '
+        function put() {
+            print "projects_domain = \"" domain "\""
+            if (trusted == "true") print "trusted_projects = true"
+        }
+        /^[ \t]*\[/ { here = ($0 ~ /^[ \t]*\[deploys\]/) }
+        here && /^[ \t]*(projects_domain|trusted_projects)[ \t]*=/ { next }
+        { print }
+        /^[ \t]*\[deploys\]/ { put(); done = 1 }
+        END { if (!done) { print "\n[deploys]"; put() } }
+    ' "$toml" > "$toml.new"
+    if cmp -s "$toml" "$toml.new"; then
+        rm -f "$toml.new"
+        return 0
+    fi
+    chmod --reference="$toml" "$toml.new"
+    chown --reference="$toml" "$toml.new"
+    if ! systemd-run --quiet --pipe --wait --collect --service-type=exec \
+        -p User=floor -p Group=floor -p EnvironmentFile=/etc/floor/floord.env \
+        /usr/local/bin/floord --config "$toml.new" check; then
+        rm -f "$toml.new"
+        echo "floord.toml: left as it was, because floord wouldn't start with projects at *.$1" >&2
+        return 0
+    fi
+    cp -p "$toml" "$toml.prev"
+    mv -f "$toml.new" "$toml"
+    toml_changed=1
+    echo "floord.toml: projects get addresses at *.$1"
+}
+
+# Restart floord and wait for it to answer; put the previous binary, and the settings this run
+# changed, back if it doesn't.
 restart_floord() {
     systemctl daemon-reload
     systemctl enable floord >/dev/null 2>&1
@@ -126,6 +173,10 @@ restart_floord() {
     done
     echo "floord didn't come up in 60 s:" >&2
     journalctl -u floord -n 30 --no-pager -o cat >&2 || true
+    if [ -n "$toml_changed" ]; then
+        echo "putting the previous floord.toml back" >&2
+        cp -p /etc/floor/floord.toml.prev /etc/floor/floord.toml
+    fi
     if [ -x /usr/local/bin/floord.prev ]; then
         echo "putting the previous floord back" >&2
         cp -p /usr/local/bin/floord.prev /usr/local/bin/floord
@@ -480,6 +531,9 @@ else
 fi
 
 if [ -x /usr/local/bin/floord ]; then
+    if [ -n "${FLOOR_PROJECTS_DOMAIN:-}" ]; then
+        set_projects_domain "$FLOOR_PROJECTS_DOMAIN" "${FLOOR_TRUSTED_PROJECTS:-}"
+    fi
     restart_floord
     # With this version and settings, where it runs.
     systemctl try-restart mediamtx
