@@ -233,7 +233,8 @@ A team's owner adds `app.example.com` to a project in its Settings › General, 
 **`domains_host`** is the hostname customers' CNAMEs hold; without it, `server.public_url`'s. Those
 records are in other people's DNS, so moving the console elsewhere later breaks them. On a Floor
 with customers, set a name kept for this (`domains.example.com`, straight to this server) before
-the first one is added.
+the first one is added. `FLOOR_DOMAINS_HOST` sets it with `install.sh`; Floor's own server has
+`domains.usefloor.dev`, from `deploy.yml`.
 
 ## Access logs and traffic
 

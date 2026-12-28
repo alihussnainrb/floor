@@ -15,6 +15,8 @@
 #   FLOOR_TRUSTED_PROJECTS=true
 #                with it: the domain may be Floor's own, because every project belongs to people
 #                you trust.
+#   FLOOR_DOMAINS_HOST  optional: the hostname customers' own domains point at
+#                (gateway.domains_host; docs/gateway.md, Customers' own domains). Set the same way.
 #   FLOORD_BIN, CONSOLE_DIR
 #                install or upgrade floord and the console (optional).
 #   PUBLIC_IP    what WebRTC viewers reach MediaMTX at (default: this machine's public address).
@@ -123,21 +125,17 @@ install_floord() {
     systemctl restart floor-apps-firewall.service
 }
 
-# Set where projects get their addresses in floord.toml. floord reads the new file first: one it
-# wouldn't start with is never put in place.
+# Set one section's settings in floord.toml. floord reads the new file first: one it wouldn't start
+# with is never put in place.
 toml_changed=
-set_projects_domain() { # domain trusted
+set_in_toml() { # section, the keys to replace (a|b), the lines to put there, what they do
     local toml=/etc/floor/floord.toml
-    awk -v domain="$1" -v trusted="$2" '
-        function put() {
-            print "projects_domain = \"" domain "\""
-            if (trusted == "true") print "trusted_projects = true"
-        }
-        /^[ \t]*\[/ { here = ($0 ~ /^[ \t]*\[deploys\]/) }
-        here && /^[ \t]*(projects_domain|trusted_projects)[ \t]*=/ { next }
+    awk -v section="$1" -v keys="$2" -v lines="$3" '
+        /^[ \t]*\[/ { here = ($0 ~ "^[ \t]*\\[" section "\\]") }
+        here && $0 ~ "^[ \t]*(" keys ")[ \t]*=" { next }
         { print }
-        /^[ \t]*\[deploys\]/ { put(); done = 1 }
-        END { if (!done) { print "\n[deploys]"; put() } }
+        /^[ \t]*\[/ && here { print lines; done = 1 }
+        END { if (!done) print "\n[" section "]\n" lines }
     ' "$toml" > "$toml.new"
     if cmp -s "$toml" "$toml.new"; then
         rm -f "$toml.new"
@@ -149,13 +147,23 @@ set_projects_domain() { # domain trusted
         -p User=floor -p Group=floor -p EnvironmentFile=/etc/floor/floord.env \
         /usr/local/bin/floord --config "$toml.new" check; then
         rm -f "$toml.new"
-        echo "floord.toml: left as it was, because floord wouldn't start with projects at *.$1" >&2
+        echo "floord.toml: left as it was, because floord wouldn't start with $4" >&2
         return 0
     fi
-    cp -p "$toml" "$toml.prev"
+    # The file from before this run, whatever it changes.
+    [ -n "$toml_changed" ] || cp -p "$toml" "$toml.prev"
     mv -f "$toml.new" "$toml"
     toml_changed=1
-    echo "floord.toml: projects get addresses at *.$1"
+    echo "floord.toml: $4"
+}
+
+set_projects_domain() { # domain trusted
+    local lines="projects_domain = \"$1\""
+    if [ "$2" = true ]; then
+        lines="$lines
+trusted_projects = true"
+    fi
+    set_in_toml deploys 'projects_domain|trusted_projects' "$lines" "projects at *.$1"
 }
 
 # Restart floord and wait for it to answer; put the previous binary, and the settings this run
@@ -533,6 +541,10 @@ fi
 if [ -x /usr/local/bin/floord ]; then
     if [ -n "${FLOOR_PROJECTS_DOMAIN:-}" ]; then
         set_projects_domain "$FLOOR_PROJECTS_DOMAIN" "${FLOOR_TRUSTED_PROJECTS:-}"
+    fi
+    if [ -n "${FLOOR_DOMAINS_HOST:-}" ]; then
+        set_in_toml gateway domains_host "domains_host = \"$FLOOR_DOMAINS_HOST\"" \
+            "customers' domains pointing at $FLOOR_DOMAINS_HOST"
     fi
     restart_floord
     # With this version and settings, where it runs.

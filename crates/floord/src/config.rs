@@ -887,6 +887,11 @@ impl Config {
                 bail!("server.admin_url must be a different origin from server.public_url");
             }
         }
+        if let Some(host) = self.gateway.as_ref().and_then(|g| g.domains_host.as_ref())
+            && floor_core::validate::hostname(&host.to_ascii_lowercase()).is_err()
+        {
+            bail!("gateway.domains_host: {host:?} isn't a hostname like domains.example.com");
+        }
         self.projects_domain()?;
         Ok(())
     }
@@ -1061,6 +1066,24 @@ mod tests {
             assert_eq!(domain.unwrap().address("gate"), "gate.app.floor.example");
             jail.set_env("FLOORD_DEPLOYS__PROJECTS_DOMAIN", "admin.other.example");
             assert!(Config::load(None).is_err(), "the admin panel's");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn customers_domains_point_at_a_hostname() {
+        Jail::expect_with(|jail| {
+            jail.set_env("FLOORD_DATABASE__URL", "postgres://x");
+            jail.set_env("FLOORD_SECURITY__MASTER_KEY", "k");
+            jail.set_env("FLOORD_SECURITY__ADMIN_TOKEN", "x".repeat(32));
+            jail.set_env("FLOORD_GATEWAY__DOMAINS_HOST", "domains.floor.example");
+            assert!(Config::load(None).is_ok());
+            jail.set_env(
+                "FLOORD_GATEWAY__DOMAINS_HOST",
+                "https://domains.floor.example",
+            );
+            let e = Config::load(None).unwrap_err().to_string();
+            assert!(e.contains("gateway.domains_host"), "{e}");
             Ok(())
         });
     }
