@@ -36,6 +36,8 @@ enum Command {
     Serve,
     /// Apply pending database migrations and exit.
     Migrate,
+    /// Read the settings as `serve` would and say what's wrong with them, starting nothing.
+    Check,
     /// Print a new random master key for `security.master_key`.
     Keygen,
     /// Set up a Paddle account for Floor's billing: the Paid product and its monthly price, the
@@ -78,6 +80,11 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Serve) {
         Command::Keygen => keygen(),
+        Command::Check => {
+            Config::load(cli.config.as_deref())?;
+            println!("the settings are fine");
+            Ok(())
+        }
         Command::Migrate => {
             let cfg = Config::load(cli.config.as_deref())?;
             telemetry::init_logging(&cfg.log);
