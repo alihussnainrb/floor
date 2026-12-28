@@ -503,6 +503,9 @@ pub struct GatewayConfig {
     /// records should hold. Empty: what `server.public_url`'s hostname resolves to.
     #[serde(default)]
     pub public_ips: Vec<std::net::IpAddr>,
+    /// The hostname customers' own domains CNAME to, e.g. `domains.example.com`. It has to lead
+    /// straight to this server. Unset: `server.public_url`'s.
+    pub domains_host: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -888,15 +891,9 @@ impl Config {
         Ok(())
     }
 
-    /// `deploys.projects_domain`, once it's known not to be Floor's own.
-    pub fn projects_domain(&self) -> anyhow::Result<Option<ProjectsDomain>> {
-        let Some(domain) = &self.deploys.projects_domain else {
-            return Ok(None);
-        };
-        let public = hostname_of(&self.server.public_url);
-        let admin = self.server.admin_url.as_deref().and_then(hostname_of);
-        // Where else browsers reach Floor: stored files and video.
-        let others: Vec<String> = [
+    /// Where else browsers reach Floor: stored files and video.
+    fn other_hostnames(&self) -> Vec<String> {
+        [
             self.data
                 .blob
                 .as_ref()
@@ -906,7 +903,30 @@ impl Config {
         .into_iter()
         .flatten()
         .filter_map(|url| hostname_of(url))
-        .collect();
+        .collect()
+    }
+
+    /// The hostnames that lead to Floor itself.
+    pub fn own_hostnames(&self) -> Vec<String> {
+        let urls = [
+            Some(&self.server.public_url),
+            self.server.admin_url.as_ref(),
+        ];
+        urls.into_iter()
+            .flatten()
+            .filter_map(|url| hostname_of(url))
+            .chain(self.other_hostnames())
+            .collect()
+    }
+
+    /// `deploys.projects_domain`, once it's known not to be Floor's own.
+    pub fn projects_domain(&self) -> anyhow::Result<Option<ProjectsDomain>> {
+        let Some(domain) = &self.deploys.projects_domain else {
+            return Ok(None);
+        };
+        let public = hostname_of(&self.server.public_url);
+        let admin = self.server.admin_url.as_deref().and_then(hostname_of);
+        let others = self.other_hostnames();
         let domain = ProjectsDomain::new(
             domain,
             public.as_deref(),

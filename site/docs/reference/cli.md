@@ -127,8 +127,12 @@ with another audience than Floor's URL. See [Deploy](/docs/ship/deploy) and
 | `floor projects show <slug>` | One project: its hostnames and prefixes. |
 | `floor projects create <slug> [--name <name>] [--host <hostname>]… [--timezone <zone>]` | Make a project. Its slug can't be another project's on the same Floor. Without `--name` it's named after the slug (`street-lights` is "Street Lights"). Its schedules and days are read in its time zone: this computer's unless you name one. |
 | `floor projects add-env <slug> <name> [--host <hostname>]…` | Add an environment (`staging`): a project of its own, `<slug>-<name>`, with its own data. |
-| `floor projects update <slug> [--name <name>] [--host <hostname>]… [--color <#rrggbb>] [--timezone <zone>]` | Change one. `--host` replaces all its hostnames. |
+| `floor projects update <slug> [--name <name>] [--host <hostname>]… [--color <#rrggbb>] [--timezone <zone>]` | Change one. `--host` replaces all its hostnames, and is for whoever runs the Floor. For a domain of your own, use `floor domains add`. |
 | `floor projects delete <slug> --yes` | Delete one, with its files, releases, devices and secrets. Its apps stop. Delete its database and cache first. |
+| `floor domains list <project>` | The project's domains: how far each is, and the DNS records it still needs. |
+| `floor domains add <project> <hostname>` | Add a [domain of your own](/docs/ship/deploy#use-your-own-domain), and show the DNS records that prove it's yours and bring visitors here. |
+| `floor domains check <project> <hostname>` | Look at its DNS now, and say what's missing. It exits with 1 until the domain is connected. |
+| `floor domains remove <project> <hostname>` | Stop serving the project there. |
 | `floor secrets list <project>` | The values a project's apps read: plain ones with their value, secrets without. |
 | `floor secrets set <project> <name> [--value <value>] [--plain]` | Set a value, a secret unless `--plain`. Without `--value` it is read from stdin, which keeps it out of shell history. |
 | `floor secrets delete <project> <name>` | Delete one. |
@@ -141,6 +145,9 @@ with another audience than Floor's URL. See [Deploy](/docs/ship/deploy) and
 | `floor clients create <project> <client-id> --name <name> --kind …` | Register one. A service client's secret is printed once. |
 | `floor clients rotate-secret <project> <client-id>` | Replace a service client's secret; the old one stops at once. |
 | `floor clients delete <project> <client-id> --yes` | Delete one. |
+
+**`floor domains` isn't released yet.** Until it is, use the project's Settings › General in the
+console. Only an owner of the team can add or remove a domain; everyone in it can list and check.
 
 ## Data
 

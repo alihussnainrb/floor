@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use floor_gateway::own::DomainNews;
 use floor_identity::signin::{MailFuture, Mailer};
 use floor_notify::NotifyState;
 use floor_releases::{Listener, RolloutNews};
@@ -99,6 +100,69 @@ fn paused_email(news: &RolloutNews, url: &str) -> (String, String) {
     (subject, body)
 }
 
+/// Emails a team when one of its domains stopped pointing at Floor, and when Floor let it go: to
+/// whoever added it, or the team's owners when they have left.
+pub fn domain_listener(
+    notify: NotifyState,
+    db: sqlx::PgPool,
+    public_url: String,
+) -> floor_gateway::own::Listener {
+    Arc::new(move |news| {
+        let (notify, db, url) = (notify.clone(), db.clone(), public_url.clone());
+        Box::pin(async move {
+            let people =
+                floor_identity::orgs::emails_to_tell(&db, &news.project, &news.added_by).await;
+            let people = match people {
+                Ok(people) => people,
+                Err(e) => {
+                    tracing::warn!(project = %news.project, error = %e, "couldn't look up who to tell about a domain");
+                    return;
+                }
+            };
+            let (subject, text) = domain_email(&news, &url);
+            for to in people {
+                if let Err(e) = floor_notify::messages::send_platform_email(
+                    &notify, &to, &subject, &text, &text, "domains",
+                )
+                .await
+                {
+                    tracing::warn!(project = %news.project, error = %e, "couldn't email about a domain");
+                }
+            }
+        })
+    })
+}
+
+fn domain_email(news: &DomainNews, url: &str) -> (String, String) {
+    let (host, project) = (&news.hostname, &news.project);
+    let page = format!("{}/p/{project}/settings", url.trim_end_matches('/'));
+    match news.lets_go_at {
+        Some(at) => (
+            format!("{host} doesn't point at Floor"),
+            format!(
+                "{host}, a domain of {project}, doesn't point at Floor, so visitors don't reach \
+                 the project there.\n\n\
+                 If you didn't mean that, put its DNS record back. This page shows it:\n\n\
+                 {page}\n\n\
+                 If it still points elsewhere on {day} {month} {year}, Floor lets it go: it then \
+                 comes off the project, and another project could add it.",
+                day = at.day(),
+                month = at.month(),
+                year = at.year(),
+            ),
+        ),
+        None => (
+            format!("Floor let {host} go"),
+            format!(
+                "{host} hadn't pointed at Floor for a while, so it isn't a domain of {project} any \
+                 more.\n\n\
+                 To have it back, point its DNS record at Floor again and check it here:\n\n\
+                 {page}"
+            ),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +187,25 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
+    }
+
+    #[test]
+    fn the_domain_emails_say_what_to_do() {
+        let mut news = DomainNews {
+            project: "cold".into(),
+            hostname: "app.example.com".into(),
+            added_by: "maya@example.com".into(),
+            lets_go_at: Some(time::macros::datetime!(2027-01-11 09:00 UTC)),
+        };
+        let (subject, text) = domain_email(&news, "https://floor.test/");
+        assert_eq!(subject, "app.example.com doesn't point at Floor");
+        assert!(text.contains("on 11 January 2027"), "{text}");
+        assert!(
+            text.contains("https://floor.test/p/cold/settings"),
+            "{text}"
+        );
+        news.lets_go_at = None;
+        let (subject, _) = domain_email(&news, "https://floor.test");
+        assert_eq!(subject, "Floor let app.example.com go");
     }
 }

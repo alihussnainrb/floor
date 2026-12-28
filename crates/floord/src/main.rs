@@ -415,6 +415,11 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     }
     let gateway =
         floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?;
+    gateway.set_domain_news(mailer::domain_listener(
+        notify.clone(),
+        db.clone(),
+        cfg.server.public_url.clone(),
+    ));
     gateway.spawn_workers();
 
     let projects_domain = cfg.projects_domain()?;
@@ -801,6 +806,8 @@ fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> 
         projects_domain: cfg.projects_domain()?,
         server_hostname: floor_gateway::domains::hostname_of(&cfg.server.public_url),
         public_ips: g.public_ips.clone(),
+        domains_host: g.domains_host.as_ref().map(|h| h.to_ascii_lowercase()),
+        kept_names: cfg.own_hostnames(),
     })
 }
 

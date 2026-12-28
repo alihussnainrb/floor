@@ -75,9 +75,9 @@ memory_mb = 128
 ## Project addresses
 
 With `[deploys] projects_domain` set, every project answers at `<project>.<domain>` from the
-moment it's made, and each environment at `<project>-<environment>.<domain>`. A customer can't
-add a hostname (nothing proves it's theirs), so without this a new customer has nowhere to
-deploy to until a super admin gives their project one. It's off until it's set.
+moment it's made, and each environment at `<project>-<environment>.<domain>`. Without
+this a new customer has nowhere to deploy to until they add a [domain of their
+own](gateway.md#customers-own-domains). It's off until it's set.
 
 ```toml
 [deploys]
@@ -177,8 +177,9 @@ floor build-env                               # Floor's variables for a build st
 
 ## Setting a repo up
 
-1. Add the production hostnames to the project: its Settings › General, or
-   `floor projects update`. One with an [address on Floor's domain](#project-addresses) can deploy
+1. Add the production hostnames to the project: its Settings › General, or `floor domains add`
+   ([how a customer proves one](gateway.md#customers-own-domains)). A deploy that names one the
+   project doesn't have stops, and says which DNS record is missing or how to add it. One with an [address on Floor's domain](#project-addresses) can deploy
    without any.
 2. Link the repo to the project, with the branch that deploys production:
    ```bash
@@ -300,8 +301,9 @@ app it finds on another's port, and that app's deployment log says so.
   `<environment>.<address>` (`staging.dashboard.street-lights.example.com`), and
   `sl-staging.<domain>` on Floor's domain when it has one for
   [project addresses](#project-addresses). floor.toml names production's addresses; in an
-  environment each target is served at its own instead. Point the DNS of your own hostnames at
-  the server, and the gateway gets the certificates.
+  environment each target is served at its own instead. A hostname under a domain the
+  project proved needs no proof of its own. Point its DNS at the server, and the gateway gets the
+  certificate.
 - **What it costs:** an environment runs only what it deploys: its apps. Delete one you don't need (delete its database and cache first).
 - **Deleting the project:** its environments go first.
 

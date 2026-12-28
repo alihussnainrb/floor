@@ -3,16 +3,19 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use floor::api::{
-    Certificate, CreateRoute, DomainCheck, GatewayDomains, GatewayOverview, GatewayRequest,
-    GatewayRoute, RouteKind, RouteTraffic, UpdateRoute,
+    AddDomain, Certificate, CreateRoute, DomainCheck, GatewayDomains, GatewayOverview,
+    GatewayRequest, GatewayRoute, ProjectDomain, ProjectDomains, RouteKind, RouteTraffic,
+    UpdateRoute,
 };
-use floor_core::{Error, Result};
+use floor_core::{AuditNote, Error, Result};
+use floor_identity::Principal;
+use floor_identity::team::is_owner;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{GatewayState, certs, domains, routes, traffic};
+use crate::{GatewayState, certs, domains, own, routes, traffic};
 
 /// Operator routes; floord wraps them in `require_operator`.
 pub fn admin_router(state: GatewayState) -> Router {
@@ -33,6 +36,76 @@ pub fn admin_router(state: GatewayState) -> Router {
         .route("/domains/requests", get(requests))
         .route("/domains/traffic", get(traffic_series))
         .with_state(state)
+}
+
+/// A project's own domains: its team's people look and check, its owners add and remove. Mounted
+/// with the routes that need someone signed in.
+pub fn project_router(state: GatewayState) -> Router {
+    Router::new()
+        .route(
+            "/projects/{slug}/domains",
+            get(own_domains).post(add_own_domain),
+        )
+        .route(
+            "/projects/{slug}/domains/{hostname}",
+            axum::routing::delete(remove_own_domain),
+        )
+        .route(
+            "/projects/{slug}/domains/{hostname}/check",
+            post(check_own_domain),
+        )
+        .with_state(state)
+}
+
+async fn own_domains(
+    State(s): State<GatewayState>,
+    Path(slug): Path<String>,
+    Extension(who): Extension<Principal>,
+) -> Result<Json<ProjectDomains>> {
+    let mut list = own::list(&s, &slug).await?;
+    list.may_change = is_owner(&s.db, &who).await?;
+    Ok(Json(list))
+}
+
+async fn owners_only(s: &GatewayState, who: &Principal) -> Result<()> {
+    if is_owner(&s.db, who).await? {
+        Ok(())
+    } else {
+        Err(Error::forbidden(
+            "only the team's owners add and remove a project's domains; ask one of them",
+        ))
+    }
+}
+
+async fn add_own_domain(
+    State(s): State<GatewayState>,
+    Path(slug): Path<String>,
+    Extension(who): Extension<Principal>,
+    Json(input): Json<AddDomain>,
+) -> Result<(StatusCode, Extension<AuditNote>, Json<ProjectDomain>)> {
+    owners_only(&s, &who).await?;
+    // Floor's admins answer for what they add; a customer proves it.
+    let vouched = !matches!(who, Principal::Member { .. });
+    let domain = own::add(&s, &slug, &input.hostname, &who.actor(), vouched).await?;
+    let note = AuditNote::target(&domain.hostname);
+    Ok((StatusCode::CREATED, Extension(note), Json(domain)))
+}
+
+async fn check_own_domain(
+    State(s): State<GatewayState>,
+    Path((slug, hostname)): Path<(String, String)>,
+) -> Result<Json<ProjectDomain>> {
+    Ok(Json(own::check_now(&s, &slug, &hostname).await?))
+}
+
+async fn remove_own_domain(
+    State(s): State<GatewayState>,
+    Path((slug, hostname)): Path<(String, String)>,
+    Extension(who): Extension<Principal>,
+) -> Result<StatusCode> {
+    owners_only(&s, &who).await?;
+    own::remove(&s, &slug, &hostname).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn overview(State(s): State<GatewayState>) -> Result<Json<GatewayOverview>> {

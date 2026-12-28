@@ -94,6 +94,24 @@ async fn caller(s: &IdentityState, p: &Principal) -> Result<Caller> {
     })
 }
 
+/// Whether the caller may do what a team leaves to its owners: an owner of the team, a super user
+/// or the admin token.
+pub async fn is_owner(db: &sqlx::PgPool, p: &Principal) -> Result<bool> {
+    Ok(match p {
+        Principal::AdminToken | Principal::Operator { .. } => true,
+        Principal::Member { user_id, .. } => {
+            let role: Option<String> =
+                sqlx::query_scalar("SELECT team_role FROM identity.users WHERE id = $1")
+                    .bind(user_id)
+                    .fetch_optional(db)
+                    .await?
+                    .flatten();
+            role.as_deref() == Some("owner")
+        }
+        _ => false,
+    })
+}
+
 fn owner(c: &Caller) -> Result<()> {
     if c.role == "owner" {
         Ok(())

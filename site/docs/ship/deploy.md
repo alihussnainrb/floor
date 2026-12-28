@@ -37,7 +37,7 @@ spa = true                                 # unknown paths get index.html
 
 - **`mount`** is a hostname, a hostname and a path, or a path alone. The backend sees the whole path (`/api/visits`). Mounting it under the dashboard's hostname means the dashboard calls it without CORS.
 - **Without a hostname** (`mount = "/api"`, and a site with no `hostname`), both answer at the project's own address, the one `floor projects show sac` prints. That's enough for a first deploy: Floor gives each project an address, `<project>.<its domain for projects>`, with its certificate.
-- **`project`** is the project's slug. A hostname in `floor.toml` must be one of the project's (Settings › General in the console, or `floor projects update sac --host …`, which replaces the list, so repeat `--host` for each). If the project has no address at all, the Floor you use gives none: add a hostname first.
+- **`project`** is the project's slug. A hostname in `floor.toml` must be one of the project's (Settings › General in the console). To use a domain you own, [add it first](#use-your-own-domain). If the project has no address at all, the Floor you use gives none, so it needs one of yours.
 - **`[[sites]]`** is optional. A site serves a whole hostname from blob storage.
 - **`[functions]`** takes the place of `[backend]` for [functions](/docs/build/functions), in TypeScript or Rust. Floor starts those on demand.
 - **`[[apps]]`** is for a program that isn't a Floor backend: a built folder and a `run` command, listening on `$PORT`. It takes the same `health`, `memory_mb`, `cpu`, `idle` and `outbound` keys.
@@ -101,6 +101,23 @@ floor deployments list sac --target api
 ```
 
 In the console, the project's **Code › Deploys** shows what's live per target and every deployment. A deployment's page has its details, history and deploy log.
+
+## Use your own domain
+
+To serve the project at `app.example.com` as well as at the address Floor gave it:
+
+1. **Add it.** An owner of your team opens the project's **Settings › General**, and under Addresses clicks **Add a domain**. On the command line it's `floor domains add sac app.example.com`, once the CLI version that has it is released.
+2. **Add two DNS records** where your domain's DNS is managed. Floor shows both, with copy buttons:
+   - a TXT record at `_floor.app.example.com`, which proves the domain is yours;
+   - a CNAME record that brings visitors to Floor. A bare domain (`example.com`) can't have a CNAME, so Floor shows an A record for it.
+3. **Wait a few minutes.** Floor looks every minute at first, says what's still missing, and gets the certificate itself. **Check now** looks at once. After 3 days without the records it stops looking until you click that.
+4. **Name it in `floor.toml`** if the project should serve something there: `hostname = "app.example.com"` for a site, `mount = "app.example.com/api"` for a backend. Then deploy. A deploy that names a domain before it's proven stops, and says which record is missing.
+
+If the domain is on Cloudflare, set the record that brings visitors to **DNS only**.
+
+A domain belongs to one project at a time, and a project has up to 25. The names of its [environments](/docs/ship/environments) under a proven domain (`staging.app.example.com`) need no proof of their own, only a record that points at Floor.
+
+**Keep the record that points at Floor.** If the domain starts to point somewhere else, Floor emails your team's owners, and lets the domain go after 14 days. If it points at Floor again later, it comes back by itself, unless another project has proven it since. You can delete the TXT record once the domain is connected.
 
 ## 4. Deploy from GitHub on every push
 

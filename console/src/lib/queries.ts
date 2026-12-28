@@ -269,6 +269,43 @@ export function useCreateEnvironment(slug: string) {
   })
 }
 
+/** A project's hostnames; asked again often while one waits for DNS or its certificate. */
+export function useProjectDomains(slug: string) {
+  return useQuery({
+    queryKey: ['project-domains', slug],
+    queryFn: () => api.projectDomains(slug),
+    enabled: !!slug,
+    refetchInterval: (q) =>
+      q.state.data?.domains.some((d) => d.checking && !['live', 'ready'].includes(d.state)) ? 10_000 : 60_000,
+  })
+}
+
+/** Adding, checking or removing a domain can change the project's hostnames too. */
+function useDomainMutation<R>(slug: string, fn: (hostname: string) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ['project-domains', slug] }),
+        qc.invalidateQueries({ queryKey: keys.project(slug) }),
+        qc.invalidateQueries({ queryKey: keys.projects, exact: true }),
+      ]),
+  })
+}
+
+export function useAddProjectDomain(slug: string) {
+  return useDomainMutation(slug, (hostname) => api.addProjectDomain(slug, hostname))
+}
+
+export function useCheckProjectDomain(slug: string) {
+  return useDomainMutation(slug, (hostname) => api.checkProjectDomain(slug, hostname))
+}
+
+export function useRemoveProjectDomain(slug: string) {
+  return useDomainMutation(slug, (hostname) => api.removeProjectDomain(slug, hostname))
+}
+
 export function useDeleteProject() {
   const qc = useQueryClient()
   return useMutation({
