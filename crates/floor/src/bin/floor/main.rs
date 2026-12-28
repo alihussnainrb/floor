@@ -8,6 +8,7 @@ mod deploys;
 mod dev;
 mod dev_functions;
 mod devices;
+mod domains;
 mod gateway;
 mod identity;
 mod ingest;
@@ -195,6 +196,9 @@ enum Command {
     /// Expo push tokens registered by a project's app.
     #[command(subcommand)]
     Push(PushCmd),
+    /// A project's own domains: add one, see its DNS records, check them.
+    #[command(subcommand, alias = "domain")]
+    Domains(domains::DomainsCmd),
     /// The gateway: routes by hostname, TLS certificates, recent requests.
     #[command(subcommand, alias = "gw")]
     Gateway(GatewayCmd),
@@ -437,6 +441,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Email(cmd) => messaging::email(&client, cmd, cli.json).await,
         Command::Providers(cmd) => providers::providers(&client, cmd, cli.json).await,
         Command::Push(cmd) => push::push(&client, cmd, cli.json).await,
+        Command::Domains(cmd) => domains::domains(&client, cmd, cli.json).await,
         Command::Gateway(cmd) => gateway::gateway(&client, cmd, cli.json).await,
         Command::Logs(args) => logs::logs(&client, args, cli.json).await,
         Command::Deploy(args) => {

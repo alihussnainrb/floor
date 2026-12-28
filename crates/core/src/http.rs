@@ -9,8 +9,9 @@ use floor::api::{CreateEnvironment, CreateProject, Project, PutSecret, SecretInf
 use crate::error::{Error, Result};
 use crate::{AuditNote, CoreState, ProjectsDomain, TeamScope, projects, secrets};
 
-/// Customers can't point hostnames at their projects yet: nothing proves a name is theirs. They
-/// may keep or drop what the project has (`theirs`), its address on Floor's domain included.
+/// Customers' own hostnames come through the project's domains, which ask for proof that a name is
+/// theirs (the gateway's `own`). Here they may keep or drop what the project has (`theirs`), its
+/// address on Floor's domain included.
 fn customer_hostnames(hostnames: &[String], theirs: &[String]) -> Result<()> {
     if hostnames
         .iter()
@@ -19,7 +20,7 @@ fn customer_hostnames(hostnames: &[String], theirs: &[String]) -> Result<()> {
         Ok(())
     } else {
         Err(Error::forbidden(
-            "your own hostnames need Floor's super admins for now; reply to your welcome email",
+            "add a domain of your own under the project's Settings › General, or with `floor domains add`: Floor checks first that it's yours",
         ))
     }
 }
@@ -145,7 +146,27 @@ async fn update_project(
     if team.is_some()
         && let Some(h) = &body.hostnames
     {
-        let mut theirs = projects::get(&s.db, &slug).await?.hostnames;
+        let project = projects::get(&s.db, &slug).await?;
+        // Proven ones are the owners' to remove, under the project's domains.
+        let kept: Option<String> = sqlx::query_scalar(
+            "SELECT hostname FROM core.domains
+              WHERE project_id = $1 AND proven_at IS NOT NULL AND NOT vouched
+                AND hostname <> ALL($2) LIMIT 1",
+        )
+        .bind(project.id)
+        .bind(
+            h.iter()
+                .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
+                .collect::<Vec<_>>(),
+        )
+        .fetch_optional(&s.db)
+        .await?;
+        if let Some(own) = kept {
+            return Err(Error::forbidden(format!(
+                "a team's owner removes {own} under the project's Settings › General, or with `floor domains remove`"
+            )));
+        }
+        let mut theirs = project.hostnames;
         // Its address on Floor's domain is its own to take back.
         if let Some(Extension(d)) = &domain
             && d.check_slug(&slug).is_ok()

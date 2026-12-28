@@ -69,6 +69,88 @@ pub struct Answers {
     pub nameservers: Vec<String>,
 }
 
+/// Where Floor asks about names: public DNS, or a stand-in in tests.
+pub trait Names: Send + Sync {
+    fn answers<'a>(&'a self, hostname: &'a str) -> Looked<'a, Answers>;
+    /// The TXT records at `name`, asked of the zone's own `nameservers` when they're known: a
+    /// public resolver goes on saying "no such record" for as long as the zone lets it, up to
+    /// hours after someone looked too early.
+    fn txt<'a>(&'a self, name: &'a str, nameservers: &'a [String]) -> Looked<'a, Vec<String>>;
+}
+
+pub type Looked<'a, T> =
+    std::pin::Pin<Box<dyn Future<Output = std::result::Result<T, String>> + Send + 'a>>;
+
+/// Cloudflare's and Google's public DNS.
+pub(crate) struct PublicDns;
+
+impl Names for PublicDns {
+    fn answers<'a>(&'a self, hostname: &'a str) -> Looked<'a, Answers> {
+        Box::pin(async move {
+            let public = resolver();
+            let mut ans = lookup(&public, hostname).await?;
+            // Nothing there, says public DNS, which may have it from before the records were
+            // made: the zone's own nameservers know.
+            if ans.a.is_empty()
+                && ans.aaaa.is_empty()
+                && ans.cname.is_none()
+                && let Some(zones) = zones_own(&public, &ans.nameservers).await
+                && let Ok(now) = lookup(&zones, hostname).await
+            {
+                (ans.a, ans.aaaa, ans.cname) = (now.a, now.aaaa, now.cname);
+                // Where the CNAME leads is another zone's to say.
+                if let Some(to) = &ans.cname
+                    && let Ok(there) = lookup(&public, to).await
+                {
+                    (ans.a, ans.aaaa) = (there.a, there.aaaa);
+                }
+            }
+            Ok(ans)
+        })
+    }
+
+    fn txt<'a>(&'a self, name: &'a str, nameservers: &'a [String]) -> Looked<'a, Vec<String>> {
+        Box::pin(async move {
+            let public = resolver();
+            if let Some(zones) = zones_own(&public, nameservers).await
+                && let Ok(found) = txt(&zones, name).await
+            {
+                return Ok(found);
+            }
+            txt(&public, name).await
+        })
+    }
+}
+
+/// A resolver that asks a zone's own nameservers.
+async fn zones_own(public: &TokioResolver, nameservers: &[String]) -> Option<TokioResolver> {
+    let mut servers = Vec::new();
+    for ns in nameservers.iter().take(3) {
+        if let Ok(found) = public.lookup_ip(format!("{}.", clean(ns))).await {
+            // The zone's owner says who its nameservers are: never this network's.
+            servers.extend(found.iter().filter(|ip| is_public(*ip)).take(2));
+        }
+    }
+    (!servers.is_empty()).then(|| asking(NameServerConfigGroup::from_ips_clear(&servers, 53, true)))
+}
+
+async fn txt(resolver: &TokioResolver, name: &str) -> std::result::Result<Vec<String>, String> {
+    empty_ok(
+        resolver
+            .txt_lookup(format!("{}.", clean(name)))
+            .await
+            // A long record comes in pieces that belong together.
+            .map(|l| {
+                l.iter()
+                    .map(|t| {
+                        let whole = t.txt_data().concat();
+                        String::from_utf8_lossy(&whole).into_owned()
+                    })
+                    .collect()
+            }),
+    )
+}
+
 struct Entry {
     check: DomainCheck,
     at: Instant,
@@ -110,6 +192,10 @@ impl std::fmt::Debug for Domains {
 fn resolver() -> TokioResolver {
     let mut servers = NameServerConfigGroup::cloudflare();
     servers.merge(NameServerConfigGroup::google());
+    asking(servers)
+}
+
+fn asking(servers: NameServerConfigGroup) -> TokioResolver {
     let mut opts = ResolverOpts::default();
     opts.timeout = Duration::from_secs(3);
     opts.attempts = 2;
@@ -122,7 +208,7 @@ fn resolver() -> TokioResolver {
     .build()
 }
 
-fn clean(name: &str) -> String {
+pub(crate) fn clean(name: &str) -> String {
     name.trim_end_matches('.').to_ascii_lowercase()
 }
 
@@ -214,7 +300,7 @@ pub fn provider_name(nameservers: &[String]) -> Option<&'static str> {
     })
 }
 
-fn rec(kind: &str, name: &str, value: impl ToString) -> DomainRecord {
+pub(crate) fn rec(kind: &str, name: &str, value: impl ToString) -> DomainRecord {
     DomainRecord {
         kind: kind.to_owned(),
         name: name.to_owned(),
@@ -474,7 +560,7 @@ impl Domains {
             return s.clone();
         }
         let mut s = Server {
-            hostname: state.config.server_hostname.clone(),
+            hostname: state.config.points_at().map(str::to_owned),
             ..Server::default()
         };
         let push = |ip: IpAddr, s: &mut Server| match ip {
@@ -486,7 +572,7 @@ impl Domains {
             push(*ip, &mut s);
         }
         if let Some(h) = &s.hostname.clone() {
-            match lookup(&resolver(), h).await {
+            match state.names().answers(h).await {
                 Ok(ans) => {
                     let ips: Vec<IpAddr> = ans
                         .a
@@ -516,6 +602,10 @@ impl Domains {
         s
     }
 
+    pub(crate) async fn forget_server(&self) {
+        *self.server.lock().await = None;
+    }
+
     pub(crate) fn cached(&self, hostname: &str) -> Option<DomainCheck> {
         self.checks
             .read()
@@ -536,7 +626,8 @@ impl Domains {
     pub(crate) async fn check(&self, state: &GatewayState, hostname: &str) -> (DomainCheck, bool) {
         let hostname = clean(hostname);
         let server = self.server(state).await;
-        let looked = tokio::time::timeout(Duration::from_secs(15), lookup(&resolver(), &hostname))
+        let names = state.names();
+        let looked = tokio::time::timeout(Duration::from_secs(15), names.answers(&hostname))
             .await
             .unwrap_or_else(|_| Err("DNS didn't answer in 15 seconds".into()));
         let check = match looked {
@@ -693,7 +784,7 @@ pub async fn check_now(state: &GatewayState, hostname: &str) -> Result<DomainChe
         )));
     }
     // A fresh look at this server too: its address may be what changed.
-    *state.domains.server.lock().await = None;
+    state.domains.forget_server().await;
     let (check, _) = state.domains.check(state, &hostname).await;
     if connected(check.state) {
         crate::certs::retry_now(state, std::slice::from_ref(&hostname)).await?;

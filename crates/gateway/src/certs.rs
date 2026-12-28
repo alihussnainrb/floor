@@ -218,7 +218,7 @@ pub(crate) fn wanted(state: &GatewayState) -> Vec<String> {
 }
 
 /// Issue or renew the certificates that are due, a few at a time.
-pub(crate) async fn run_due(state: &GatewayState) -> anyhow::Result<()> {
+pub async fn run_due(state: &GatewayState) -> anyhow::Result<()> {
     let hostnames = wanted(state);
     ensure_rows(state, &hostnames).await?;
     let due: Vec<String> = sqlx::query_scalar(
@@ -230,12 +230,69 @@ pub(crate) async fn run_due(state: &GatewayState) -> anyhow::Result<()> {
     .fetch_all(&state.db)
     .await?;
     for hostname in due {
-        if crate::domains::ready_for_certificate(state, &hostname).await {
+        if state.config.acme.is_some() && over_limit(state, &hostname).await? {
+            tracing::info!(%hostname, "its team asked for many certificates lately; this one waits");
+            put_off(state, &hostname).await?;
+        } else if crate::domains::ready_for_certificate(state, &hostname).await {
             issue(state, &hostname).await?;
         } else {
             wait_for_dns(state, &hostname).await?;
         }
     }
+    Ok(())
+}
+
+/// Certificates one team may ask for in 3 hours. Let's Encrypt gives all of Floor 300.
+const TEAM_ORDERS: i64 = 30;
+/// And for one hostname in an hour. Let's Encrypt allows 5 failed ones.
+const HOSTNAME_ORDERS: i64 = 4;
+
+/// Whether the project's team, or this hostname of its, has asked for as many certificates as it
+/// may for now. Floor's own hostnames, and its own team's, aren't counted.
+async fn over_limit(state: &GatewayState, hostname: &str) -> anyhow::Result<bool> {
+    let over: Option<bool> = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM gateway.certificate_orders o
+                  WHERE o.org_id = p.org_id AND o.at > now() - interval '3 hours') >= $2
+             OR (SELECT count(*) FROM gateway.certificate_orders o
+                  WHERE o.hostname = $1 AND o.at > now() - interval '1 hour') >= $3
+           FROM core.project_hostnames h
+           JOIN core.projects p ON p.id = h.project_id
+           JOIN identity.orgs t ON t.id = p.org_id AND t.slug <> 'floor'
+          WHERE h.hostname = $1",
+    )
+    .bind(hostname)
+    .bind(TEAM_ORDERS)
+    .bind(HOSTNAME_ORDERS)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(over.unwrap_or(false))
+}
+
+async fn put_off(state: &GatewayState, hostname: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE gateway.certificates
+            SET next_attempt_at = now() + interval '15 minutes', updated_at = now()
+          WHERE hostname = $1",
+    )
+    .bind(hostname)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
+/// Note an order, for [`over_limit`].
+async fn count_order(state: &GatewayState, hostname: &str) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM gateway.certificate_orders WHERE at < now() - interval '1 day'")
+        .execute(&state.db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO gateway.certificate_orders (org_id, hostname)
+         SELECT p.org_id, $1 FROM core.project_hostnames h
+           JOIN core.projects p ON p.id = h.project_id WHERE h.hostname = $1",
+    )
+    .bind(hostname)
+    .execute(&state.db)
+    .await?;
     Ok(())
 }
 
@@ -331,6 +388,9 @@ pub(crate) async fn issue(state: &GatewayState, hostname: &str) -> anyhow::Resul
     .bind(hostname)
     .execute(&state.db)
     .await?;
+    if state.config.acme.is_some() {
+        count_order(state, hostname).await?;
+    }
     let made = match &state.config.acme {
         Some(_) => match acme_issue(state, hostname).await {
             // The CA no longer knows the stored account (reset, or Pebble restarted): make a

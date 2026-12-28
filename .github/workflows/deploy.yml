@@ -32,6 +32,11 @@ jobs:
     environment: production
     env:
       CARGO_TERM_COLOR: always
+      # Every project here answers at <project>.<this>.
+      PROJECTS_DOMAIN: app.usefloor.dev
+      # What customers' own domains CNAME to. It's in their DNS, so it can't change: keep its
+      # record leading straight to this server.
+      DOMAINS_HOST: domains.usefloor.dev
       REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v5
@@ -54,6 +59,14 @@ jobs:
           cp target/release/floord out/floord
           cp -r console/dist out/console
           cp -r deploy/server out/deploy/server
+          # This server's own settings, which install.sh reads (a change installs the whole
+          # server). When projects move to a domain of their own: that domain, and no
+          # FLOOR_TRUSTED_PROJECTS (docs/deploys.md, Sharing Floor's domain).
+          {
+            echo "FLOOR_PROJECTS_DOMAIN=$PROJECTS_DOMAIN"
+            echo "FLOOR_TRUSTED_PROJECTS=true"
+            echo "FLOOR_DOMAINS_HOST=$DOMAINS_HOST"
+          } > out/deploy/server/deploy.env
           echo "$REVISION" > out/REVISION
           tar -czf floor-release.tgz -C out .
           ls -la floor-release.tgz
@@ -71,12 +84,19 @@ jobs:
             "floordeploy@$HOST" "$MODE" < floor-release.tgz
       - name: Check it answers
         run: |
+          up=
           for i in $(seq 20); do
-            curl -fsS https://app.usefloor.dev/healthz && exit 0
+            curl -fsS https://app.usefloor.dev/healthz && up=1 && break
             sleep 3
           done
-          echo "https://app.usefloor.dev/healthz didn't answer (is 443 open in the Lightsail firewall?)"
-          exit 1
+          if [ -z "$up" ]; then
+            echo "https://app.usefloor.dev/healthz didn't answer (is 443 open in the Lightsail firewall?)"
+            exit 1
+          fi
+          curl -fsS https://app.usefloor.dev/v1/console | jq -e '.projects_domain == env.PROJECTS_DOMAIN' || {
+            echo "Floor is up, but projects don't get addresses at *.$PROJECTS_DOMAIN: the Deploy step says why"
+            exit 1
+          }
 
   # Betas of what this deploy's commit changed, and stable versions to approve (release.yml). In a
   # run of its own, so one that waits for approval holds up no deploy.

@@ -2737,6 +2737,13 @@ export const api = {
   deleteCron: (slug: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/cron/${enc(name)}`),
 
+  projectDomains: (slug: string) => request<ProjectDomains>('GET', `/v1/projects/${enc(slug)}/domains`),
+  addProjectDomain: (slug: string, hostname: string) =>
+    request<ProjectDomain>('POST', `/v1/projects/${enc(slug)}/domains`, { hostname }),
+  checkProjectDomain: (slug: string, hostname: string) =>
+    request<ProjectDomain>('POST', `/v1/projects/${enc(slug)}/domains/${enc(hostname)}/check`),
+  removeProjectDomain: (slug: string, hostname: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/domains/${enc(hostname)}`),
   gatewayRoutes: () => request<GatewayRoute[]>('GET', '/v1/admin/domains/routes'),
   gatewayOverview: () => request<GatewayOverview>('GET', '/v1/admin/domains'),
   gatewayCertificates: () => request<Certificate[]>('GET', '/v1/admin/domains/certificates'),
@@ -2912,7 +2919,7 @@ export interface Certificate {
 export type DomainState = 'valid' | 'pending_dns' | 'wrong_records' | 'proxied' | 'unknown'
 
 export interface DomainRecord {
-  /** `A`, `AAAA` or `CNAME`. */
+  /** `A`, `AAAA`, `CNAME` or `TXT`. */
   kind: string
   /** Relative to the zone: `@` for the zone itself. */
   name: string
@@ -2935,6 +2942,45 @@ export interface DomainCheck {
   message: string
   error: string | null
   checked_at: string
+}
+
+/** How far a project's hostname is; `message` says what to do about it. */
+export type ProjectDomainState =
+  | 'needs_proof'
+  | 'needs_dns'
+  | 'ready'
+  | 'getting_certificate'
+  | 'certificate_failed'
+  | 'live'
+  | 'away'
+  | 'let_go'
+
+export interface ProjectDomain {
+  hostname: string
+  state: ProjectDomainState
+  message: string
+  /** Its address on Floor's own domain, which needs no records. */
+  from_floor: boolean
+  /** The TXT record that proves it, until it's proven. */
+  proof: DomainRecord | null
+  proof_name: string | null
+  dns: DomainCheck | null
+  certificate_error: string | null
+  certificate_expires_at: string | null
+  /** For one that points elsewhere now: when Floor lets it go. */
+  lets_go_at: string | null
+  /** Floor looks again on its own. */
+  checking: boolean
+  checked_at: string | null
+  added_by: string | null
+  added_at: string | null
+}
+
+export interface ProjectDomains {
+  domains: ProjectDomain[]
+  limit: number
+  /** The caller may add and remove them (a team's owners). */
+  may_change: boolean
 }
 
 export interface GatewayDomains {

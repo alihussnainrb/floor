@@ -126,6 +126,8 @@ fires, no false resolves. Rules that ship with Floor (turn them off; they can't 
 | Disk filling | the fullest ext4/xfs/btrfs disk > 80% | | critical |
 | Backup missed | no finished backup in 26 hours | | critical |
 | Backups not shipping | Postgres can't send its change log to the backups | 10 min | critical |
+| Certificate failing | `floor_certificate_failing == 1`: a hostname that points here can't get or renew its certificate | 30 min | critical |
+| Domain not pointing at Floor | `floor_domain_away == 1`: a [customer's own domain](gateway.md#customers-own-domains) points elsewhere | 60 min | warning |
 
 - **Messages:** `summary` fills `{{label}}` from the series' labels, plus `{{value}}` and
   `{{value_pct}}`.

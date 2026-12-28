@@ -148,6 +148,22 @@ fn others() -> Router {
             }),
         )
         .route(
+            "/projects/{slug}/domains",
+            get(|Path(slug): Path<String>| async move {
+                Json(json!({
+                    "domains": [{
+                        "hostname": "app.example.com",
+                        "state": "needs_proof",
+                        "proof": {
+                            "kind": "TXT", "name": "_floor.app", "value": format!("floor-domain={slug}")
+                        }
+                    }],
+                    "limit": 25,
+                    "may_change": true
+                }))
+            }),
+        )
+        .route(
             "/projects/{slug}/fleet/counts",
             get(|| async {
                 Json(json!({
@@ -654,6 +670,9 @@ async fn it_says_who_may_do_what(db: PgPool) {
     let app = app(db.clone());
     let token = seed(&app, &db).await;
     let mut c = Client::connect(&app, &token).await;
+    let domains = c.ok("list_domains", json!({ "project": "sl" })).await;
+    assert!(domains.contains("needs_proof"), "{domains}");
+    assert!(domains.contains("floor-domain=sl"), "{domains}");
     let roles = c.ok("list_roles", json!({ "project": "sl" })).await;
     let roles: Value = serde_json::from_str(&roles).unwrap();
     assert!(roles["project_roles"].is_array(), "{roles}");

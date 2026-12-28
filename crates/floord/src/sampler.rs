@@ -98,6 +98,34 @@ async fn sample(src: &Sources) -> String {
         Err(e) => tracing::debug!(error = %e, "sampling devices failed"),
     }
 
+    match floor_gateway::own::troubled(&src.db).await {
+        Ok((failing, away)) => {
+            for (name, text, which) in [
+                (
+                    "floor_certificate_failing",
+                    "1 while the certificate of a project's hostname can't be had or renewed.",
+                    failing,
+                ),
+                (
+                    "floor_domain_away",
+                    "1 while a project's own domain, which pointed at Floor, doesn't.",
+                    away,
+                ),
+            ] {
+                help(&mut out, name, text);
+                for (project, hostname) in &which {
+                    line(
+                        &mut out,
+                        name,
+                        &[("project", project), ("hostname", hostname)],
+                        1.0,
+                    );
+                }
+            }
+        }
+        Err(e) => tracing::debug!(error = %e, "sampling domains failed"),
+    }
+
     if src.notify.whatsapp_on() {
         match floor_notify::whatsapp::all(&src.notify).await {
             Ok(numbers) => {

@@ -36,6 +36,8 @@ enum Command {
     Serve,
     /// Apply pending database migrations and exit.
     Migrate,
+    /// Read the settings as `serve` would and say what's wrong with them, starting nothing.
+    Check,
     /// Print a new random master key for `security.master_key`.
     Keygen,
     /// Set up a Paddle account for Floor's billing: the Paid product and its monthly price, the
@@ -78,6 +80,11 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Serve) {
         Command::Keygen => keygen(),
+        Command::Check => {
+            Config::load(cli.config.as_deref())?;
+            println!("the settings are fine");
+            Ok(())
+        }
         Command::Migrate => {
             let cfg = Config::load(cli.config.as_deref())?;
             telemetry::init_logging(&cfg.log);
@@ -415,6 +422,11 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     }
     let gateway =
         floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?;
+    gateway.set_domain_news(mailer::domain_listener(
+        notify.clone(),
+        db.clone(),
+        cfg.server.public_url.clone(),
+    ));
     gateway.spawn_workers();
 
     let projects_domain = cfg.projects_domain()?;
@@ -801,6 +813,8 @@ fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> 
         projects_domain: cfg.projects_domain()?,
         server_hostname: floor_gateway::domains::hostname_of(&cfg.server.public_url),
         public_ips: g.public_ips.clone(),
+        domains_host: g.domains_host.as_ref().map(|h| h.to_ascii_lowercase()),
+        kept_names: cfg.own_hostnames(),
     })
 }
 

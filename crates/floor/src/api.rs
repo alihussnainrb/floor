@@ -3411,7 +3411,7 @@ pub enum DomainState {
 /// One DNS record of an address, found or to add.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DomainRecord {
-    /// `A`, `AAAA` or `CNAME`.
+    /// `A`, `AAAA`, `CNAME` or `TXT`.
     pub kind: String,
     /// Relative to the zone: `@` for the zone itself, `app` for `app.example.com`.
     pub name: String,
@@ -3456,6 +3456,75 @@ pub struct GatewayDomains {
     /// Floor checks DNS before asking for a certificate.
     pub checks_dns: bool,
     pub domains: Vec<DomainCheck>,
+}
+
+/// How far a project's hostname is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectDomainState {
+    /// Waiting for the TXT record that proves the domain is the team's.
+    NeedsProof,
+    /// Proven; its records don't point at Floor yet.
+    NeedsDns,
+    /// It points here, and nothing of the project answers there yet.
+    Ready,
+    /// Its certificate is being asked for.
+    GettingCertificate,
+    /// The certificate can't be had; `certificate_error` says why. Floor keeps trying.
+    CertificateFailed,
+    /// Visitors reach the project there.
+    Live,
+    /// It pointed here and doesn't any more: Floor lets it go at `lets_go_at`.
+    Away,
+    /// Floor let it go. It's the project's again once it points here.
+    LetGo,
+}
+
+/// One of a project's hostnames: its address on Floor's domain, or a domain of the team's own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDomain {
+    pub hostname: String,
+    pub state: ProjectDomainState,
+    /// What's going on and what to do, in one or two sentences.
+    pub message: String,
+    /// Its address on Floor's own domain, which needs no records.
+    pub from_floor: bool,
+    /// The TXT record that proves it, until it's proven. `name` is relative to `dns.zone`.
+    pub proof: Option<DomainRecord>,
+    /// The TXT record's whole name, `_floor.app.example.com`.
+    pub proof_name: Option<String>,
+    /// What DNS says: the records to add and remove so it points here. None before the first
+    /// look, for Floor's own, and where Floor doesn't compare DNS.
+    pub dns: Option<DomainCheck>,
+    /// The certificate's last failure in plain words.
+    pub certificate_error: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub certificate_expires_at: Option<OffsetDateTime>,
+    /// For one that's away: when Floor lets it go.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub lets_go_at: Option<OffsetDateTime>,
+    /// Floor looks again on its own; false once it gave up waiting, until someone checks.
+    pub checking: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub checked_at: Option<OffsetDateTime>,
+    /// Who added it.
+    pub added_by: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub added_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDomains {
+    pub domains: Vec<ProjectDomain>,
+    /// How many of its own a project may have.
+    pub limit: i64,
+    /// The caller may add and remove them: a team's owners, and Floor's super users.
+    pub may_change: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddDomain {
+    pub hostname: String,
 }
 
 /// One request through the gateway (the most recent ones are kept in memory).

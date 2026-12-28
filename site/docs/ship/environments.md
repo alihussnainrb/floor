@@ -30,11 +30,11 @@ From the CLI:
 floor projects add-env sac staging
 ```
 
-This makes the project `sac-staging`, with `staging.` in front of each of `sac`'s hostnames. Pass `--host` (repeat it) to choose the addresses yourself.
+This makes the project `sac-staging`, with `staging.` in front of each of `sac`'s hostnames. If `sac` proved its [own domain](/docs/ship/deploy#use-your-own-domain), these names under it need no proof of their own.
 
 ## 2. Point DNS at Floor
 
-Skip this if the project uses only the address Floor gave it. Otherwise, add a DNS record for each new address (`staging.access-control.example.com`) pointing at Floor's server, like production's. The gateway gets the certificates itself once the name resolves.
+Skip this if the project uses only the address Floor gave it. Otherwise, add a DNS record for each new address (`staging.access-control.example.com`) pointing at Floor's server, like production's. The project's Settings › General in the console shows the record for each. The gateway gets the certificates itself once the name resolves.
 
 ## 3. Link the branch
 

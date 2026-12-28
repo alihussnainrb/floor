@@ -15,6 +15,7 @@ agents can work with Floor: read deployments, functions, logs, alerts, devices, 
 - **Curated read tools:**
   - `whoami`;
   - `list_projects`, `get_project`;
+  - `list_domains`: the project's hostnames, how far each is and the DNS records it needs;
   - `list_deployments`, `get_deployment` (with what its code changes in who may do what);
   - `list_roles`: the project's roles and, with organizations on, theirs with their permissions,
     who sets them and the routes that check them;

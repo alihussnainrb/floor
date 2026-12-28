@@ -17,6 +17,7 @@ Curated read tools:
 |---|---|
 | `whoami` | who you are signed in as, and what you may do |
 | `list_projects`, `get_project` | your projects, or one by slug |
+| `list_domains` | a project's addresses: how far each of your own domains is, and the DNS records it still needs |
 | `list_deployments`, `get_deployment` | deployments, and one with its events, build log and what it changes in who may do what |
 | `list_roles` | a project's roles and how many people hold each; with organizations on, what each organization role may do, whether your code or the console says so, and which routes check it |
 | `get_functions` | a project's [functions](/docs/build/functions): the live version, how each event handler does, the latest failures, the instances running, the processor time and memory they used on each of the last 7 days, and what they printed lately |

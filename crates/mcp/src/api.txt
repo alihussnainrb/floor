@@ -144,6 +144,10 @@ POST /v1/projects/{slug}/devices/{hw}/revoke
 GET /v1/projects/{slug}/devices/{hw}/neighbors  the ones before and after it in the console's list
 GET /v1/projects/{slug}/devices/{hw}/trail  where it has been
 GET /v1/projects/{slug}/devices/{hw}/updates  its firmware updates
+GET /v1/projects/{slug}/domains  its addresses and domains: state, what to do, the DNS records to make
+POST /v1/projects/{slug}/domains  add a domain of the team's own: {hostname}; answers with the DNS records to make. Owners only
+DELETE /v1/projects/{slug}/domains/{hostname}  owners only
+POST /v1/projects/{slug}/domains/{hostname}/check  look at its DNS records now
 GET /v1/projects/{slug}/enrollment-groups
 POST /v1/projects/{slug}/enrollment-groups
 PATCH /v1/projects/{slug}/enrollment-groups/{id}
