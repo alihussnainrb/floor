@@ -4,7 +4,9 @@ import type { Metadata } from 'next';
 // share card and sitemap entry is built from it.
 export const siteUrl = 'https://usefloor.dev';
 export const siteName = 'Floor';
-export const tagline = 'One backend. Every layer.';
+// The home page's headline, in its two lines: also the share image's (scripts/brand-images.mjs).
+export const headline = ['Tell your AI agent.', 'Your devices do it.'] as const;
+export const tagline = headline.join(' ');
 export const siteDescription =
   'The IoT platform for AI agents. Connect devices, see their live data, update a whole fleet safely, and run the backend and database behind it in one place.';
 

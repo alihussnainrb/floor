@@ -1,4 +1,5 @@
 import { ArrowRight, ArrowUpRight, BookOpen, Cloud, Plus, Server } from 'lucide-react';
+import { headline } from '@/lib/seo';
 import { REPO, START } from './data';
 
 import { WatchDemo } from './watch-demo';
@@ -27,13 +28,13 @@ export function Hero() {
             <WatchDemo />
           </div>
           <h1>
-            One backend.
+            {headline[0]}
             <br />
-            <em>Every layer.</em>
+            <em>{headline[1]}</em>
           </h1>
           <p>
-            Build and deploy apps with Postgres, auth, realtime, and AI in one open-source platform. Run it in
-            our cloud or yours.
+            Connect your devices, and your AI agent can read their data, find what’s wrong and update the
+            fleet. The backend and database are built in. Run it in our cloud or yours.
           </p>
           <div className="f-buttons">
             <a className="f-btn f-btn-pri" href={START}>
