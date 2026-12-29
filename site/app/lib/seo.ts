@@ -7,8 +7,11 @@ export const siteName = 'Floor';
 // The home page's headline, in its two lines: also the share image's (scripts/brand-images.mjs).
 export const headline = ['Every device', 'needs a floor.'] as const;
 export const tagline = headline.join(' ');
+// What Floor is, in plain words: the home page's title in search results and shared links, where the
+// headline alone wouldn't say it.
+export const siteKind = 'The open-source IoT platform';
 export const siteDescription =
-  'Floor is the open-source platform for IoT products. Connect your devices, watch them live, update them safely, and let AI tools help you run them.';
+  'Connect your devices, watch them live, roll out updates in stages and fix problems remotely. Do it in the console, or ask Claude, Cursor or Codex to.';
 
 // public/og.png, made by scripts/brand-images.mjs.
 export const shareImage = {

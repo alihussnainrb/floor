@@ -6,8 +6,8 @@ import { PricingSummary } from '@/components/landing/pricing';
 import { Platform } from '@/components/landing/platform';
 import { Developer } from '@/components/landing/install';
 import { ToolLogos } from '@/components/landing/tool-logos';
-import { pageMeta, siteDescription, siteName, siteUrl, tagline } from '@/lib/seo';
-const title = `${siteName} · ${tagline}`;
+import { pageMeta, siteDescription, siteKind, siteName, siteUrl } from '@/lib/seo';
+const title = `${siteName} · ${siteKind}`;
 
 export const metadata: Metadata = {
   title: { absolute: title },

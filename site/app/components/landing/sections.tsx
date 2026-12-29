@@ -32,7 +32,7 @@ export function Hero() {
             <br />
             <em>{headline[1]}</em>
           </h1>
-          <p>{siteDescription}</p>
+          <p>Floor is the open-source IoT platform. {siteDescription}</p>
           <div className="f-buttons">
             <a className="f-btn f-btn-pri" href={START}>
               Start building <ArrowRight size={17} />

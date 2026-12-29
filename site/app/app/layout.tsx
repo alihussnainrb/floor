@@ -5,7 +5,7 @@ import { Provider } from '@/components/provider';
 import { pageMeta, siteName, siteUrl } from '@/lib/seo';
 import './global.css';
 
-const description = 'Guides and reference for Floor, the open-source platform for IoT products: connect devices, see their live data, update them safely, and run the code behind them.';
+const description = 'Guides and reference for Floor, the open-source IoT platform: connect devices, see their live data, roll out updates in stages, and run the code behind them.';
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
