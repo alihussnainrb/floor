@@ -38,6 +38,9 @@ first check, about 30 seconds after it starts.
 
 ## Keep them in S3
 
+On a server that GitHub Actions deploys, such as Floor's own, [the deploy does
+it](#on-a-server-that-github-actions-deploys). By hand, on any other:
+
 **1. The bucket and its key.** Signed in to AWS as someone who may make buckets and users, open
 [CloudShell](https://console.aws.amazon.com/cloudshell/home?region=ap-south-1), upload
 `deploy/aws/backups-bucket.sh` (Actions › Upload file) and run it with a name nobody else has taken:
@@ -77,6 +80,39 @@ on the server otherwise.
 To change the key, run `sudo floor-backups s3` again without options. For another S3-compatible
 store (Cloudflare R2, a Garage or MinIO elsewhere) add `--endpoint <host>`, and `--path-style` or
 `--ca-file <file>` if it needs them. It has to answer on HTTPS, port 443.
+
+### On a server that GitHub Actions deploys
+
+Nobody types a command on the server. Make the bucket and its key as in step 1, and add what the
+script prints as four secrets of the repository (Settings › Secrets and variables › Actions):
+
+| Secret | What |
+|---|---|
+| `FLOOR_BACKUPS_BUCKET` | the bucket's name |
+| `FLOOR_BACKUPS_KEY_ID`, `FLOOR_BACKUPS_KEY_SECRET` | the key |
+| `FLOOR_BACKUPS_RECOVERY_PASSWORD` | the recovery password, 20 characters or more. **Keep it in a password manager too** |
+
+The region is `BACKUPS_REGION` in `.github/workflows/deploy.yml`. The next deploy then runs
+`floor-backups auto`, which does what isn't done yet:
+- moves the backups to the bucket, as step 2 does, or changes the key;
+- puts what a restore needs (step 3) in the bucket as `postgres.recovery`, encrypted with the
+  recovery password, and reads it back;
+- runs a restore drill, until one from this bucket has passed. Without room on the disk for a copy
+  it says so and skips it.
+
+If one of these fails, Floor itself is installed and running, the deploy shows as failed, and the
+next one tries again. With a wrong key, or when the change log doesn't arrive, the backups stay
+where they were. While a secret is missing the deploy changes nothing, and warns.
+
+This repository's deploy logs are public, so `auto` prints no project's name and no secret; the
+drill's details are in the admin panel. The key travels in the release as `backups.env`, which
+install.sh deletes as soon as it has read it.
+
+To read the recovery details yourself, download `postgres.recovery` from the bucket, and:
+
+```bash
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -base64 -in postgres.recovery
+```
 
 What it costs: S3 charges for storage, and for about one or two requests a minute while the server
 is in use.
@@ -119,8 +155,9 @@ In development, `sh deploy/backup/restore-drill.sh` does the same from the
 ## Restore to a new server
 
 Use this to recover from losing the server, or to move to another one. You need what
-`floor-backups recovery` printed, and a key to the bucket (make a new one in AWS under IAM ›
-Users › the bucket's name, if the old one is gone).
+`floor-backups recovery` printed, or the recovery password if a deploy moved the backups, and a key
+to the bucket (make a new one in AWS under IAM › Users › the bucket's name, if the old one is
+gone).
 
 1. **Install Floor** on a new server, with the same hostname ([server.md](server.md#installing)).
    Don't make projects on it.
@@ -130,7 +167,8 @@ Users › the bucket's name, if the old one is gone).
    sudo floor-backups restore --bucket <the bucket> --region ap-south-1
    ```
 
-   It asks for the key, the passphrase and the master key, looks in the bucket, stops Floor, sets
+   It asks for the key, then for the recovery password (or for the passphrase and the master key,
+   when the bucket has no recovery details), looks in the bucket, stops Floor, sets
    the new server's empty databases aside, restores, replays the WAL and starts Floor. Add
    `--time "2026-11-12 09:30:00+05"` to stop at an earlier moment (before a bad migration, say).
    It refuses a server that has projects.
@@ -148,3 +186,9 @@ the bucket and key `backups-bucket.sh` made; not yet against AWS itself. On Ubun
 Postgres 16: the move, a wrong key, a changed key, a key that stopped working (the alert's metric),
 drills to the latest point and to a point in time, and a restore onto an emptied server with other
 passwords. The drill also passed on Postgres 17 with a TimescaleDB database.
+
+On 2026-12-29, the same way, what a deploy does: `floor-deploy` with a release packed by
+`deploy.yml`'s own step, and install.sh cut down to its backups part. The move, the same deploy
+again, a wrong key, a missing secret, a change log that doesn't arrive, a deploy stopped halfway,
+another pgBackRest at work, a changed recovery password, no room for the drill, a drill that fails,
+and a restore with the recovery password.

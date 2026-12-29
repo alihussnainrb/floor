@@ -115,7 +115,8 @@ email sender. `floor server upgrade` runs it with `FLOOR_UPGRADE=1`
   (`files.app.usefloor.dev`; `FLOOR_FILES_HOST` for another): a `*.app.usefloor.dev` DNS record pointing
   at the server covers it, and every other `<name>.app.usefloor.dev` too.
 - **`floord.toml`:** in `/etc/floor/floord.toml`.
-- **Backups in S3:** `sudo floor-backups s3` ([backups.md](backups.md#keep-them-in-s3)). Until
+- **Backups in S3:** `sudo floor-backups s3`, or four secrets in GitHub when GitHub Actions deploys
+  this server ([backups.md](backups.md#keep-them-in-s3)). Until
   then they're on the same disk as the data.
 
 Then run `systemctl restart floord`.
@@ -154,6 +155,8 @@ After CI passes on `main`, `.github/workflows/deploy.yml`:
   `floord.toml`) and what customers' own domains point at (`[gateway] domains_host`) to what
   `deploy.yml` says, which is where to change them. floord reads the new file
   first (`floord check`) and the old one stays when it wouldn't start with it;
+- moves the backups to S3 once the repository has the `FLOOR_BACKUPS_` secrets, and tests a restore
+  ([backups.md](backups.md#on-a-server-that-github-actions-deploys));
 - keeps the last 5 releases in `/var/lib/floor-releases`, and `current` says which commit runs.
 
 **Setting it up once:**

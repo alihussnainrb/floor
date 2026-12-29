@@ -4,7 +4,8 @@
 # gzipped tarball on standard input:
 #   floord            the server binary
 #   console/          the built console
-#   deploy/server/    this release's install files
+#   deploy/server/    this release's install files, and this server's own settings: deploy.env, and
+#                     backups.env with the backups' key, which install.sh deletes once it's read
 #   REVISION          the commit it was built from
 #
 #   floor-deploy upgrade   floord and the console; the whole server too when deploy/server changed
@@ -22,7 +23,7 @@ install -d -m 0750 "$releases"
 rel="$releases/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir "$rel"
 # At most 512 MB: a release is about 30.
-head -c 536870912 | tar -xzf - -C "$rel" --no-same-owner
+head -c 536870912 | tar -xzf - -C "$rel" --no-same-owner || { rm -rf "$rel"; exit 1; }
 for f in floord console deploy/server/install.sh; do
     [ -e "$rel/$f" ] || { echo "floor-deploy: the release has no $f" >&2; rm -rf "$rel"; exit 1; }
 done
