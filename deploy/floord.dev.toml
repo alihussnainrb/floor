@@ -126,7 +126,7 @@ metrics_days = 7
 [alerts]
 # project = "ops"
 # sms_to = ["+923335550188"]
-# email_to = ["ops@inlights.ai"]
+# email_to = ["ops@example.com"]
 
 # Operators' other ways into the console. Browsers refuse passkeys on an IP address, so they
 # work on localhost: open the console at http://localhost:5173 (bun run dev) or :8080.

@@ -75,7 +75,7 @@ What this means for the design:
 - **Wasm workers** (`crates/runtime`, Wasmtime 50, `wit/floor.wit`): small functions with KV,
   config, realtime and queues. They stay for what they're good at: small, short, isolated jobs.
 - **Clients**: `@usefloor/floor` (TS: sign-in with PKCE, `verifyToken`, realtime, KV, blobs…)
-  and `inlights-floor` (Rust, over HTTP).
+  and a Rust client (over HTTP).
 
 What's missing: the engine's control of backends (start, feed, swap, stop), the local protocol
 between floord and a backend, the framework crate itself, codegen, and the dev loop.

@@ -12,15 +12,6 @@ export type CompanyStory = {
 
 export const companyStories: CompanyStory[] = [
   {
-    company: 'InLights',
-    domain: 'inlights.ai',
-    wordmark: '/stories/inlights.webp',
-    logo: '/stories/inlights-mark.svg',
-    headline: 'Adaptive traffic signals',
-    description:
-      'InLights uses live traffic data to coordinate signal timing across intersections as queues build and clear.',
-  },
-  {
     company: 'Yarrel',
     domain: 'yarrel.com',
     wordmark: '/stories/yarrel.svg',

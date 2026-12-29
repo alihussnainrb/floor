@@ -37,7 +37,7 @@
 ## 0.4.1 (2026-12-05)
 
 - **Renamed and moved:** the package is `@usefloor/floor`, on npmjs. Remove the
-  `@inlights:registry` line from `.npmrc`, `bun add @usefloor/floor` and change the imports;
+  old package's registry line from `.npmrc`, `bun add @usefloor/floor` and change the imports;
   nothing else changed.
 
 ## 0.4.0 (2026-11-19)

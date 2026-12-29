@@ -55,7 +55,7 @@ scheme = "https"
 # (example.com for a Floor at app.example.com), or Floor's own hostname:
 # trusted_projects = true
 # Previews need a wildcard certificate (DNS-01 with a Cloudflare token): see docs/deploys.md.
-# preview_domain = "preview.inlights.ai"
+# preview_domain = "preview.example.com"
 
 # Projects' functions (docs/functions.md): install-functions.sh sets up what they need, and
 # these are the defaults.
