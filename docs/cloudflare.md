@@ -15,7 +15,7 @@ Everything is in [`deploy/cloudflare/`](../deploy/cloudflare): each Worker's set
 
 **Deploys.** The `pages` job of `.github/workflows/deploy.yml` runs after the server has the
 release, with the console files the server got, so a page never needs an API that isn't live yet.
-It needs two Actions secrets: `CLOUDFLARE_API_TOKEN`, from Cloudflare's "Edit Cloudflare Workers"
+It needs two secrets of the `production` environment, or of the repository: `CLOUDFLARE_API_TOKEN`, from Cloudflare's "Edit Cloudflare Workers"
 template, and `CLOUDFLARE_ACCOUNT_ID`.
 
 **Switching a hostname.** A Worker's route works only while the hostname's DNS record is proxied
