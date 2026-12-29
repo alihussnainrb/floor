@@ -15,6 +15,10 @@ bun run build   # agent docs into public/docs, then the static site into out/
 
 ## The landing page on Vercel
 
+Until usefloor.dev switches to Cloudflare, which gets the same export on every deploy
+(`docs/cloudflare.md`). A redirect added to `vercel.json` goes into
+`deploy/cloudflare/site/_redirects` too.
+
 The landing page and the docs are on Vercel, at usefloor.dev: a Vercel project with Root
 Directory `site/app` (and "Include files outside the Root Directory" on, since the pages are
 `../docs`) builds this export, agent docs included. `vercel.json`:

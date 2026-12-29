@@ -1,0 +1,28 @@
+// The console, for app.usefloor.dev and admin.usefloor.dev. It has no address yet: what has to be
+// true before it gets its routes is in docs/cloudflare.md, "The console's switch".
+{
+  "name": "floor-console",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "../dist/console",
+    "not_found_handling": "single-page-application",
+    // What floord answers itself (crates/floord/src/server.rs), which the worker passes on.
+    // Any other path is a file, or a page of the console: index.html.
+    "run_worker_first": [
+      "/v1", "/v1/*",
+      "/auth/v1/*",
+      "/oauth/*",
+      "/.well-known/*",
+      "/mcp", "/mcp/*",
+      "/mqtt",
+      "/packages/*",
+      "/install.sh", "/install.ps1",
+      "/healthz", "/readyz",
+      // Cameras (WHEP and WHIP), as the gateway tells them (crates/gateway/src/proxy.rs).
+      "/*/whep", "/*/whep/*", "/*/whip", "/*/whip/*"
+    ]
+  },
+  "workers_dev": false,
+  "preview_urls": false
+}

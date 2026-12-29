@@ -611,6 +611,14 @@ mod tests {
 
     use super::*;
 
+    /// Cloudflare serves the console with headers of its own (docs/cloudflare.md): the same ones.
+    #[test]
+    fn cloudflare_sends_the_consoles_policy_too() {
+        let headers = include_str!("../../../deploy/cloudflare/console/_headers");
+        let line = format!("  Content-Security-Policy: {CONSOLE_CSP}");
+        assert!(headers.lines().any(|l| l == line), "{line}");
+    }
+
     #[tokio::test]
     async fn a_products_site_can_call_what_is_for_it() {
         // The auth API as floor-auth mounts it: any origin, and the publishable key's header.

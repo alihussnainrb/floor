@@ -2,10 +2,12 @@ name: deploy
 
 # app.usefloor.dev: after CI passes on main (or by hand), build floord and the console and send
 # them to the server (with the docs site), where floor-deploy installs them, restarts floord and checks it (putting
-# the previous one back if it doesn't come up). docs/server.md.
+# the previous one back if it doesn't come up). docs/server.md. Then the same console, and Floor's
+# site and docs, go to Cloudflare. docs/cloudflare.md.
 #
 # Secrets: FLOOR_DEPLOY_HOST (the server's address), FLOOR_DEPLOY_KEY (the floordeploy user's
-# private key), FLOOR_DEPLOY_KNOWN_HOSTS (the server's host key line).
+# private key), FLOOR_DEPLOY_KNOWN_HOSTS (the server's host key line), CLOUDFLARE_API_TOKEN (from
+# Cloudflare's "Edit Cloudflare Workers" template) and CLOUDFLARE_ACCOUNT_ID.
 
 on:
   workflow_run:
@@ -53,6 +55,11 @@ jobs:
       - name: Build the console
         working-directory: console
         run: bun install --frozen-lockfile && bun run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: console
+          path: console/dist
+          retention-days: 7
       - name: Pack the release
         run: |
           mkdir -p out/deploy
@@ -97,6 +104,34 @@ jobs:
             echo "Floor is up, but projects don't get addresses at *.$PROJECTS_DOMAIN: the Deploy step says why"
             exit 1
           }
+
+  # After the server, so the console's pages never need an API that isn't live yet.
+  pages:
+    needs: deploy
+    runs-on: ubuntu-latest
+    env:
+      REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.REVISION }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build the site and the docs
+        working-directory: site/app
+        run: bun install --frozen-lockfile && bun run build
+      # The very files the server got.
+      - uses: actions/download-artifact@v4
+        with:
+          name: console
+          path: console/dist
+      - run: deploy/cloudflare/build.sh
+      - name: Put them on Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: deploy/cloudflare/deploy.sh
 
   # Betas of what this deploy's commit changed, and stable versions to approve (release.yml). In a
   # run of its own, so one that waits for approval holds up no deploy.

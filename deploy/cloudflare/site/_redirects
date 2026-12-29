@@ -1,0 +1,6 @@
+# The console's pages, on the Floor host.
+/login https://app.usefloor.dev/login 302
+/new https://app.usefloor.dev/new 302
+/onboard https://app.usefloor.dev/onboard 302
+# Pages ask for Next's assets under /docs/_next (next.config.mjs, assetPrefix).
+/docs/_next/* /_next/:splat 200

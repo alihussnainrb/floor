@@ -141,7 +141,9 @@ floor gateway add app.usefloor.dev --kind floor
 
 After CI passes on `main`, `.github/workflows/deploy.yml`:
 1. builds floord (on Ubuntu 24.04, like the server) and the console;
-2. sends them over SSH to the `floordeploy` user. That user's key can run only `floor-deploy`.
+2. sends them over SSH to the `floordeploy` user. That user's key can run only `floor-deploy`;
+3. puts Floor's site, docs and the same console on Cloudflare, once the server has the release
+   ([cloudflare.md](cloudflare.md)).
 
 `floor-deploy` (in `/usr/local/sbin`) does the rest:
 - installs the new floord and console, restarts floord, and waits for `/readyz`;
