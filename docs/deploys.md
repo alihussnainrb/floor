@@ -18,7 +18,7 @@ environment's variables and secrets from Floor. Nothing needs Docker or a regist
 ## floor.toml
 
 ```toml
-project = "sac"
+project = "oak"
 version = "1.5.0"                          # optional: else the backend crate's version
 
 [[sites]]
@@ -54,8 +54,8 @@ hostname = "edge.access-control.example.com"
 memory_mb = 128
 ```
 
-- **Addresses:** a hostname (`sac.example.com`), or a hostname and a path for an app or backend
-  mounted under it (`sac.example.com/api`). The app sees the whole path (`/api/visits`). A site
+- **Addresses:** a hostname (`oak.example.com`), or a hostname and a path for an app or backend
+  mounted under it (`oak.example.com/api`). The app sees the whole path (`/api/visits`). A site
   serves a whole hostname.
 - **Without a hostname** (`mount = "/api"`, the default; a site or app with no `hostname`), a
   target answers at the project's own address: where it serves already, else the project's
@@ -151,11 +151,11 @@ What to know about addresses:
 
 ## The release file
 
-`floor build` writes it (`sac-1.5.0+3f2c1ab.floor`), and `floor deploy` builds and ships it, or
+`floor build` writes it (`oak-1.5.0+3f2c1ab.floor`), and `floor deploy` builds and ships it, or
 ships one given to it:
 
 ```
-sac-1.5.0+3f2c1ab.floor          a tar
+oak-1.5.0+3f2c1ab.floor          a tar
 ├── floor.json                   the manifest: project, release, commit, branch, each target,
 │                                and each part's size and SHA-256
 ├── sites/dashboard.tar.gz
@@ -170,8 +170,8 @@ deployment of its own. The workflow keeps the file as a run artifact for 14 days
 ```bash
 floor build                                   # the .floor file, here
 floor deploy                                  # build and ship to production
-floor deploy --env staging                    # to the staging environment (sac-staging)
-floor deploy sac-1.5.0+3f2c1ab.floor          # ship a file as it is
+floor deploy --env staging                    # to the staging environment (oak-staging)
+floor deploy oak-1.5.0+3f2c1ab.floor          # ship a file as it is
 floor build-env                               # Floor's variables for a build step of your own
 ```
 
@@ -183,13 +183,13 @@ floor build-env                               # Floor's variables for a build st
    without any.
 2. Link the repo to the project, with the branch that deploys production:
    ```bash
-   floor deployments link sac acme/access-control --branch main
+   floor deployments link oak acme/access-control --branch main
    ```
 3. **Other environments** (optional): add one, then link its branch. In the console it's one step
    (Settings › Environments); from the CLI:
    ```bash
-   floor projects add-env sac staging                                  # makes sac-staging
-   floor deployments link sac-staging acme/access-control --branch staging
+   floor projects add-env oak staging                                  # makes oak-staging
+   floor deployments link oak-staging acme/access-control --branch staging
    ```
 4. **Variables and secrets** for the build and the apps go in Floor (Settings › Variables and
    secrets, or `floor deployments set-var`), per environment. Build commands get them as
@@ -240,7 +240,7 @@ and run it again to upgrade; see the [README](../README.md#install-the-floor-cli
 Apps get their environment's variables as environment variables, plus:
 - `PORT`, the port it must listen on, on 127.0.0.1 or every address: its own for as long as it
   serves, from 20000 to 29999. It may listen on no other port of that range;
-- `FLOOR_URL` (Floor's API), `FLOOR_PROJECT` (e.g. `sac-staging`), `FLOOR_ENVIRONMENT`
+- `FLOOR_URL` (Floor's API), `FLOOR_PROJECT` (e.g. `oak-staging`), `FLOOR_ENVIRONMENT`
   (`production`, `staging`) and `FLOOR_DEPLOYMENT`;
 - `DATABASE_URL`, when the project has a database (unless a variable sets it);
 - `FLOOR_CACHE_URL` (and `REDIS_URL`, unless a variable sets it) and `FLOOR_CACHE_PREFIX`, when

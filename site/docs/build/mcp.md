@@ -86,7 +86,7 @@ floor tokens create "Claude Code on my laptop" --scope read --days 90
 The secret (`flp_…`) is shown once. A `read` token may only `GET`/`HEAD`; a `write` token may do whatever you can, except manage people. Tokens can be limited to areas (deploy writes, logs, ...) and to projects:
 
 ```bash
-floor tokens create "Codex, looking at sac" --area watch --area deploys --project sac
+floor tokens create "Codex, looking at oak" --area watch --area deploys --project oak
 ```
 
 ## Set up your client

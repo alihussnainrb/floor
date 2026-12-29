@@ -201,7 +201,7 @@ acked with the error. See [Errors](/docs/reference/errors#in-a-trigger).
 
 ```rust
 pub struct Mqtt<T> {
-    /// The full topic, `sac/dev-1/events`.
+    /// The full topic, `oak/dev-1/events`.
     pub topic: String,
     /// The topic's level after the project: the device, by Floor's topic layout.
     pub device: String,
@@ -223,7 +223,7 @@ pub struct PlateEvent {
 #[mqtt("+/events")]
 pub async fn events(cx: Cx, msg: Mqtt<PlateEvent>) -> Result<()> {
     let e = msg.body;
-    // msg.device is "gate-3" for sac/gate-3/events
+    // msg.device is "gate-3" for oak/gate-3/events
     Ok(())
 }
 ```

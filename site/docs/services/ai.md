@@ -77,8 +77,8 @@ Floor answers in one piece: streaming replies, tools and structured output aren'
 By default, requests use Floor's key. A project with its own provider account sets it as a secret, and its requests then use and bill that key:
 
 ```bash
-floor secrets set sac ANTHROPIC_API_KEY          # reads the value from stdin
-floor secrets set sac OPENAI_API_KEY
+floor secrets set oak ANTHROPIC_API_KEY          # reads the value from stdin
+floor secrets set oak OPENAI_API_KEY
 ```
 
 With neither key, the request is refused before anything is sent.
@@ -88,8 +88,8 @@ With neither key, the request is refused before anything is sent.
 Operators set a monthly token limit per project:
 
 ```bash
-floor ai limits sac --tokens 2000000
-floor ai usage sac                       # the last 30 days by model, and this month against the limits
+floor ai limits oak --tokens 2000000
+floor ai usage oak                       # the last 30 days by model, and this month against the limits
 floor ai status                          # providers, the default model, the last day
 ```
 
@@ -104,7 +104,7 @@ floor ai status                          # providers, the default model, the las
 ## From a terminal
 
 ```bash
-floor ai ask sac "Summarise yesterday's gate faults" --effort low
+floor ai ask oak "Summarise yesterday's gate faults" --effort low
 ```
 
 ## Testing

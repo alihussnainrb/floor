@@ -9,10 +9,10 @@ A deploy builds everything `floor.toml` names into one `.floor` release file, sh
 
 ## 1. Describe what ships in floor.toml
 
-`floor new` already wrote a `floor.toml` next to your crate. For SAC's gate backend, with its dashboard on the same hostname:
+`floor new` already wrote a `floor.toml` next to your crate. For Oak's gate backend, with its dashboard on the same hostname:
 
 ```toml
-project = "sac"
+project = "oak"
 version = "1.5.0"                          # optional: else the backend crate's version
 
 # The backend: the crate next to floor.toml.
@@ -36,7 +36,7 @@ spa = true                                 # unknown paths get index.html
 ```
 
 - **`mount`** is a hostname, a hostname and a path, or a path alone. The backend sees the whole path (`/api/visits`). Mounting it under the dashboard's hostname means the dashboard calls it without CORS.
-- **Without a hostname** (`mount = "/api"`, and a site with no `hostname`), both answer at the project's own address, the one `floor projects show sac` prints. That's enough for a first deploy: Floor gives each project an address, `<project>.<its domain for projects>`, with its certificate.
+- **Without a hostname** (`mount = "/api"`, and a site with no `hostname`), both answer at the project's own address, the one `floor projects show oak` prints. That's enough for a first deploy: Floor gives each project an address, `<project>.<its domain for projects>`, with its certificate.
 - **`project`** is the project's slug. A hostname in `floor.toml` must be one of the project's (Settings › General in the console). To use a domain you own, [add it first](#use-your-own-domain). If the project has no address at all, the Floor you use gives none, so it needs one of yours.
 - **`[[sites]]`** is optional. A site serves a whole hostname from blob storage.
 - **`[functions]`** takes the place of `[backend]` for [functions](/docs/build/functions), in TypeScript or Rust. Floor starts those on demand.
@@ -60,10 +60,10 @@ It builds each target, packs the release and ships it to production, then prints
 2 build variables from Floor
 Building dashboard (bun install --frozen-lockfile && bun run build)
 Building api (cargo build --release --locked)
-/tmp/floor-releases/sac-1.5.0+3f2c1ab.floor (2 targets, 4180 KB)
-Shipping sac-1.5.0+3f2c1ab to sac
+/tmp/floor-releases/oak-1.5.0+3f2c1ab.floor (2 targets, 4180 KB)
+Shipping oak-1.5.0+3f2c1ab to oak
 api (0193a4c2-…)
-  · From release sac-1.5.0+3f2c1ab
+  · From release oak-1.5.0+3f2c1ab
   · Migrating: ./gate --migrate
   · applied 0004 visit notes (sql, 12 ms)
   · Migrated in 0.6 s
@@ -84,9 +84,9 @@ Other forms of the same command:
 
 ```bash
 floor deploy api                              # only the backend
-floor deploy --env staging                    # to the staging environment (sac-staging)
+floor deploy --env staging                    # to the staging environment (oak-staging)
 floor build                                   # write the .floor file here, ship nothing
-floor deploy sac-1.5.0+3f2c1ab.floor          # ship a file as it is
+floor deploy oak-1.5.0+3f2c1ab.floor          # ship a file as it is
 ```
 
 Deploying from a laptop uses your own Floor sign-in (`floor login`), and reaches the projects you can: your team's. For a script, make a token limited to deploys for one project in the console, under **Tokens** (a token can't make tokens, so this one isn't a CLI command after a browser sign-in).
@@ -97,7 +97,7 @@ The line `Permissions` comes with version 0.7 of the CLI, which isn't released y
 
 ```bash
 curl https://access-control.example.com/api/health
-floor deployments list sac --target api
+floor deployments list oak --target api
 ```
 
 In the console, the project's **Code › Deploys** shows what's live per target and every deployment. A deployment's page has its details, history and deploy log.
@@ -106,7 +106,7 @@ In the console, the project's **Code › Deploys** shows what's live per target 
 
 To serve the project at `app.example.com` as well as at the address Floor gave it:
 
-1. **Add it.** An owner of your team opens the project's **Settings › General**, and under Addresses clicks **Add a domain**. On the command line it's `floor domains add sac app.example.com`, once the CLI version that has it is released.
+1. **Add it.** An owner of your team opens the project's **Settings › General**, and under Addresses clicks **Add a domain**. On the command line it's `floor domains add oak app.example.com`, once the CLI version that has it is released.
 2. **Add two DNS records** where your domain's DNS is managed. Floor shows both, with copy buttons:
    - a TXT record at `_floor.app.example.com`, which proves the domain is yours;
    - a CNAME record that brings visitors to Floor. A bare domain (`example.com`) can't have a CNAME, so Floor shows an A record for it.
@@ -126,7 +126,7 @@ Each repository is linked to a project with the branch that deploys production. 
 Link the repository (this needs a Floor operator):
 
 ```bash
-floor deployments link sac acme/access-control --branch main
+floor deployments link oak acme/access-control --branch main
 ```
 
 Or link it in the console under Settings › General › Repository.
@@ -149,7 +149,7 @@ jobs:
       bun: true            # set up Bun for the dashboard's build command
 ```
 
-Push to `main`. The run's log shows the same lines as `floor deploy`, starting with `Signed in as acme/access-control, deploying to sac`.
+Push to `main`. The run's log shows the same lines as `floor deploy`, starting with `Signed in as acme/access-control, deploying to oak`.
 
 The reusable workflow takes these inputs:
 
@@ -171,22 +171,22 @@ Pull requests don't deploy. To deploy a `staging` branch to a staging environmen
 Variables and secrets live in Floor, per environment, not in GitHub. Build commands get them as environment variables, so `VITE_API_URL` reaches a Vite build. The backend gets them as environment variables when it starts.
 
 ```bash
-floor deployments set-var sac VITE_API_URL https://access-control.example.com/api --env production
-floor deployments set-var sac GATE_VENDOR_TOKEN --env production --secret
-floor deployments vars sac
+floor deployments set-var oak VITE_API_URL https://access-control.example.com/api --env production
+floor deployments set-var oak GATE_VENDOR_TOKEN --env production --secret
+floor deployments vars oak
 ```
 
 Without a value on the command line, `set-var` asks for it or reads it from stdin, which keeps a secret out of your shell history. Secret values are never shown again and are masked in CI logs. A change applies on the next deploy. In the console: Settings › Variables and secrets.
 
-A backend can also read values while it runs with `cx.secret("NAME")`. These are the page's "For apps" section, or `floor secrets set sac NAME` (which reads the value from stdin; add `--plain` for one that isn't sensitive). Each is a secret or a plain value, and a change is read the next call, with no deploy.
+A backend can also read values while it runs with `cx.secret("NAME")`. These are the page's "For apps" section, or `floor secrets set oak NAME` (which reads the value from stdin; add `--plain` for one that isn't sensitive). Each is a secret or a plain value, and a change is read the next call, with no deploy.
 
 To use Floor's variables in a build step of your own, `floor build-env` adds them to `$GITHUB_ENV` in GitHub Actions (secrets masked), or prints them as `export` lines elsewhere.
 
 ## What a deploy does
 
 1. **Build.** floor.toml's build commands run with the environment's build variables. The backend is built with `cargo build --release --locked`.
-2. **Pack.** Everything goes into one release file, `sac-1.5.0+3f2c1ab.floor`: a tar with a manifest (`floor.json`: project, release, commit, branch, each target, and each part's size and SHA-256) and a `.tar.gz` per target. The backend's part is its binary.
-3. **Ship.** The file goes to `POST /v1/projects/sac/bundles`. Floor checks every part against the manifest before anything deploys, keeps the last 5 files per project, and starts one deployment per target.
+2. **Pack.** Everything goes into one release file, `oak-1.5.0+3f2c1ab.floor`: a tar with a manifest (`floor.json`: project, release, commit, branch, each target, and each part's size and SHA-256) and a `.tar.gz` per target. The backend's part is its binary.
+3. **Ship.** The file goes to `POST /v1/projects/oak/bundles`. Floor checks every part against the manifest before anything deploys, keeps the last 5 files per project, and starts one deployment per target.
 4. **Migrate.** For a backend, Floor runs `<backend> --migrate` once, in the new release's sandbox with its variables (`floor-migrate@<deployment>.service`). Each migration it applies shows in the deploy log. If one fails, the deploy stops and the old version keeps serving.
 5. **Start.** The new version starts as `floor-app@<deployment>.service`, next to the old one, with its link to Floor's engine, `DATABASE_URL` and variables.
 6. **Health check.** Floor waits for the health path to answer with a status below 500. If it doesn't within 90 seconds, or the process exits, the deploy fails and the log shows its last lines.

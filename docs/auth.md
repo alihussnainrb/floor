@@ -1,7 +1,7 @@
 # Auth: each project's own users
 
-Every project has its own users and decides how they sign in, as with Supabase Auth. A SAC
-resident is SAC's user, not a Floor account. Floor's operators are apart, in the identity
+Every project has its own users and decides how they sign in, as with Supabase Auth. An Oak
+resident is Oak's user, not a Floor account. Floor's operators are apart, in the identity
 module, and only they use Floor's own sign-in, for the console. The code is `crates/auth`, its
 tables the `auth` schema (`migrations/20261119000001_auth.sql`), and its types are in
 `floor::api` under "auth".
@@ -257,7 +257,7 @@ while organizations are on.
 ## At the project's own address
 
 With `[deploys] projects_domain` set, Floor answers `/auth/v1/<project>/…` and the project's
-[live updates](realtime.md) at the project's address (`https://sac.floor-apps.example`), whatever
+[live updates](realtime.md) at the project's address (`https://oak.floor-apps.example`), whatever
 is deployed there, or nothing ([gateway.md](gateway.md#project-addresses)). `GET
 /v1/projects/{slug}/auth/keys` and Auth › Keys and URLs give that address once the project has it.
 Another project's paths there are a 404.
@@ -268,7 +268,7 @@ Another project's paths there are a 404.
   nobody is signed out.
 - **Tokens name Floor as their issuer** (`server.public_url`) whichever address they came from.
 
-On the customer's own hostnames (`sac.example.com`) and previews, a deployed site passes the same
+On the customer's own hostnames (`oak.example.com`) and previews, a deployed site passes the same
 paths on, so its app signs in on its own origin. An app deployed there that covers the path gets
 it instead.
 

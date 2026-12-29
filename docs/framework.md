@@ -446,8 +446,8 @@ The handler files are included by path, so `cargo fmt` doesn't reach them; run `
 `floor dev` in a backend's folder runs it against Floor and keeps it current while you edit:
 
 ```
-$ floor dev --project sac
-floor dev: gate for sac
+$ floor dev --project oak
+floor dev: gate for oak
   link      127.0.0.1:7811
   http      http://127.0.0.1:3000
   database  127.0.0.1:5432/gate_dev
@@ -455,7 +455,7 @@ floor dev: gate for sac
 
 ✓ ready in 11.5 s (build 10.4 s)
 INFO floor::request: GET /api/health 200 0.1 ms
-INFO floor::trigger: mqtt sac/dev-1/events ok 10.5 ms
+INFO floor::trigger: mqtt oak/dev-1/events ok 10.5 ms
 
 ↻ changed: rebuilding
 ✓ ready in 3.0 s (build 2.7 s)
@@ -474,7 +474,7 @@ INFO floor::trigger: mqtt sac/dev-1/events ok 10.5 ms
   - **floord on this machine:** its socket;
   - **floord elsewhere:** its API's `/v1/link`, over a WebSocket (`wss://app.usefloor.dev/v1/link`).
     floord sends the backend that project's triggers there, so use a dev environment
-    (`--project sac-dev`), not production.
+    (`--project oak-dev`), not production.
 - **The database:** `--database-url`, `DATABASE_URL`, or `<name>_dev` on the local Postgres
   (`FLOOR_DEV_POSTGRES`, default the dev compose's), made if missing.
 - **What it streams:** the backend's log, with a line per request and trigger: status and time.

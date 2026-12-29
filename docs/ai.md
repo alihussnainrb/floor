@@ -11,7 +11,7 @@ releases ([releases.md](releases.md)).
 ## Asking a model
 
 ```http
-POST /v1/projects/sac/ai/chat
+POST /v1/projects/oak/ai/chat
 { "system": "Answer in one sentence for a guard.",
   "messages": [{ "role": "user", "content": "Why did gate 2 refuse LEB 1234?" }],
   "max_tokens": 500, "effort": "low" }
@@ -21,7 +21,7 @@ POST /v1/projects/sac/ai/chat
 ```
 
 ```bash
-floor ai ask sac "Summarise yesterday's gate faults" --effort low
+floor ai ask oak "Summarise yesterday's gate faults" --effort low
 ```
 
 - **Models**:
@@ -49,7 +49,7 @@ is a small change.
 ## Keys
 
 - **A project's own key.** A project with its own provider account sets a secret:
-  `floor secrets set sac ANTHROPIC_API_KEY …` (or `OPENAI_API_KEY`). Its requests then use and
+  `floor secrets set oak ANTHROPIC_API_KEY …` (or `OPENAI_API_KEY`). Its requests then use and
   bill that key.
 - **floord's key.** Without one, floord's key from the config is used.
 - **No key.** If neither exists, the request is refused before anything is sent.
@@ -57,8 +57,8 @@ is a small change.
 ## Usage and limits
 
 ```bash
-floor ai usage sac                       # last 30 days by model, and this month against limits
-floor ai limits sac --tokens 2000000
+floor ai usage oak                       # last 30 days by model, and this month against limits
+floor ai limits oak --tokens 2000000
 floor ai status
 ```
 

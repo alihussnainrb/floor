@@ -62,12 +62,12 @@ Meta's error 131047, and Floor's message says to send a template instead.
 **Messages → Providers → WhatsApp → Add**, or the CLI:
 
 ```sh
-floor providers add sac whatsapp_cloud --name "Gate desk" \
+floor providers add oak whatsapp_cloud --name "Gate desk" \
   --set phone_number_id=106540352242922 --set waba_id=102290129340398 \
   --set "purpose=Guest lists and alerts" \
   --secret access_token --secret app_secret        # asked for, or read from stdin
-floor providers whatsapp show sac <id>             # state, callback URL and verify token
-floor providers whatsapp check sac <id>            # ask Meta again now
+floor providers whatsapp show oak <id>             # state, callback URL and verify token
+floor providers whatsapp check oak <id>            # ask Meta again now
 ```
 
 | Setting | | |
@@ -99,7 +99,7 @@ floor providers whatsapp check sac <id>            # ask Meta again now
 ## Sending
 
 ```http
-POST {floor}/v1/projects/sac/messages
+POST {floor}/v1/projects/oak/messages
 { "channel": "whatsapp", "to": "+92 300 1234567", "template": "guest_alert", "lang": "en",
   "vars": { "1": "Gate 2", "2": "Imran" }, "idempotency_key": "alert-0217" }
 
@@ -108,7 +108,7 @@ POST {floor}/v1/projects/sac/messages
 
 From Rust: `cx.notify(Notification::whatsapp("+923001234567").template("guest_alert").lang("en")
 .var("1", "Gate 2").idempotency_key("alert-0217"))`, or `.text("…")`. From the CLI:
-`floor messages send sac --whatsapp --to … --template guest_alert --var 1=… --lang en`.
+`floor messages send oak --whatsapp --to … --template guest_alert --var 1=… --lang en`.
 
 - **`to`**: a phone number in any common form (`+92 300 1234567`, `923001234567`,
   `03001234567`). Local Pakistani numbers get the country code.

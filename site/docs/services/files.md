@@ -9,7 +9,7 @@ Each project has its own folder in Floor's blob storage, an S3-compatible store.
 
 ## Keys, sizes and quota
 
-- **Keys are relative to the project's folder.** `visits/4821/plate.jpg` is stored as `sac/visits/4821/plate.jpg`. A key is 1 to 900 bytes, with no leading `/` and no `.` or `..` segments.
+- **Keys are relative to the project's folder.** `visits/4821/plate.jpg` is stored as `oak/visits/4821/plate.jpg`. A key is 1 to 900 bytes, with no leading `/` and no `.` or `..` segments.
 - **Every upload states its size.** Each upload URL is signed for an exact `Content-Length`, so the store refuses a body of any other length.
 - **Each project has a quota,** 50 GiB unless an operator sets another. Usage is counted every 15 minutes, plus uploads signed since then. An upload that wouldn't fit is refused.
 
@@ -137,14 +137,14 @@ Deleting a project doesn't delete its files; remove them first if they must go.
 For anything over about 100 MB, or uploads over unreliable links (camera clips, firmware over 3G), use S3 multipart: each part goes up on its own, so a dropped connection costs one part. `Cx` doesn't sign multipart uploads yet. Use Floor's HTTP API with a service client's token ([Sign-in](/docs/services/sign-in#service-clients)):
 
 ```http
-POST /v1/projects/sac/blobs/multipart            { "key": "clips/gate-2.mp4", "content_type": "video/mp4",
+POST /v1/projects/oak/blobs/multipart            { "key": "clips/gate-2.mp4", "content_type": "video/mp4",
                                                    "size": 734003200, "part_size": 16777216 }
   → { "key": "clips/gate-2.mp4", "upload_id": "…", "part_size": 16777216, "parts": 44 }
-POST /v1/projects/sac/blobs/multipart/sign       { "key": …, "upload_id": …, "part_numbers": [1, 2, 3] }
+POST /v1/projects/oak/blobs/multipart/sign       { "key": …, "upload_id": …, "part_numbers": [1, 2, 3] }
   → { "parts": [{ "part_number": 1, "url": "…" }, …] }      PUT each part's bytes to its URL
-POST /v1/projects/sac/blobs/multipart/parts      { "key": …, "upload_id": … }   → the parts already stored
-POST /v1/projects/sac/blobs/multipart/complete   { "key": …, "upload_id": … }
-POST /v1/projects/sac/blobs/multipart/abort      { "key": …, "upload_id": … }
+POST /v1/projects/oak/blobs/multipart/parts      { "key": …, "upload_id": … }   → the parts already stored
+POST /v1/projects/oak/blobs/multipart/complete   { "key": …, "upload_id": … }
+POST /v1/projects/oak/blobs/multipart/abort      { "key": …, "upload_id": … }
 ```
 
 - **Part sizes.** `part_size` is 5 MiB to 5 GiB (default 16 MiB). Every part is exactly that size except the last.
@@ -156,17 +156,17 @@ A single `PUT` is at most 5 GiB.
 ## From a terminal
 
 ```bash
-floor blob ls sac --prefix snapshots/
-floor blob put sac ./firmware-3.0.11.bin --key firmware/3.0.11.bin   # multipart above 64 MiB
-floor blob get sac snapshots/GATE-07/e-1042.jpg -o plate.jpg
-floor blob url sac firmware/3.0.11.bin --expires-in 86400
-floor blob rm sac firmware/3.0.10.bin
+floor blob ls oak --prefix snapshots/
+floor blob put oak ./firmware-3.0.11.bin --key firmware/3.0.11.bin   # multipart above 64 MiB
+floor blob get oak snapshots/GATE-07/e-1042.jpg -o plate.jpg
+floor blob url oak firmware/3.0.11.bin --expires-in 86400
+floor blob rm oak firmware/3.0.10.bin
 ```
 
 Operators can set lifecycle rules: files under a path older than N days are deleted, checked hourly.
 
 ```bash
-floor blob rules sac --rule snapshots/=30 --rule clips/=90
+floor blob rules oak --rule snapshots/=30 --rule clips/=90
 ```
 
 ## In the console

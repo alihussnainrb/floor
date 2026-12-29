@@ -64,11 +64,11 @@ See [Routes](/docs/build/routes) and [Triggers](/docs/build/triggers) for what t
 ## 3. Run it against Floor
 
 ```bash
-floor dev --project sac-dev
+floor dev --project oak-dev
 ```
 
 ```text
-floor dev: gate for sac-dev
+floor dev: gate for oak-dev
   link      wss://app.usefloor.dev/v1/link
   http      http://127.0.0.1:3000
   database  127.0.0.1:5432/gate_dev
@@ -76,10 +76,10 @@ floor dev: gate for sac-dev
 
 ✓ ready in 11.5 s (build 10.4 s)
 INFO floor::request: GET /api/health 200 0.1 ms
-INFO floor::trigger: mqtt sac-dev/dev-1/events ok 10.5 ms
+INFO floor::trigger: mqtt oak-dev/dev-1/events ok 10.5 ms
 ```
 
-Use a development environment of the project (`sac-dev`), not production. floord sends the project's triggers to whichever backend is live for it, and while `floor dev` runs, that's the one on your laptop.
+Use a development environment of the project (`oak-dev`), not production. floord sends the project's triggers to whichever backend is live for it, and while `floor dev` runs, that's the one on your laptop.
 
 | Flag | Does |
 |---|---|

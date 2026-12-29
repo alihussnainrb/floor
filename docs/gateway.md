@@ -221,8 +221,8 @@ A team's owner adds `app.example.com` to a project in its Settings › General, 
 - **Who.** Owners add and remove; everyone in the team can list and check. A hostname that a super
   user or the admin token adds counts as vouched for: no proof, and never let go. So do the ones
   projects had before this existed.
-- **Environments.** `staging.app.example.com` on `sac-staging` goes by the proof of
-  `app.example.com` on `sac`.
+- **Environments.** `staging.app.example.com` on `oak-staging` goes by the proof of
+  `app.example.com` on `oak`.
 - **Not allowed:** Floor's own hostnames and anything under them, and names on `projects_domain`.
 - **Limits.** 25 domains a project. A team may ask for 30 certificates in 3 hours, because Let's
   Encrypt gives a whole Floor 300, and one hostname 4 in an hour. More wait 15 minutes at a time.

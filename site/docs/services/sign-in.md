@@ -3,9 +3,9 @@ title: "Sign-in"
 description: "Give a product its own users and its own sign-in pages on Floor Auth, and check who's calling in the backend."
 ---
 
-This page gives SAC its own users and sign-in, then shows how the backend sees the person calling it. You'll define roles, turn on the sign-in methods SAC wants, sign people in from SAC's own pages with `@usefloor/floor`, give people access, and guard routes by role. You need a backend and a dashboard (see [The dashboard's client](/docs/build/dashboard-client)).
+This page gives Oak, an example app that controls the gates of one site, its own users and sign-in, then shows how the backend sees the person calling it. You'll define roles, turn on the sign-in methods Oak wants, sign people in from Oak's own pages with `@usefloor/floor`, give people access, and guard routes by role. You need a backend and a dashboard (see [The dashboard's client](/docs/build/dashboard-client)).
 
-**Each project has its own users.** A SAC user is SAC's alone: another product's users, and Floor's operators, are apart. The product draws its own sign-in pages in its own design; Floor Auth keeps the accounts, passwords, codes and sessions, and signs the tokens the backend checks.
+**Each project has its own users.** An Oak user is Oak's alone: another product's users, and Floor's operators, are apart. The product draws its own sign-in pages in its own design; Floor Auth keeps the accounts, passwords, codes and sessions, and signs the tokens the backend checks.
 
 ## One organization, or many customers
 
@@ -16,16 +16,16 @@ Decide this first, because it decides which roles you use:
 | **One organization:** a site, a school, a company | Each person has one role in the project (step 1). Leave organizations off | Everyone works on the same data |
 | **Many customers:** each with its own people | Turn on [organizations](#organizations-roles-and-permissions). People have a role in each one they belong to | Filter every query by `cx.org()` |
 
-Most apps are the first kind, and SAC is one until it sells to a second site. In both, `permissions.rs` in your code says what each project role may do. You can turn organizations on later: the project's roles keep working beside them.
+Most apps are the first kind, and Oak is one until it sells to a second site. In both, `permissions.rs` in your code says what each project role may do. You can turn organizations on later: the project's roles keep working beside them.
 
 ## 1. Define the project's roles
 
 ```bash
-floor roles set sac "admin=Runs the site and its lanes" "guard=Works the gates" "resident=Lives there"
-floor roles list sac
+floor roles set oak "admin=Runs the site and its lanes" "guard=Works the gates" "resident=Lives there"
+floor roles list oak
 ```
 
-`roles set` replaces the whole list. The console has the same list in **Auth › Roles and permissions**. When you take out a role that people hold, or that new sign-ups get, say which one they get instead: `floor roles set sac admin guard --move resident=guard`. Without that, nothing changes and Floor says how many people hold it. (`--move` comes with version 0.7 of the CLI, which isn't released yet; until then, use the console.) A user holds one role in the project, or none.
+`roles set` replaces the whole list. The console has the same list in **Auth › Roles and permissions**. When you take out a role that people hold, or that new sign-ups get, say which one they get instead: `floor roles set oak admin guard --move resident=guard`. Without that, nothing changes and Floor says how many people hold it. (`--move` comes with version 0.7 of the CLI, which isn't released yet; until then, use the console.) A user holds one role in the project, or none.
 
 ## 2. Turn on the ways people sign in
 
@@ -44,8 +44,8 @@ Every method is off until the project turns it on, in the console under the proj
 
 **Auth › Keys and URLs** shows what the app needs:
 
-- **The Auth URL,** `https://sac.floor.example/auth/v1/sac`: your project's own address, whether or not anything is deployed there. (`sac.floor.example` stands for it here. A project without one shows Floor's address, `https://app.usefloor.dev`, which works for every project.) A site on your own hostname answers the same paths too (`https://sac.example.com/auth/v1/sac/…`), so a dashboard deployed on Floor signs in on its own origin.
-- **The publishable key,** `pk_sac_…`. It is safe in a browser or a phone app: it names the project and opens nothing by itself. Rolling it stops the old one at once.
+- **The Auth URL,** `https://oak.floor.example/auth/v1/oak`: your project's own address, whether or not anything is deployed there. (`oak.floor.example` stands for it here. A project without one shows Floor's address, `https://app.usefloor.dev`, which works for every project.) A site on your own hostname answers the same paths too (`https://oak.example.com/auth/v1/oak/…`), so a dashboard deployed on Floor signs in on its own origin.
+- **The publishable key,** `pk_oak_…`. It is safe in a browser or a phone app: it names the project and opens nothing by itself. Rolling it stops the old one at once.
 - **Redirect URLs:** where links in emails (confirm, reset, invite, magic link) may send people back to. A URL ending in `*` allows anything under it. Anything else is refused. They must be https, except `http://localhost` and `127.0.0.1` for development, or an app's own scheme (`myapp://`).
 
 ## 4. Sign in from the product's own pages
@@ -62,7 +62,7 @@ Make one `auth` for the app:
 import { createAuth } from '@usefloor/floor'
 import { configure } from './floor.gen'
 
-export const auth = createAuth({ url: location.origin, project: 'sac', key: 'pk_sac_…' })
+export const auth = createAuth({ url: location.origin, project: 'oak', key: 'pk_oak_…' })
 
 // Every call to the backend carries a fresh access token.
 configure({ token: () => auth.accessToken() })
@@ -225,18 +225,18 @@ Unless your project confirms emails before the first sign-in, `email` is only wh
 A service client is a program that calls with its own identity: a reporting job, another product's backend, or your backend calling Floor's own HTTP API. In the console it's a server key, under **Auth → Keys and URLs**.
 
 ```bash
-floor clients create sac sac-reports --name "SAC nightly reports" --kind service   # prints the secret once
+floor clients create oak oak-reports --name "Oak nightly reports" --kind service   # prints the secret once
 ```
 
 It trades its id and secret for an access token:
 
 ```bash
-curl -X POST https://app.usefloor.dev/oauth/token -u sac-reports:$SECRET -d grant_type=client_credentials
+curl -X POST https://app.usefloor.dev/oauth/token -u oak-reports:$SECRET -d grant_type=client_credentials
 ```
 
-- **The token** lasts 15 minutes, has `sub: "client:sac-reports"` and `token_use: "service"`, and is for its project only.
+- **The token** lasts 15 minutes, has `sub: "client:oak-reports"` and `token_use: "service"`, and is for its project only.
 - **It has no roles.** It passes `signed_in` routes, not `role` or `can` ones. Check `cx.user()?.kind == "service"` where it matters.
-- **Its secret.** Store it as a project secret, never in the repository. `floor clients rotate-secret sac sac-reports` replaces it, and the old one stops working at once.
+- **Its secret.** Store it as a project secret, never in the repository. `floor clients rotate-secret oak oak-reports` replaces it, and the old one stops working at once.
 - **From TypeScript,** `serviceToken({ url, clientId, clientSecret })` from `@usefloor/floor` fetches, caches and renews the token.
 
 ## Checking tokens outside a Floor backend
@@ -246,7 +246,7 @@ A Floor backend checks tokens for you. A server that isn't one can check them it
 ```ts
 import { verifyToken } from '@usefloor/floor'
 
-const claims = await verifyToken(token, { issuer: 'https://app.usefloor.dev', project: 'sac' })
+const claims = await verifyToken(token, { issuer: 'https://app.usefloor.dev', project: 'oak' })
 // claims.sub, claims.roles, claims.org, claims.email, claims.email_verified, claims.token_use
 ```
 

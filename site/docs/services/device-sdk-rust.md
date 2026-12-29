@@ -247,6 +247,6 @@ They default to a Floor on your machine (`FLOOR_URL`, `http://127.0.0.1:8080`).
 The end-to-end tests run against a Floor with an operator token. They claim, get a token, publish, take commands and settings, and for a gateway approve and revoke its devices:
 
 ```bash
-FLOOR_E2E_TOKEN=flp_... FLOOR_E2E_PROJECT=sac \
+FLOOR_E2E_TOKEN=flp_... FLOOR_E2E_PROJECT=oak \
   cargo test -p usefloor-device --test e2e -- --ignored --test-threads 1
 ```

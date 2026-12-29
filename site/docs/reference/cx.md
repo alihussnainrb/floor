@@ -136,7 +136,7 @@ See [Limits](/docs/build/realtime-and-permissions#limits-only-their-own-records)
 pub fn project(&self) -> &str
 ```
 
-The project's slug: `sac`, or `sac-staging` in an environment.
+The project's slug: `oak`, or `oak-staging` in an environment.
 
 ## The database
 
@@ -302,7 +302,7 @@ device's claim (`hardware_id`, `public_key` JWK, `claim_code`, …) and its toke
 
 - **The project is always the backend's own**, whatever the device sent.
 - **`audience`** is the URL the device signs its assertion for when that's the product's
-  (`https://sac.example.com/api/devices/token`); Floor's own token URL is always accepted.
+  (`https://oak.example.com/api/devices/token`); Floor's own token URL is always accepted.
 - **Tokens only for the project's devices:** an assertion from another project's device is
   refused.
 - **Refusals are typed:** `Err(Error::Device(DeviceRefusal::Pending))` (waiting for an

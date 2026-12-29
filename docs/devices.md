@@ -28,7 +28,7 @@ root-only file on Linux). Generate it again only on factory reset.
 The device also needs:
 - its **hardware ID**: 1-64 chars of letters, digits, `.`, `_`, `-` (e.g. `SL-GW-0142`);
   it becomes part of its MQTT topics;
-- its **project** slug (`sac`, `stc`, `sl`, …), usually baked into the firmware;
+- its **project** slug (`oak`, `stc`, `sl`, …), usually baked into the firmware;
 - a way to prove it's the project's: a **certificate** from the project's factory CA, or a
   **claim code** printed on its label (or neither, and an operator decides; see
   [Provisioning](#provisioning)).
