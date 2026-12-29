@@ -73,6 +73,9 @@ enum Command {
         #[arg(long, requires = "name", conflicts_with = "forget_authenticator")]
         password_stdin: bool,
     },
+    /// Put the projects' files back from their copies in `data.backups.files`: those that blob
+    /// storage doesn't have. `floor-backups restore` runs it on a new server.
+    FilesRestore,
 }
 
 #[tokio::main]
@@ -110,6 +113,11 @@ async fn main() -> anyhow::Result<()> {
             )
             .await
         }
+        Command::FilesRestore => {
+            let cfg = Config::load(cli.config.as_deref())?;
+            telemetry::init_logging(&cfg.log);
+            restore_files(&cfg).await
+        }
         Command::Serve => {
             let cfg = Config::load(cli.config.as_deref())?;
             telemetry::init_logging(&cfg.log);
@@ -128,6 +136,77 @@ async fn main() -> anyhow::Result<()> {
             superuser(&cfg, &email, name.as_deref(), forget_authenticator).await
         }
     }
+}
+
+/// The data module, as the settings say.
+fn data_state(
+    cfg: &Config,
+    db: sqlx::PgPool,
+    secrets: SecretBox,
+) -> anyhow::Result<floor_data::DataState> {
+    floor_data::DataState::new(
+        db,
+        secrets,
+        floor_data::DataConfig {
+            postgres_url: cfg
+                .data
+                .postgres_url
+                .as_ref()
+                .unwrap_or(&cfg.database.url)
+                .expose(),
+            postgres_host: cfg.data.postgres_host.as_deref(),
+            valkey_url: cfg.data.valkey_url.as_ref().map(|u| u.expose()),
+            valkey_host: cfg.data.valkey_host.as_deref(),
+            blob: cfg
+                .data
+                .blob
+                .as_ref()
+                .map(|b| floor_data::blob::BlobConfig {
+                    endpoint: &b.endpoint,
+                    public_endpoint: b.public_endpoint.as_deref(),
+                    region: &b.region,
+                    bucket: &b.bucket,
+                    access_key_id: &b.access_key_id,
+                    secret_access_key: b.secret_access_key.expose(),
+                    path_style: b.path_style,
+                    provider: &b.provider,
+                }),
+            backup_repository: cfg.data.backups.as_ref().map(|b| b.repository.as_str()),
+            files_backup: cfg
+                .data
+                .backups
+                .as_ref()
+                .and_then(|b| b.files.as_ref())
+                .map(|f| {
+                    let to = floor_data::blob::BlobConfig {
+                        endpoint: &f.endpoint,
+                        public_endpoint: None,
+                        region: &f.region,
+                        bucket: &f.bucket,
+                        access_key_id: &f.access_key_id,
+                        secret_access_key: f.secret_access_key.expose(),
+                        path_style: f.path_style,
+                        provider: "S3",
+                    };
+                    (to, f.prefix.as_str())
+                }),
+        },
+    )
+}
+
+/// Put the projects' files back from their copies (`floor-backups restore`).
+async fn restore_files(cfg: &Config) -> anyhow::Result<()> {
+    let secrets =
+        SecretBox::from_base64(cfg.security.master_key.expose()).context("security.master_key")?;
+    let data = data_state(cfg, connect(cfg).await?, secrets)?;
+    let n = floor_data::files_backup::restore(&data, |seen| println!("{seen} files so far"))
+        .await
+        .map_err(|e| match e {
+            floor_core::Error::Internal(e) => e,
+            e => e.into(),
+        })?;
+    println!("files put back: {n}; the others were here already");
+    Ok(())
 }
 
 fn load_prices(cfg: &Config) -> anyhow::Result<billing::prices::Prices> {
@@ -211,36 +290,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         .await
         .context("creating the token signing key")?;
 
-    let data = floor_data::DataState::new(
-        db.clone(),
-        secrets.clone(),
-        floor_data::DataConfig {
-            postgres_url: cfg
-                .data
-                .postgres_url
-                .as_ref()
-                .unwrap_or(&cfg.database.url)
-                .expose(),
-            postgres_host: cfg.data.postgres_host.as_deref(),
-            valkey_url: cfg.data.valkey_url.as_ref().map(|u| u.expose()),
-            valkey_host: cfg.data.valkey_host.as_deref(),
-            blob: cfg
-                .data
-                .blob
-                .as_ref()
-                .map(|b| floor_data::blob::BlobConfig {
-                    endpoint: &b.endpoint,
-                    public_endpoint: b.public_endpoint.as_deref(),
-                    region: &b.region,
-                    bucket: &b.bucket,
-                    access_key_id: &b.access_key_id,
-                    secret_access_key: b.secret_access_key.expose(),
-                    path_style: b.path_style,
-                    provider: &b.provider,
-                }),
-            backup_repository: cfg.data.backups.as_ref().map(|b| b.repository.as_str()),
-        },
-    )?;
+    let data = data_state(&cfg, db.clone(), secrets.clone())?;
     if let (Some(store), Some(b)) = (&data.blob, &cfg.data.blob) {
         store.set_project_quota(b.project_quota_gib.saturating_mul(1024 * 1024 * 1024));
     }

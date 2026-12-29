@@ -468,6 +468,8 @@ export interface BlobStore {
   total_bytes: number | null
   total_objects: number | null
   scanned_at: string | null
+  /** Every file from before then also has a copy off the server. */
+  backed_up_at?: string | null
   prefixes: BlobPrefix[]
 }
 
@@ -588,6 +590,19 @@ export interface BackupStatus {
   last_run: BackupRun | null
   next_run_at: string | null
   drills: RestoreDrill[]
+  /** The copy of the projects' files off the server; null when they aren't copied anywhere. */
+  files: FilesBackup | null
+}
+
+export interface FilesBackup {
+  ok: boolean
+  /** Every file from before then has a copy. */
+  complete_at: string | null
+  files: number | null
+  bytes: number | null
+  running_since: string | null
+  copied: number | null
+  error: string | null
 }
 
 export interface IngestColumn {

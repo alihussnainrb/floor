@@ -157,7 +157,8 @@ After CI passes on `main`, `.github/workflows/deploy.yml`:
   `floord.toml`) and what customers' own domains point at (`[gateway] domains_host`) to what
   `deploy.yml` says, which is where to change them. floord reads the new file
   first (`floord check`) and the old one stays when it wouldn't start with it;
-- moves the backups to S3 once the repository has the `FLOOR_BACKUPS_` secrets, and tests a restore
+- moves the backups to S3 once the repository has the `FLOOR_BACKUPS_` secrets, and tests a restore;
+  the projects' files are copied there too, every hour
   ([backups.md](backups.md#on-a-server-that-github-actions-deploys));
 - keeps the last 5 releases in `/var/lib/floor-releases`, and `current` says which commit runs.
 

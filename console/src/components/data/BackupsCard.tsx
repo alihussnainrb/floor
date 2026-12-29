@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { errorMessage } from '@/lib/api'
+import type { FilesBackup } from '@/lib/api'
 import { useBackups, useStartBackup } from '@/lib/queries'
 import { formatBytes, formatDateTime, formatWhen } from '@/lib/utils'
 
@@ -30,11 +31,11 @@ function daysSince(iso: string) {
 const STEPS: { title: string; code?: string; body?: string }[] = [
   {
     title: 'Install Floor on a new server',
-    body: 'With the same hostname. Have what sudo floor-backups recovery printed at hand, and a key to the bucket.',
+    body: 'With the same hostname. Have the recovery password at hand (or what sudo floor-backups recovery printed), and a key to the bucket.',
   },
   {
-    title: 'Restore the databases',
-    body: 'It asks for the key, the passphrase and the master key, then puts back the newest backup and every change after it. Add --time "…" to stop at an earlier point.',
+    title: 'Restore the databases and files',
+    body: 'It asks for the key and the recovery password, then puts back the newest backup, every change after it, and the projects’ files if they were copied. Add --time "…" to stop at an earlier point.',
     code: 'sudo floor-backups restore --bucket NAME --region REGION',
   },
   {
@@ -43,7 +44,7 @@ const STEPS: { title: string; code?: string; body?: string }[] = [
   },
   {
     title: 'Put back what isn’t in the backups',
-    body: 'The projects’ files and the other settings in /etc/floor. Deploy apps again.',
+    body: 'The other settings in /etc/floor, such as the email server and AI keys. Deploy apps again: their builds aren’t in the backups.',
   },
 ]
 
@@ -84,7 +85,27 @@ function RestoreDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
   )
 }
 
-/** The Postgres server's backups: newest backup, WAL shipping, restore window, last drill. */
+/** How the hourly copy of the projects' files stands. */
+function Files({ files: f }: { files: FilesBackup | null }) {
+  if (!f) return <span className="text-warning">Not copied: they are only where Floor keeps them</span>
+  const size = f.files !== null && f.bytes !== null ? ` · ${f.files.toLocaleString()} files, ${formatBytes(f.bytes)}` : ''
+  if (!f.complete_at && !f.error) {
+    return (
+      <span className="font-medium text-accent-foreground">
+        {f.running_since ? `First copy running since ${formatWhen(f.running_since)}` : 'First copy starts in a few minutes'}
+        {f.copied ? ` · ${f.copied.toLocaleString()} copied` : ''}
+      </span>
+    )
+  }
+  return (
+    <>
+      {f.complete_at ? `Copied off the server · last ${formatWhen(f.complete_at)}${size}` : 'No complete copy yet'}
+      {f.error ? <span className="block text-destructive">{f.error}</span> : null}
+    </>
+  )
+}
+
+/** The server's backups: newest backup, WAL shipping, restore window, last drill. */
 export function BackupsCard() {
   const status = useBackups()
   const start = useStartBackup()
@@ -161,6 +182,9 @@ export function BackupsCard() {
               )}
             </Row>
             <Row label="Stored in">{s.repository}</Row>
+            <Row label="Projects’ files">
+              <Files files={s.files} />
+            </Row>
             <Row label="Last restore drill">
               {drill ? (
                 <>

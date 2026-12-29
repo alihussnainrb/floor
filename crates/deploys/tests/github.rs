@@ -247,6 +247,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
                 provider: "test",
             }),
             backup_repository: None,
+            files_backup: None,
         },
     )
     .unwrap();
@@ -619,6 +620,7 @@ fn operator_routes(db: &PgPool, github: Option<GithubApp>) -> Router {
             valkey_host: None,
             blob: None,
             backup_repository: None,
+            files_backup: None,
         },
     )
     .unwrap();

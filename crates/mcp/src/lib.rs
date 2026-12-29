@@ -1067,7 +1067,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "Floor's own backups: where they are kept and whether that is off the server, the newest ones, how far back a restore can go, whether the change log (WAL) arrives, and the last restore drills.",
+        description = "Floor's own backups: where they are kept and whether that is off the server, the newest ones, how far back a restore can go, whether the change log (WAL) arrives, the last restore drills, and whether the projects' uploaded files are copied off the server too.",
         annotations(title = "Backups", read_only_hint = true, open_world_hint = false)
     )]
     async fn backup_status(

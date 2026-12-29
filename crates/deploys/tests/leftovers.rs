@@ -100,6 +100,7 @@ async fn a_deleted_projects_apps_and_files_go(db: PgPool) {
             valkey_host: None,
             blob: None,
             backup_repository: None,
+            files_backup: None,
         },
     )
     .unwrap();

@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# /usr/local/sbin/floor-backups: where this server's Postgres backups are kept, and proof that
-# they restore (docs/backups.md). Run as root:
+# /usr/local/sbin/floor-backups: where this server's backups are kept (Postgres, and the projects'
+# files when they are on this server), and proof that they restore (docs/backups.md). Run as root:
 #
 #   floor-backups status              where they are, and pgBackRest's list of them
 #   floor-backups s3 --bucket NAME --region REGION
 #                                     keep them in an S3 bucket from now on (asks for the key).
-#                                     Run it again to change the key
+#                                     Run it again to change the key. --no-files leaves the
+#                                     projects' files out
 #   floor-backups drill [TIME]        restore a copy beside the live server, check it, remove it
 #   floor-backups recovery            what to keep in a password manager, to restore elsewhere
 #   floor-backups restore --bucket NAME --region REGION [--time TIME]
 #                                     on a new server: put the backups' databases in place of its own
+#   floor-backups restore-files       the last part of restore: put back the files that are missing
 #   floor-backups auto --bucket NAME --region REGION
 #                                     what a deploy runs (install.sh): all of it, asking nothing and
 #                                     naming no project, and only what isn't done yet
 #
 # For another S3-compatible store, s3 and restore also take --endpoint HOST, --path-style and
-# --ca-file FILE; --path /PREFIX keeps them somewhere other than /postgres in the bucket.
+# --ca-file FILE (for the files, which floord copies, it has to be one the system trusts);
+# --path /PREFIX keeps them somewhere other than /postgres in the bucket.
 # Without a terminal, the secrets come from the environment: BACKUP_S3_KEY_ID,
 # BACKUP_S3_KEY_SECRET and, for restore, BACKUP_RECOVERY_PASSWORD (or BACKUP_PASSPHRASE and
 # FLOOR_MASTER_KEY). auto needs the first two and BACKUP_RECOVERY_PASSWORD.
@@ -29,8 +32,10 @@ main=$conf_dir/pgbackrest.conf
 secrets=$conf_dir/conf.d/secrets.conf
 floord_toml=/etc/floor/floord.toml
 floord_env=/etc/floor/floord.env
+# While it is there, the projects' files aren't all back: what is missing hasn't been deleted.
+files_pending=/etc/floor/files-restore-pending
 
-usage() { sed -n '5,22s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '5,25s/^# \{0,1\}//p' "$0"; }
 say() { printf '\n== %s\n' "$*"; }
 die() { printf 'floor-backups: %s\n' "$*" >&2; exit 1; }
 as_postgres() { (cd / && runuser -u postgres -- "$@"); }
@@ -72,12 +77,13 @@ pgbackrest() {
 one_line() { case "$1" in *[[:space:]]*) die "$2 has a space or a line break in it" ;; esac; }
 
 # --------------------------------------------------------------------------------- the settings
-bucket='' region='' endpoint='' path='' style='' ca_file='' target=''
+bucket='' region='' endpoint='' path='' style='' ca_file='' target='' no_files=''
 
 options() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --path-style) style=path; shift; continue ;;
+            --no-files) no_files=1; shift; continue ;;
             --bucket|--region|--endpoint|--path|--ca-file|--time) [ $# -ge 2 ] || die "$1 needs a value" ;;
             *) die "unknown option $1 (floor-backups help)" ;;
         esac
@@ -169,6 +175,69 @@ label() {
     chmod --reference="$floord_toml" "$floord_toml.new"
     chown --reference="$floord_toml" "$floord_toml.new"
     mv -f "$floord_toml.new" "$floord_toml"
+}
+
+# The projects' files, when they are on this server's own disk: floord copies them to the bucket
+# every hour ([data.backups.files]).
+files_here() { grep -qs '^provider = "Garage (this server)"' "$floord_toml"; }
+
+files_setting() {
+    local toml=$1 env=$2 prefix=${path#/}.files
+    [ "$path" != /postgres ] || prefix=files
+    awk '/^[ \t]*\[/ { out = ($0 ~ /^[ \t]*\[data\.backups\.files\]/) } !out' "$floord_toml" |
+        sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > "$toml"
+    sed '/^FLOORD_DATA__BACKUPS__FILES__/d' "$floord_env" > "$env"
+    [ -z "$no_files" ] && files_here || return 0
+    cat >> "$toml" <<TOML
+
+[data.backups.files]
+endpoint = "https://$endpoint"
+region = "$region"
+bucket = "$bucket"
+prefix = "$prefix"
+path_style = $([ "$style" = path ] && echo true || echo false)
+TOML
+    printf 'FLOORD_DATA__BACKUPS__FILES__ACCESS_KEY_ID=%s\nFLOORD_DATA__BACKUPS__FILES__SECRET_ACCESS_KEY=%s\n' \
+        "$BACKUP_S3_KEY_ID" "$BACKUP_S3_KEY_SECRET" >> "$env"
+}
+
+# floord's own settings: where the backups are, and where the files go. It reads them when it
+# starts; that takes a second, and devices reconnect by themselves.
+tell_floord() {
+    [ -f "$floord_toml" ] || return 0
+    local kept; kept=$(mktemp -d "$(dirname "$floord_toml")/.floor-backups.XXXXXX")
+    cp -p "$floord_toml" "$kept/toml"
+    cp -p "$floord_env" "$kept/env"
+    label
+    if [ -e "$files_pending" ]; then
+        echo "the projects' files aren't copied yet: first put them all back (floor-backups restore-files)"
+    else
+        files_setting "$kept/toml.new" "$kept/env.new"
+        cat "$kept/env.new" > "$floord_env"
+        cat "$kept/toml.new" > "$floord_toml"
+        [ -n "$no_files" ] || ! files_here || echo "the projects' files are copied to the bucket too, every hour"
+    fi
+    if ! cmp -s "$kept/toml" "$floord_toml" || ! cmp -s "$kept/env" "$floord_env"; then
+        if ! restart_floord; then
+            cat "$kept/env" > "$floord_env"
+            cat "$kept/toml" > "$floord_toml"
+            rm -rf "$kept"
+            restart_floord || true
+            die "floord didn't start with its new settings, so it has the ones from before: the console shows the old place, and the projects' files aren't copied"
+        fi
+    fi
+    rm -rf "$kept"
+}
+
+restart_floord() {
+    # Not running before (a server being installed): it reads them when it starts.
+    systemctl is-active --quiet floord || return 0
+    systemctl restart floord || return 1
+    for _ in $(seq 60); do
+        ! curl -fsS -m 5 -o /dev/null http://127.0.0.1:8080/readyz 2>/dev/null || return 0
+        sleep 1
+    done
+    return 1
 }
 
 has_backup() { as_postgres pgbackrest --stanza=floor --output=json info 2>/dev/null | grep -q '"label":"'; }
@@ -275,10 +344,7 @@ move_to_s3() {
             die "the backup failed. The change log goes to the bucket, and floord tries a backup again by itself: see floor-backups status"
     fi
 
-    label
-    # floord reads its settings when it starts; a second, and devices reconnect by themselves.
-    systemctl try-restart floord || echo "couldn't restart floord: the console shows the old place until it restarts"
-
+    tell_floord
     say "Done: backups are in $bucket"
 }
 
@@ -295,6 +361,7 @@ cmd_auto() {
         [ "$BACKUP_S3_KEY_ID" = "$(setting repo1-s3-key)" ] &&
         [ "$BACKUP_S3_KEY_SECRET" = "$(setting repo1-s3-key-secret)" ] && has_backup; then
         echo "Postgres is backed up to S3 already: $bucket"
+        tell_floord
     else
         move_to_s3
         rm -rf "$work"
@@ -302,6 +369,13 @@ cmd_auto() {
 
     work=$(mktemp -d /var/tmp/floor-backups.XXXXXX)
     save_recovery
+    # Not why it failed: that can name a file.
+    if files_here; then
+        sql "SELECT coalesce('every one of the projects'' files from before ' || date_trunc('second', complete_at) || ' is there too',
+                'the first copy of the projects'' files isn''t complete')
+            || CASE WHEN error IS NULL THEN '' ELSE '; the last try failed, and the admin panel says why, under Backups' END
+            FROM (SELECT 1) one LEFT JOIN data.files_backup ON true" || true
+    fi
 
     # A restore from this bucket that worked, once. After that it's up to people, every quarter.
     local status=0
@@ -322,6 +396,12 @@ cmd_status() {
     else
         echo "Backups are ON THIS SERVER, in $(setting repo1-path): losing its disk loses them too."
         echo "Move them: sudo floor-backups s3 --bucket NAME --region REGION"
+    fi
+    if grep -qs '^\[data\.backups\.files\]' "$floord_toml"; then
+        sql "SELECT 'The projects'' files are copied there every hour: ' || coalesce(files || ' files, last at ' || date_trunc('second', complete_at), 'the first copy isn''t complete')
+            || coalesce('; the last try failed: ' || error, '') FROM (SELECT 1) one LEFT JOIN data.files_backup ON true" || true
+    elif files_here; then
+        echo "The projects' files are on THIS server only."
     fi
     as_postgres pgbackrest --stanza=floor info
 }
@@ -502,6 +582,8 @@ cmd_restore() {
         --stanza=floor --output=json info | grep -q '"label":"' ||
         die "no backups there with this passphrase and path; nothing was changed"
 
+    # From here on, a file that is missing here isn't one that was deleted.
+    ! files_here || touch "$files_pending"
     local unit; unit=postgresql@$(basename "$(dirname "$live")")-$(basename "$live")
     systemctl stop floord "$unit"
     use "$work/new"
@@ -523,11 +605,41 @@ cmd_restore() {
 ALTER ROLE floor PASSWORD '$pass';
 SQL
     sed -i "s|^FLOORD_SECURITY__MASTER_KEY=.*|FLOORD_SECURITY__MASTER_KEY=$FLOOR_MASTER_KEY|" "$floord_env"
+    # Not where the files are copied to: they come back first.
     label
     systemctl start floord
     pgbackrest check || echo "the change log doesn't reach the bucket: floor-backups status"
     say "Done: $(sql 'SELECT count(*) FROM core.projects') projects are back"
+    if [ -e "$files_pending" ]; then
+        restore_files || echo "Run sudo floor-backups restore-files until it says that they are all back."
+    fi
     echo "Point Floor's DNS records at this server, sign in, and check it. Then remove $aside."
+}
+
+# Put back the files that are missing here from their copies; then copying them can go on.
+restore_files() {
+    say "The projects' files"
+    # What restore drafted there is in use by now, and it holds secrets.
+    rm -rf "${work:-}"
+    work=$(mktemp -d /var/tmp/floor-backups.XXXXXX)
+    files_setting "$work/toml" "$work/env"
+    chmod 0644 "$work/toml"
+    chmod 0711 "$work"
+    systemd-run --quiet --pipe --wait --collect --service-type=exec \
+        -p User=floor -p Group=floor -p "EnvironmentFile=$work/env" \
+        /usr/local/bin/floord --config "$work/toml" files-restore || { rm -rf "$work"; return 1; }
+    rm -rf "$work"
+    rm -f "$files_pending"
+    tell_floord
+}
+
+cmd_restore_files() {
+    in_s3 || die "backups are on this server only: there is nothing to put back"
+    files_here || die "the projects' files aren't kept on this server"
+    BACKUP_S3_KEY_ID=$(setting repo1-s3-key)
+    BACKUP_S3_KEY_SECRET=$(setting repo1-s3-key-secret)
+    options "$@"
+    restore_files || die "not all of them came back; run it again"
 }
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
@@ -540,6 +652,7 @@ case "$what" in
     drill) cmd_drill "$@" ;;
     recovery) cmd_recovery ;;
     restore) cmd_restore "$@" ;;
+    restore-files) cmd_restore_files "$@" ;;
     help|-h|--help) usage ;;
     *) usage >&2; exit 2 ;;
 esac

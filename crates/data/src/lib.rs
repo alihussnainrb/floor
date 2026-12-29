@@ -15,6 +15,7 @@ pub mod capped;
 pub mod coord;
 pub mod databases;
 pub mod editor;
+pub mod files_backup;
 pub mod http;
 pub mod ingest;
 pub mod kv;
@@ -46,6 +47,8 @@ pub struct DataState {
     pub blob: Option<Arc<blob::Store>>,
     /// `None` turns backups off.
     pub backups: Option<Arc<backups::Backups>>,
+    /// `None` leaves the projects' files with the one copy blob storage has.
+    pub files_backup: Option<Arc<files_backup::Files>>,
     kv_reads: Arc<kv::Reads>,
     ingest: Arc<ingest::Ingest>,
     /// Keys per project prefix in Valkey, counted by the cache reconciler.
@@ -73,6 +76,8 @@ pub struct DataConfig<'a> {
     pub blob: Option<blob::BlobConfig<'a>>,
     /// Where pgBackRest keeps backups, as shown in the console; `None` turns backups off.
     pub backup_repository: Option<&'a str>,
+    /// The bucket the projects' files are copied to, and the folder in it.
+    pub files_backup: Option<(blob::BlobConfig<'a>, &'a str)>,
 }
 
 impl DataState {
@@ -107,6 +112,12 @@ impl DataState {
             .map(blob::Store::new)
             .transpose()
             .context("data.blob")?;
+        let files_backup = cfg
+            .files_backup
+            .as_ref()
+            .map(|(to, prefix)| files_backup::Files::new(to, prefix))
+            .transpose()
+            .context("data.backups.files")?;
         Ok(Self {
             db,
             secrets,
@@ -117,6 +128,7 @@ impl DataState {
             valkey_host,
             blob,
             backups: cfg.backup_repository.map(backups::Backups::new),
+            files_backup,
             kv_reads: Arc::default(),
             ingest: Arc::default(),
             cache_keys: Arc::default(),
@@ -145,6 +157,7 @@ impl DataState {
         kv::spawn_sweeper(self.clone());
         blob::spawn_workers(self.clone());
         backups::spawn_scheduler(self.clone());
+        files_backup::spawn_worker(self.clone());
         ingest::spawn_writer(self.clone());
     }
 }

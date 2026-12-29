@@ -140,6 +140,7 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
                 provider: "test",
             }),
             backup_repository: None,
+            files_backup: None,
         },
     )
     .unwrap();
