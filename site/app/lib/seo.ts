@@ -6,7 +6,7 @@ export const siteUrl = 'https://usefloor.dev';
 export const siteName = 'Floor';
 export const tagline = 'One backend. Every layer.';
 export const siteDescription =
-  'Build apps, AI features and connected products with an open-source Rust backend. Floor brings Postgres, auth, realtime and deployments together in one project.';
+  'The IoT platform for AI agents. Connect devices, see their live data, update a whole fleet safely, and run the backend and database behind it in one place.';
 
 // public/og.png, made by scripts/brand-images.mjs.
 export const shareImage = {

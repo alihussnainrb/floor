@@ -5,7 +5,7 @@ import { Provider } from '@/components/provider';
 import { pageMeta, siteName, siteUrl } from '@/lib/seo';
 import './global.css';
 
-const description = "Build and deploy a Rust backend with Postgres, auth, realtime, and AI.";
+const description = 'Guides and reference for Floor, the IoT platform for AI agents: connect devices, see their live data, update a fleet safely, and run the backend behind it.';
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
