@@ -133,6 +133,8 @@ jobs:
   pages:
     needs: deploy
     runs-on: ubuntu-latest
+    # Where the secrets are.
+    environment: production
     env:
       REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
