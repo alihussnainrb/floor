@@ -13,6 +13,7 @@ import { FloorCallError, HttpError, badRequest } from './errors.js'
 import { TokenVerifier } from './jwt.js'
 import { isLimited, limitFor, type Limit, type Permissions } from './limit.js'
 import { DEFAULT_BODY, DEFAULT_TIMEOUT, parseDuration, parseSize } from './limits.js'
+import { during } from './lines.js'
 import { SignatureError, verifyEvent } from './signature.js'
 
 export const PROTOCOL = 1
@@ -212,7 +213,7 @@ export class FloorApp {
   /** The handler Bun.serve (or a test) calls. */
   fetch = (req: Request): Response | Promise<Response> => {
     const path = new URL(req.url).pathname
-    return path.startsWith('/_floor/') ? this.own.fetch(req) : this.hono.fetch(req)
+    return during(req, () => (path.startsWith('/_floor/') ? this.own.fetch(req) : this.hono.fetch(req)))
   }
 
   /** The largest body any route takes, and at least what an event may carry. */

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use floor_core::{Error, Result, meter};
 use floor_data::capped;
 use floor_engine::EngineState;
+use floor_engine::functions::calls::{CallDetail, Calls, Filter, Page};
 use floor_engine::functions::manifest::{Access, Manifest, Runtime};
 use floor_engine::functions::{FunctionsStatus, Version};
 use floor_engine::services::BoxFut;
@@ -30,6 +31,7 @@ use serde_json::{Value, json};
 use sqlx::migrate::{Migrate as _, MigrateError, MigrationType, Migrator};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions as _, Connection as _, PgConnection};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::apps::{inside, read};
@@ -92,6 +94,8 @@ impl DeploysState {
     ) -> anyhow::Result<Self> {
         let config = pool_config(config).map_err(anyhow::Error::msg)?;
         let files = Arc::new(Files(self.clone()));
+        let calls = Calls::new(self.db.clone(), &self.identity.issuer);
+        engine.functions().set_calls(calls);
         let pool = Pool::new(config, engine.clone(), files).await?;
         engine.functions().set_instances(Arc::new(pool.clone()));
         let p = pool.clone();
@@ -143,6 +147,9 @@ impl DeploysState {
     pub async fn stop_functions(&self) {
         if let Some(f) = &self.functions {
             f.pool.stop_all().await;
+            if let Some(c) = f.engine.functions().calls() {
+                c.finish().await;
+            }
         }
     }
 }
@@ -678,7 +685,7 @@ async fn release(s: &DeploysState, v: &Version) -> Result<Release> {
         dir,
         env,
         database_url,
-        cpu: settings["cpu"].as_f64().unwrap_or(1.0),
+        cpu: cpu(&settings),
         outbound: apps::outbound_hosts(&settings),
     })
 }
@@ -731,6 +738,9 @@ async fn active(s: &DeploysState) -> Result<Vec<Active>> {
 pub struct Status {
     /// The version that's live; nothing below without one.
     pub live: Option<Live>,
+    /// Set while the team's plan holds calls back: `stopped` (none runs) or `slowed` (a few a
+    /// second do).
+    pub held_back: Option<&'static str>,
     /// How its event handlers do.
     pub events: Option<FunctionsStatus>,
     /// Instances now; none when there's nothing to do.
@@ -786,10 +796,22 @@ async fn usage(s: &DeploysState, project: &str) -> Result<Vec<DayUsage>> {
 #[derive(Debug, Serialize)]
 pub struct Live {
     pub deployment: String,
+    /// The target it's a version of.
+    pub target: String,
+    pub commit_sha: String,
+    /// Since when it serves.
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    /// Where its requests come from, with the path they start with; none without an address.
+    pub url: Option<String>,
     /// `bun` or `native`.
     pub runtime: &'static str,
     pub routes: Vec<RouteStatus>,
     pub memory_mb: u32,
+    /// Cores an instance may use.
+    pub cpu: f64,
+    /// The hosts it may reach; none said means any.
+    pub outbound: Option<Vec<String>>,
     /// Events worked on at once.
     pub concurrency: usize,
     /// How long an instance stays with nothing to do.
@@ -806,11 +828,13 @@ pub struct RouteStatus {
     pub timeout_secs: u64,
 }
 
-pub async fn status(s: &DeploysState, project: &str) -> Result<Status> {
+/// A project's functions. `lines` for what they printed lately too.
+pub async fn status(s: &DeploysState, project: &str, lines: bool) -> Result<Status> {
     floor_core::projects::id_for_slug(&s.db, project).await?;
     let Some(f) = &s.functions else {
         return Ok(Status {
             live: None,
+            held_back: None,
             events: None,
             instances: Vec::new(),
             usage: Vec::new(),
@@ -818,19 +842,55 @@ pub async fn status(s: &DeploysState, project: &str) -> Result<Status> {
         });
     };
     let functions = f.engine.functions();
+    let live = match functions.live(project) {
+        Some(v) => live(s, &v).await?,
+        None => None,
+    };
     Ok(Status {
-        live: functions.live(project).map(|v| live(&v)),
+        live,
+        held_back: if meter::stopped(project, meter::FUNCTION_CALLS) {
+            Some("stopped")
+        } else if meter::slowed(project) {
+            Some("slowed")
+        } else {
+            None
+        },
         events: functions.status(project),
         instances: f.pool.status(project),
         usage: usage(s, project).await?,
-        lines: f.pool.logs(project),
+        lines: if lines {
+            f.pool.logs(project)
+        } else {
+            Vec::new()
+        },
     })
 }
 
-fn live(v: &Version) -> Live {
+/// What the live version is, as deployed. None in the moment after it's gone.
+async fn live(s: &DeploysState, v: &Version) -> Result<Option<Live>> {
     let m = &v.manifest;
-    Live {
+    let id = Uuid::try_parse(&v.deployment).map_err(internal)?;
+    let row: Option<(String, String, Value, Option<String>, OffsetDateTime)> = sqlx::query_as(
+        "SELECT t.name, d.commit_sha, coalesce(d.settings, t.settings),
+                nullif(coalesce(d.hostname, t.hostname), ''),
+                coalesce(a.since, d.ready_at, d.created_at)
+           FROM deploys.deployments d
+           JOIN deploys.targets t ON t.id = d.target_id
+           LEFT JOIN deploys.active a ON a.deployment_id = d.id AND a.environment = 'production'
+          WHERE d.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&s.db)
+    .await?;
+    let Some((target, commit_sha, settings, address, since)) = row else {
+        return Ok(None);
+    };
+    Ok(Some(Live {
         deployment: v.deployment.clone(),
+        target,
+        commit_sha,
+        since,
+        url: address.map(|a| format!("{}://{a}", s.config.scheme)),
         runtime: match m.runtime {
             Runtime::Bun => "bun",
             Runtime::Native => "native",
@@ -853,9 +913,77 @@ fn live(v: &Version) -> Live {
             })
             .collect(),
         memory_mb: m.limits.memory_mb,
+        cpu: cpu(&settings),
+        outbound: apps::outbound_hosts(&settings),
         concurrency: m.limits.concurrency,
         idle_secs: m.limits.idle.as_secs(),
+    }))
+}
+
+/// Cores floor.toml gives each instance.
+fn cpu(settings: &Value) -> f64 {
+    settings["cpu"].as_f64().unwrap_or(1.0)
+}
+
+// --- calls -----------------------------------------------------------------------------------
+
+/// One call, and the version that ran it.
+#[derive(Debug, Serialize)]
+pub struct CallStatus {
+    #[serde(flatten)]
+    pub call: CallDetail,
+    /// The commit its version was made from; none for a `floor dev`'s.
+    pub commit_sha: Option<String>,
+}
+
+const CALL_GONE: &str = "call (Floor keeps each for 24 hours)";
+
+/// The project's calls of the last day, newest first.
+pub async fn calls(s: &DeploysState, project: &str, f: &Filter) -> Result<Page> {
+    const KINDS: [&str; 6] = ["request", "mqtt", "device", "event", "job", "cron"];
+    const RESULTS: [&str; 7] = [
+        "running", "ok", "rejected", "failed", "retried", "dropped", "left",
+    ];
+    let one_of = |what: &str, given: &Option<String>, all: &[&str]| match given {
+        Some(g) if !all.contains(&g.as_str()) => Err(Error::invalid(format!(
+            "{what} is one of {}, not {g}",
+            all.join(", ")
+        ))),
+        _ => Ok(()),
+    };
+    one_of("kind", &f.kind, &KINDS)?;
+    one_of("result", &f.result, &RESULTS)?;
+    let id = floor_core::projects::id_for_slug(&s.db, project).await?;
+    let kept = s.functions.as_ref().and_then(|x| {
+        let calls = x.engine.functions().calls();
+        calls.cloned()
+    });
+    match kept {
+        Some(c) => Ok(c.list(project, id, f).await?),
+        None => Ok(Page {
+            calls: Vec::new(),
+            next: None,
+            left_out: 0,
+        }),
     }
+}
+
+pub async fn call(s: &DeploysState, project: &str, id: Uuid) -> Result<CallStatus> {
+    let project_id = floor_core::projects::id_for_slug(&s.db, project).await?;
+    let gone = || Error::not_found(CALL_GONE);
+    let calls = s.functions.as_ref().map(|f| f.engine.functions().calls());
+    let calls = calls.flatten().ok_or_else(gone)?;
+    let call = calls.one(project, project_id, id).await?.ok_or_else(gone)?;
+    let commit_sha = match Uuid::try_parse(&call.deployment) {
+        Ok(d) => {
+            sqlx::query_scalar("SELECT commit_sha FROM deploys.deployments WHERE id = $1")
+                .bind(d)
+                .fetch_optional(&s.db)
+                .await?
+        }
+        Err(_) => None,
+    };
+    Ok(CallStatus { call, commit_sha })
 }
 
 #[cfg(test)]

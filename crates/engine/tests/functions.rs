@@ -326,6 +326,9 @@ impl Instances for Pointed {
             self.held.fetch_add(1, Ordering::SeqCst);
             Ok(Instance {
                 at,
+                number: 1,
+                since: time::OffsetDateTime::now_utc(),
+                waited_with: None,
                 hold: Box::new(Held(self.held.clone())),
             })
         })
@@ -461,6 +464,8 @@ impl World {
             json: payload.to_string(),
             attempt: 1,
             last: false,
+            tries: 5,
+            due: None,
         });
         id
     }

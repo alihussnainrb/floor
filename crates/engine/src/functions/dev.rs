@@ -88,8 +88,8 @@ impl Dev {
         self.waiting.lock().expect("dev lock").remove(&id);
         match answered {
             Ok(Ok(a)) => a,
-            Ok(Err(_)) => Answer::Failed("floor dev stopped before an answer".into()),
-            Err(_) => Answer::Failed(format!("no answer within {within:.0?}")),
+            Ok(Err(_)) => Answer::Failed(None, "floor dev stopped before an answer".into()),
+            Err(_) => Answer::Failed(None, format!("no answer within {within:.0?}")),
         }
     }
 

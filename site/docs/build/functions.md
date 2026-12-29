@@ -150,11 +150,37 @@ Deploying from GitHub works as for [a backend](/docs/ship/deploy#4-deploy-from-g
 
 ## 5. See how they do
 
-Ask your AI tool, once it's [connected over MCP](/docs/build/mcp): "How do the functions of `shop` do, and why did the last events fail?" Its `get_functions` tool reads the live version, each handler's counts, the latest failures, the instances running and what the functions printed.
+In the console, **Code › Functions** has every call of the last 24 hours, today's totals, the instances that run now, each handler's counts and what `floor.toml` says.
+
+Or ask your AI tool, once it's [connected over MCP](/docs/build/mcp): "How do the functions of `shop` do, and why did the last events fail?" Its `get_functions` tool reads the live version, each handler's counts, the latest failures, the instances running and what the functions printed. `list_function_calls` and `get_function_call` read the calls.
 
 It also has what they used on each of the last 7 days: calls, starts, processor time (`cpu_ms`) and memory (`memory_mb_s`: 256 MB in use for a minute is 15,360). Processor time counts only while the code works, not while it waits for the database or an answer. Starting an instance and its sandbox count too.
 
 The same is at `GET /v1/projects/shop/functions` in Floor's API. What functions print isn't in `floor logs` or the console's Logs page yet.
+
+### Every call, one by one
+
+A request, a message, a device event, a job and a schedule's run are each a call, and a call shows as soon as it starts. The list has when it came, what it was, how it ended, how long it took and whether it waited for a cold start. Search it by path, handler, device or id, or show only what failed.
+
+A call's own page has:
+
+- **Where the time went:** the wait in the queue, the wait for an instance to start, and your code.
+- **Every try** of an event or a job, with what each answered. A job that was dropped has a button to put it back in its queue.
+- **What it printed.**
+- **What an event's handler got:** the first 1 KB, or 8 KB when it failed.
+- **Who made a request:** the user, service or device whose token it came with, and the browser or program.
+
+Floor doesn't keep what a request carries or is answered with, its query, its token or the caller's address.
+
+| | |
+|---|---|
+| Kept for | 24 hours, whatever the version |
+| Lines | the last 100 of each call, up to 8 KB together |
+| When there are very many calls | those that went well are left out first, beyond about 1.5 KB of records a second for each project. The list says how many. |
+
+**Which call a line is from.** Floor knows it for everything `console` prints in TypeScript and everything `tracing` logs in Rust while your code works on the call, also after an `await`. That needs a version of the framework that isn't released yet: newer than 0.1.0 of `@usefloor/functions`, or newer than 0.7.1 of the crate. With older versions, and for what's printed another way (`process.stdout`, `println!`), a line goes to a call only when the instance worked on no other one at that moment. The rest is still in what the functions printed lately.
+
+In the API it's `GET /v1/projects/shop/functions/calls` and `…/functions/calls/{id}`.
 
 ## How events are delivered
 

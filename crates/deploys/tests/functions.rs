@@ -60,6 +60,18 @@ async fn stand_in() {
             get(|| async { tokio::time::sleep(Duration::from_secs(30)).await }),
         )
         .route(
+            "/api/say/{word}",
+            get(
+                |headers: axum::http::HeaderMap,
+                 axum::extract::Path(word): axum::extract::Path<String>| async move {
+                    println!("{word}");
+                    let call = headers["x-floor-call"].to_str().unwrap();
+                    println!("\x1e{call} error\x1e{word}, marked");
+                    StatusCode::IM_A_TEAPOT
+                },
+            ),
+        )
+        .route(
             "/api/env/{name}",
             get(
                 |axum::extract::Path(n): axum::extract::Path<String>| async move {
@@ -752,6 +764,113 @@ async fn an_app_becomes_functions_and_goes_back(db: PgPool) {
     assert!(f.engine.functions().live(&w.project).is_none());
     assert_ne!(slow.await.unwrap().unwrap().status(), 200);
     assert_eq!(f.get("/api/version").await.0, 404);
+    f.end().await;
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn every_call_is_kept_with_who_and_what_it_printed(db: PgPool) {
+    let w = World::new(db).await;
+    let f = w.floord().await;
+    w.create_database(&w.project).await;
+    f.ship(&w, &functions("v1")).await.unwrap();
+    f.plate(&w, "LEA-1", "v1").await;
+
+    let secrets = SecretBox::from_base64(KEY).unwrap();
+    let key = floor_identity::keys::active(&w.db, &secrets).await.unwrap();
+    let token = |project: &str| {
+        let exp = time::OffsetDateTime::now_utc().unix_timestamp() + 60;
+        let claims = json!({
+            "iss": ISSUER, "sub": "device:x", "exp": exp, "project": project,
+            "token_use": "device", "hardware_id": "gw-1",
+        });
+        floor_identity::keys::sign(&key, &claims).unwrap()
+    };
+    let say = async |word: &str, token: String| {
+        let url = f.url(&format!("/api/say/{word}?key=s3cret"));
+        let r = f.client().get(url).header("user-agent", "gw/2");
+        r.bearer_auth(token).send().await.unwrap().status()
+    };
+    // (A line that doesn't say whose it is could be the event's, for a moment after it.)
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(say("hello", token(&w.project)).await, 418);
+    // Another project's token isn't somebody here.
+    assert_eq!(say("psst", token("other")).await, 418);
+
+    let calls = format!("/projects/{}/functions/calls", w.project);
+    let look = async |q: &str| {
+        f.api(Method::GET, &format!("{calls}{q}"), Body::empty())
+            .await
+            .1
+    };
+    let (hello, psst) = ("?kind=request&q=say/hello", "?result=rejected&q=psst");
+    // While they're in memory, and once they're written.
+    for _ in 0..2 {
+        let page = look(hello).await;
+        let (c, id) = (&page["calls"][0], page["calls"][0]["id"].as_str().unwrap());
+        assert_eq!(page["calls"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(
+            (&c["what"], &c["method"], &c["status"], &c["result"]),
+            (
+                &json!("/api/say/hello"),
+                &json!("GET"),
+                &json!(418),
+                &json!("rejected")
+            )
+        );
+        let one = look(&format!("/{id}")).await;
+        assert_eq!(one["caller"]["kind"], "device", "{one}");
+        assert_eq!(
+            (&one["caller"]["id"], &one["agent"]),
+            (&json!("gw-1"), &json!("gw/2"))
+        );
+        let lines = one["lines"].as_array().unwrap();
+        let texts: Vec<_> = lines.iter().map(|l| l["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["hello", "hello, marked"]);
+        assert_eq!(
+            (&lines[0]["level"], &lines[1]["level"]),
+            (&Value::Null, &json!("error"))
+        );
+        assert!(!one.to_string().contains("s3cret"));
+
+        let id = look(psst).await["calls"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(look(&format!("/{id}")).await["caller"], Value::Null);
+
+        // The event before them, with what the handler got.
+        let page = look("?kind=mqtt").await;
+        let (c, id) = (&page["calls"][0], page["calls"][0]["id"].as_str().unwrap());
+        assert_eq!((&c["about"], &c["result"]), (&json!("gw-1"), &json!("ok")));
+        let one = look(&format!("/{id}")).await;
+        assert!(one["body"].as_str().unwrap().contains("LEA-1"), "{one}");
+        assert!(one["instance_since"].is_string() && one["ran_ms"].as_i64() > Some(0));
+        f.engine.functions().calls().unwrap().finish().await;
+    }
+    // The project's own lines say whose they are, without the mark.
+    let (_, s) = f
+        .api(
+            Method::GET,
+            &format!("/projects/{}/functions", w.project),
+            Body::empty(),
+        )
+        .await;
+    let lines = s["lines"].as_array().unwrap();
+    let marked = lines.iter().find(|l| l["text"] == "hello, marked").unwrap();
+    assert!(marked["call"].is_string() && marked["level"] == "error");
+    assert_eq!(
+        (&s["live"]["target"], &s["held_back"]),
+        (&json!("api"), &Value::Null)
+    );
+
+    let bad = format!("{calls}?result=bad");
+    assert_eq!(f.api(Method::GET, &bad, Body::empty()).await.0, 422);
+    let none = format!("{calls}/{}", Uuid::now_v7());
+    assert_eq!(f.api(Method::GET, &none, Body::empty()).await.0, 404);
+
+    floor_data::databases::delete(&w.data, &w.project, "test")
+        .await
+        .unwrap();
     f.end().await;
 }
 

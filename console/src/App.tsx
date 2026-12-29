@@ -17,6 +17,8 @@ import { SqlEditor } from '@/pages/data/SqlEditor'
 import { FilesTab, JobsTab, QueuesTab } from '@/pages/data/StorageTab'
 import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
 import { DeploysList } from '@/pages/deploys/DeploysList'
+import { FunctionCallPage } from '@/pages/functions/FunctionCall'
+import { FunctionsPage } from '@/pages/functions/Functions'
 import { DeviceDetail } from '@/pages/devices/DeviceDetail'
 import { Rules } from '@/pages/devices/Rules'
 import { Telemetry } from '@/pages/devices/Telemetry'
@@ -363,6 +365,8 @@ export function App() {
           <Route path="fleet/provisioning" element={<Provisioning />} />
           <Route path="code/deploys" element={<DeploysList />} />
           <Route path="code/deploys/:id" element={<DeploymentDetail />} />
+          <Route path="code/functions" element={<FunctionsPage />} />
+          <Route path="code/functions/:id" element={<FunctionCallPage />} />
           <Route
             path="data"
             element={<DatabasesTab />}

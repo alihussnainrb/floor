@@ -138,6 +138,8 @@ keeps the files of the last 3 that were ready.
 
 `GET /v1/projects/{slug}/functions` says what's live, how its handlers do, which instances run and
 what they printed lately (the last 1,000 lines or 256 KB; at most 10,000 lines per 30 s are taken).
+`?lines=false` leaves those out. The console's Code › Functions page reads it, and
+[every call](#every-call).
 
 ## The sandbox
 
@@ -174,18 +176,19 @@ fails isn't counted.
 ## Requests from callers
 
 The gateway forwards `https://<project>.usefloor.dev/<path>` as it came, with `x-request-id`
-(the request's id, also in Floor's logs). Headers starting with `x-floor-` are taken off: they
-are for what Floor itself may tell an instance one day, so a caller can't set one.
+(the request's id, also in Floor's logs). Headers starting with `x-floor-` are taken off, so a
+caller can't set one: they're what Floor itself tells an instance, such as
+[`x-floor-call`](#printed-lines).
 
 Floor answers for the function when it can't take the request, with `retry-after` where trying
 again helps:
 
 | Answer | Code | When |
 |---|---|---|
-| 429 | `too_many` | the project's calls are being slowed: over its plan's rate |
+| 429 | `too_many` | the project's calls are being slowed: its team is past its spend limit |
 | 503 | `busy` | 256 of the project's requests are being worked on already |
 | 503 | `unavailable` | the instance doesn't start, or there's no memory for one; the reason is in the project's log |
-| 503 | `paused` | the project's function calls are stopped (its spend limit) |
+| 503 | `paused` | the project's function calls are stopped (Free's cap, or a payment that keeps failing) |
 
 A route has the `timeout_ms` in the manifest to start its answer. The framework answers 504 itself
 when it's up, and Floor ends the request 5 s later than that.
@@ -293,6 +296,69 @@ Metrics: `floor_functions_events_total{project, type, outcome}` with `outcome` =
 
 Delivery is at least once: a handler must tolerate seeing an event twice. Use
 `floor-event-id` (for example a unique key in the database, or KV compare-and-set).
+
+## Every call
+
+Floor keeps a record of each call for 24 hours (`crates/engine/src/functions/calls.rs`): a request,
+or one try of an event. `GET /v1/projects/{slug}/functions/calls` lists them, newest first, and
+`…/calls/{id}` has all there is about one.
+
+| Query | |
+|---|---|
+| `limit` | 1 to 200, 50 without it |
+| `before` | a call's id: the page after it. The answer's `next` is the one to pass |
+| `kind` | `request`, `mqtt`, `device`, `event`, `job` or `cron` |
+| `result` | `running`, `ok`, `rejected` (4xx), `dropped`, `left`, or `failed`: 5xx and no answer, tried again and dropped too |
+| `cold` | `true`: only those that waited for an instance to start |
+| `q` | part of a path, of a handler's name or of what an event was about, or an id as the console shows it (`job_80c4f0`) |
+
+- **When it's there:** from the moment Floor begins with it. What runs, and what ended in the last
+  second, is in floord's memory; the rest is in Postgres.
+- **Times:** `queue_ms` is what an event waited after its order allowed it to go (a job: after it
+  was due), `start_ms` the wait for an instance to start (none when one ran), `ran_ms` the function's
+  own time. A request ends with the last byte of its answer.
+- **`left`:** the caller went before the answer, or floord stopped in the middle.
+- **Who called** is what the request's token says, once its signature is checked. Only a user's,
+  service's or device's id is written.
+- **Never kept:** a request's query, body, headers (but the first of its `User-Agent`), address,
+  token, or what it was answered with. An event's first 1 KB is kept, 8 KB when it failed.
+
+### What it costs
+
+Records go to `functions.calls`, up to 500 at once and once a second. The table has a partition for
+every 3 hours, and a day old one is dropped whole, so nothing is deleted row by row. It's
+`UNLOGGED`: calls aren't in the WAL or in backups, and after a crash of Postgres the table is empty.
+
+Measured on 2026-12-26: a request takes about 370 bytes with its indexes, an event 0.5 to 1.5 KB with
+its body and lines. So 50,000 calls a day are 20 to 60 MB of disk. floord's own memory went from 28 to
+41 MB under 3,000 requests a second (their connections included) and no further; at 50,000 calls a day
+only a few records wait at any time. A page of the list takes 10 to 60 ms among 46,000 calls.
+
+Every project has a share, so that one can't push out the others': 24 MB at once, filled up at 1.5 KB
+a second (about 130 MB a day). Beyond it, calls that went well aren't written, and `left_out` counts
+them; the last 6 MB are for calls that didn't. In memory at most 8 MB wait to be written, 3 MB for
+one project. When all calls together pass 2 GB, the oldest partitions go early. Running calls are
+only in memory: a floord that's killed loses them.
+
+### Printed lines
+
+Floor sends each call's id to the instance as `x-floor-call`, with requests and events alike. A line
+says which call it's from by starting with
+
+```
+\x1e<x-floor-call> <level>\x1e
+```
+
+where `\x1e` is the record separator (one byte, 0x1E) and `<level>` is `debug`, `info`, `warn` or
+`error`. Floor takes that off and keeps the line with the call: the last 100 or 8 KB of each, a line
+cut at 2 KB. The TypeScript framework does it for `console` (`sdk-functions/src/lines.ts`), the Rust
+one for `tracing` and panics (`crates/floor/src/logs.rs`), also after a wait and in the tasks a
+handler starts through the framework.
+
+A line that doesn't say is the call's that the instance worked on, when it was only one (or ended
+less than 50 ms before). So a line from an app without either framework, from `println!`, or from
+`@usefloor/functions` 0.1.0 and `usefloor` 0.7.1, which don't mark theirs, is known only while calls
+come one at a time.
 
 ## The bindings
 

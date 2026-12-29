@@ -28,6 +28,7 @@ mod usage;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -121,7 +122,8 @@ type Started = Result<Arc<Running>, String>;
 type Start = Shared<std::pin::Pin<Box<dyn Future<Output = Started> + Send>>>;
 
 enum Slot {
-    Starting(Start, OffsetDateTime, u32),
+    /// Its start, since when, the memory it may have, and how many wait for it.
+    Starting(Start, OffsetDateTime, u32, Arc<AtomicU32>),
     Up(Arc<Running>),
 }
 
@@ -225,7 +227,8 @@ impl Pool {
         if let Some(l) = all.get(project) {
             return l.clone();
         }
-        let l = Arc::new(Log::new(project));
+        let calls = self.inner.engine.functions().calls().cloned();
+        let l = Arc::new(Log::new(project, calls));
         all.insert(project.to_owned(), l.clone());
         l
     }
@@ -233,7 +236,7 @@ impl Pool {
     /// The version's instance, started when there's none.
     pub async fn get(&self, v: &Arc<Version>) -> Result<Instance, String> {
         loop {
-            let start = {
+            let (start, waiting) = {
                 let mut st = self.state();
                 if st.closed {
                     return Err("Floor is restarting".into());
@@ -242,15 +245,15 @@ impl Pool {
                 let start = match st.slots.get(&key) {
                     Some(Slot::Up(r)) => match r.hold() {
                         Some(hold) => {
-                            return Ok(Instance {
-                                at: r.at.clone(),
-                                hold: Box::new(hold),
-                            });
+                            return Ok(instance(r, hold, None));
                         }
                         // It's stopping: another takes its place.
                         None => None,
                     },
-                    Some(Slot::Starting(s, ..)) => Some(s.clone()),
+                    Some(Slot::Starting(s, _, _, waiting)) => {
+                        waiting.fetch_add(1, Ordering::Relaxed);
+                        Some((s.clone(), waiting.clone()))
+                    }
                     None => None,
                 };
                 match start {
@@ -265,23 +268,23 @@ impl Pool {
                         // On a task of its own, so it goes on when whoever asked gives up. It
                         // can't finish before it's in its slot: that takes this lock.
                         let s = self.begin(v.clone());
+                        let waiting = Arc::new(AtomicU32::new(1));
                         let slot = Slot::Starting(
                             s.clone(),
                             OffsetDateTime::now_utc(),
                             v.manifest.limits.memory_mb,
+                            waiting.clone(),
                         );
                         st.slots.insert(key, slot);
-                        s
+                        (s, waiting)
                     }
                 }
             };
             let r = start.await?;
             // Held before anyone else gets to stop it, or, very rarely, not: then again.
             if let Some(hold) = r.hold() {
-                return Ok(Instance {
-                    at: r.at.clone(),
-                    hold: Box::new(hold),
-                });
+                let others = waiting.load(Ordering::Relaxed).saturating_sub(1);
+                return Ok(instance(&r, hold, Some(others)));
             }
         }
     }
@@ -374,9 +377,8 @@ impl Pool {
 
         let log = self.log(&v.project);
         let since = OffsetDateTime::now_utc();
-        let id = place.number.n.to_string();
         let launch = Launch {
-            id: &id,
+            number: place.number.n,
             dir: &dir.0,
             app: &release.dir,
             bun: v.manifest.runtime == Runtime::Bun,
@@ -546,6 +548,9 @@ impl Pool {
         let none_left = self.until_gone(Why::Deleted, |p| p == project).await;
         self.state().trouble.retain(|(p, _), _| p != project);
         self.inner.logs.lock().expect("logs lock").remove(project);
+        if let Some(c) = self.inner.engine.functions().calls() {
+            c.forget(project);
+        }
         none_left
     }
 
@@ -584,7 +589,7 @@ impl Pool {
             .map(|r| r.status())
             .collect();
         all.extend(st.slots.iter().filter_map(|((p, deployment), s)| match s {
-            Slot::Starting(_, since, memory_mb) if p == project => Some(InstanceStatus {
+            Slot::Starting(_, since, memory_mb, _) if p == project => Some(InstanceStatus {
                 deployment: deployment.clone(),
                 state: "starting",
                 since: *since,
@@ -625,6 +630,16 @@ impl Pool {
 impl Instances for Pool {
     fn acquire<'a>(&'a self, version: &'a Arc<Version>) -> BoxFut<'a, Result<Instance, String>> {
         Box::pin(self.get(version))
+    }
+}
+
+fn instance(r: &Running, hold: instance::Hold, waited_with: Option<u32>) -> Instance {
+    Instance {
+        at: r.at.clone(),
+        number: r.number.n,
+        since: r.since,
+        waited_with,
+        hold: Box::new(hold),
     }
 }
 

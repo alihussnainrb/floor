@@ -25,6 +25,7 @@ function Stat({
   label,
   value,
   unit,
+  chart,
   foot,
   footTone = 'muted',
 }: {
@@ -32,6 +33,8 @@ function Stat({
   label: string
   value: React.ReactNode
   unit?: React.ReactNode
+  /** A small chart of the number, under it. */
+  chart?: React.ReactNode
   foot?: React.ReactNode
   footTone?: keyof typeof tones
 }) {
@@ -43,6 +46,7 @@ function Stat({
         <span className="truncate text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">{value}</span>
         {unit ? <span className="truncate text-[12.5px] text-faint">{unit}</span> : null}
       </span>
+      {chart}
       {foot ? <span className={cn('truncate text-[12px]', tones[footTone])}>{foot}</span> : null}
     </>
   )

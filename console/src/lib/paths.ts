@@ -71,6 +71,10 @@ export const paths = {
   rule: (slug: string, name: string) => `${p(slug)}/watch/rules/${e(name)}`,
   deploys: (slug: string) => `${p(slug)}/code/deploys`,
   deploy: (slug: string, id: string) => `${p(slug)}/code/deploys/${e(id)}`,
+  functions: (slug: string) => `${p(slug)}/code/functions`,
+  /** The calls a search finds: a handler's, a device's. */
+  functionCalls: (slug: string, q: string) => `${p(slug)}/code/functions?q=${e(q)}`,
+  functionCall: (slug: string, id: string) => `${p(slug)}/code/functions/${e(id)}`,
   database: (slug: string) => `${p(slug)}/data`,
   /** The SQL editor, with a table open. */
   sqlTable: (slug: string, table: string) => `${p(slug)}/data/sql?table=${e(table)}`,

@@ -211,6 +211,59 @@ pub fn functions(mut status: Value, lines: usize, max: usize) -> String {
     out
 }
 
+/// Calls of a project's functions, a line each, then how to get the next page:
+/// `2026-12-26T14:32:06.511Z job outage.check · zone 6: dropped 500, try 5 of 5, 30012 ms (timed out) id 01a2…`.
+pub fn function_calls(page: &Value, max: usize) -> String {
+    let empty = Vec::new();
+    let calls = page["calls"].as_array().unwrap_or(&empty);
+    let mut out = String::new();
+    for c in calls {
+        let text = |name: &str| c[name].as_str().unwrap_or_default();
+        let n = |name: &str| c[name].as_i64().unwrap_or_default();
+        let mut line = format!("{} {} ", text("at"), text("kind"));
+        if let Some(method) = c["method"].as_str() {
+            let _ = write!(line, "{method} ");
+        }
+        line.push_str(text("what"));
+        if let Some(about) = c["about"].as_str() {
+            let _ = write!(line, " · {about}");
+        }
+        let _ = write!(line, ": {}", text("result"));
+        if let Some(status) = c["status"].as_i64() {
+            let _ = write!(line, " {status}");
+        }
+        if n("max_attempts") > 1 {
+            let _ = write!(line, ", try {} of {}", n("attempt"), n("max_attempts"));
+        }
+        let _ = write!(line, ", {} ms", n("took_ms"));
+        if let Some(start) = c["start_ms"].as_i64() {
+            let _ = write!(line, " of which {start} ms for a cold start");
+        }
+        if let Some(why) = c["why"].as_str() {
+            let _ = write!(line, " ({why})");
+        }
+        let _ = writeln!(line, " id {}", text("id"));
+        if out.len() + line.len() + 200 > max {
+            let _ = write!(out, "… cut here: ask for fewer with `limit`, or filter.");
+            return out;
+        }
+        out.push_str(&line);
+    }
+    if calls.is_empty() {
+        out.push_str("No calls match in the last 24 hours. Floor keeps each for that long.\n");
+    }
+    if let Some(next) = page["next"].as_str() {
+        let _ = writeln!(out, "More: before = \"{next}\".");
+    }
+    if let Some(n @ 1..) = page["left_out"].as_i64() {
+        let _ = writeln!(
+            out,
+            "{n} more calls weren't kept: the project had more than its share."
+        );
+    }
+    out
+}
+
 /// Tables, one per line: `public.orders (about 1200 rows): id bigint primary key, note text null`.
 pub fn tables(tables: Vec<SqlTable>, max: usize) -> String {
     if tables.is_empty() {
@@ -533,6 +586,37 @@ mod tests {
 
         let none = json!({ "live": null, "events": null, "instances": [], "lines": [] });
         assert!(functions(none, 100, 10_000).starts_with("No functions are live"));
+    }
+
+    #[test]
+    fn calls_are_a_line_each() {
+        let call = |more: Value| {
+            let mut c = json!({
+                "id": "01a2", "at": "2026-12-26T14:32:06.511Z", "kind": "job", "what": "outage.check",
+                "about": "zone 6", "method": null, "result": "dropped", "status": 500,
+                "why": "timed out", "attempt": 5, "max_attempts": 5, "took_ms": 30012, "start_ms": null
+            });
+            c.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            c
+        };
+        let request = json!({
+            "kind": "request", "method": "GET", "what": "/api/zones", "about": null, "result": "ok",
+            "status": 200, "why": null, "attempt": 1, "max_attempts": 1, "took_ms": 940, "start_ms": 820
+        });
+        let page =
+            json!({ "calls": [call(json!({})), call(request)], "next": "01a1", "left_out": 3 });
+        assert_eq!(
+            function_calls(&page, 10_000),
+            "2026-12-26T14:32:06.511Z job outage.check · zone 6: dropped 500, try 5 of 5, 30012 ms (timed out) id 01a2\n\
+             2026-12-26T14:32:06.511Z request GET /api/zones: ok 200, 940 ms of which 820 ms for a cold start id 01a2\n\
+             More: before = \"01a1\".\n\
+             3 more calls weren't kept: the project had more than its share.\n"
+        );
+        assert!(function_calls(&page, 320).contains("… cut here"));
+        let none = json!({ "calls": [], "next": null, "left_out": 0 });
+        assert!(function_calls(&none, 10_000).starts_with("No calls match"));
     }
 
     #[test]

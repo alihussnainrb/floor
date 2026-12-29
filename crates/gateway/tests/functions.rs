@@ -10,11 +10,11 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::http::{HeaderMap, Request, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode};
 use axum::routing::{any, get};
 use floor::api::{CreateProject, CreateRoute, RouteKind};
 use floor_core::{MIGRATOR, SecretBox};
-use floor_gateway::functions::{Functions, Open, Refused};
+use floor_gateway::functions::{Asked, Functions, Hold, Open, Refused};
 use floor_gateway::{GatewayConfig, GatewayState, routes};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -29,19 +29,57 @@ struct Stand {
     opened: AtomicUsize,
     in_use: Arc<AtomicUsize>,
     refuse: Mutex<Option<Refused>>,
+    asked: Mutex<Vec<String>>,
+    went: Arc<Mutex<Vec<String>>>,
 }
 
-struct Use(Arc<AtomicUsize>);
+impl Stand {
+    /// How the last one went.
+    fn last(&self) -> String {
+        self.went.lock().unwrap().last().cloned().unwrap()
+    }
+}
+
+struct Use {
+    in_use: Arc<AtomicUsize>,
+    went: Arc<Mutex<Vec<String>>>,
+    how: String,
+}
+
+impl Hold for Use {
+    fn answered(&mut self, status: StatusCode) {
+        self.how = status.as_u16().to_string();
+    }
+
+    fn failed(&mut self, status: StatusCode, why: &str) {
+        self.how = format!("{} {why}", status.as_u16());
+    }
+}
 
 impl Drop for Use {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.went
+            .lock()
+            .unwrap()
+            .push(std::mem::take(&mut self.how));
+        self.in_use.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 impl Functions for Stand {
-    fn open(&self, _: Uuid) -> Pin<Box<dyn Future<Output = Result<Open, Refused>> + Send + '_>> {
-        Box::pin(async {
+    fn open<'a>(
+        &'a self,
+        _: Uuid,
+        asked: Asked<'a>,
+    ) -> Pin<Box<dyn Future<Output = Result<Open, Refused>> + Send + 'a>> {
+        Box::pin(async move {
+            self.asked.lock().unwrap().push(format!(
+                "{} {} {} {}",
+                asked.method,
+                asked.path,
+                asked.token.unwrap_or("-"),
+                asked.agent.unwrap_or("-")
+            ));
             self.opened.fetch_add(1, Ordering::SeqCst);
             if let Some(r) = self.refuse.lock().unwrap().clone() {
                 return Err(r);
@@ -50,7 +88,15 @@ impl Functions for Stand {
             Ok(Open {
                 socket: self.socket.clone(),
                 within: self.within,
-                hold: Box::new(Use(self.in_use.clone())),
+                header: Some((
+                    HeaderName::from_static("x-floor-call"),
+                    HeaderValue::from_static("call-1"),
+                )),
+                hold: Box::new(Use {
+                    in_use: self.in_use.clone(),
+                    went: self.went.clone(),
+                    how: "left".into(),
+                }),
             })
         })
     }
@@ -151,6 +197,8 @@ async fn a_request_holds_the_instance_until_its_answer_is_sent(db: PgPool) {
         opened: AtomicUsize::new(0),
         in_use: Arc::default(),
         refuse: Mutex::default(),
+        asked: Mutex::default(),
+        went: Arc::default(),
     });
     gw.set_functions(stand.clone());
     let list = routes::list(&gw, None).await.unwrap();
@@ -177,7 +225,9 @@ async fn a_request_holds_the_instance_until_its_answer_is_sent(db: PgPool) {
     let r = c
         .post(url("/api/visits?lane=2"))
         .header("authorization", "Bearer x")
+        .header("user-agent", "curl/8")
         .header("x-floor-org", "somebody-elses")
+        .header("x-floor-call", "somebody-elses")
         .header("x-forwarded-for", "6.6.6.6")
         .header("connection", "upgrade")
         .header("upgrade", "websocket")
@@ -200,6 +250,10 @@ async fn a_request_holds_the_instance_until_its_answer_is_sent(db: PgPool) {
         assert_eq!(h[gone], Value::Null, "{gone}");
     }
     is(0, &stand.in_use).await;
+    // Which call it is only Floor says; and its query stays out of what's told about it.
+    assert_eq!(h["x-floor-call"], "call-1");
+    assert_eq!(stand.asked.lock().unwrap()[0], "POST /api/visits x curl/8");
+    assert_eq!(stand.last(), "200");
 
     // Floor's own side of it doesn't even start it.
     let before = stand.opened.load(Ordering::SeqCst);
@@ -223,11 +277,19 @@ async fn a_request_holds_the_instance_until_its_answer_is_sent(db: PgPool) {
     is(1, &stand.in_use).await;
     drop(r);
     is(0, &stand.in_use).await;
+    // (Leaving a stream is how one ends.)
+    assert_eq!(stand.last(), "200");
 
     // Too slow.
     let r = c.get(url("/slow")).send().await.unwrap();
     assert_eq!(r.status(), StatusCode::GATEWAY_TIMEOUT);
     is(0, &stand.in_use).await;
+    assert_eq!(stand.last(), "504 no answer within 0 s");
+    // The caller didn't wait for it.
+    let hasty = c.get(url("/slow")).timeout(Duration::from_millis(100));
+    assert!(hasty.send().await.unwrap_err().is_timeout());
+    is(0, &stand.in_use).await;
+    assert_eq!(stand.last(), "left");
 
     // Refused, with what the caller can do about it.
     *stand.refuse.lock().unwrap() = Some(Refused {
@@ -251,6 +313,11 @@ async fn a_request_holds_the_instance_until_its_answer_is_sent(db: PgPool) {
     let r = c.get(url("/")).send().await.unwrap();
     assert!(r.status().is_server_error(), "{}", r.status());
     is(0, &stand.in_use).await;
+    assert!(
+        stand.last().starts_with(r.status().as_str()),
+        "{}",
+        stand.last()
+    );
 
     stop.send(true).unwrap();
     server.await.unwrap().unwrap();

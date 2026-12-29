@@ -11,6 +11,7 @@ import { Alert } from '@/components/ui/alert'
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { UiOutcome } from '@/lib/agent'
+import { answerAsks } from '@/lib/ask'
 import { assistantWasOff, rememberAssistant } from '@/lib/assistant'
 import { FLOOR_COLOR, projectColor } from '@/lib/colors'
 import { BarTitle, usePaneCrumbValue } from '@/lib/crumb'
@@ -215,6 +216,18 @@ export function AppShell() {
     else setSheet((o) => !o)
   }, [xl, folded, setFolded])
   useShortcuts(openPalette, toggleAssistant, slug)
+  // A page's "Ask Floor why": the assistant opens and answers. While it's busy it only opens.
+  const ask = assistant.ask
+  const busy = assistant.running
+  const askable = withAssistant && !off && !missing
+  useEffect(() => {
+    if (!askable) return
+    return answerAsks((question) => {
+      if (xl) setFolded(false)
+      else setSheet(true)
+      if (!busy) ask(question)
+    })
+  }, [askable, xl, setFolded, busy, ask])
   const assistantButton = withAssistant ? { open: xl ? column : sheet, toggle: toggleAssistant } : undefined
   const phone = !useMediaQuery('(min-width: 640px)')
   // Not modal: the page behind stays live, so the assistant can work it while you watch (a phone
