@@ -1,5 +1,5 @@
 import { ArrowRight, ArrowUpRight, BookOpen, Cloud, Plus, Server } from 'lucide-react';
-import { headline } from '@/lib/seo';
+import { headline, siteDescription } from '@/lib/seo';
 import { REPO, START } from './data';
 
 import { WatchDemo } from './watch-demo';
@@ -32,10 +32,7 @@ export function Hero() {
             <br />
             <em>{headline[1]}</em>
           </h1>
-          <p>
-            Connect your devices, and your AI agent can read their data, find what’s wrong and update the
-            fleet. The backend and database are built in. Run it in our cloud or yours.
-          </p>
+          <p>{siteDescription}</p>
           <div className="f-buttons">
             <a className="f-btn f-btn-pri" href={START}>
               Start building <ArrowRight size={17} />

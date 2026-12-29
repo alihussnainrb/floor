@@ -5,10 +5,10 @@ import type { Metadata } from 'next';
 export const siteUrl = 'https://usefloor.dev';
 export const siteName = 'Floor';
 // The home page's headline, in its two lines: also the share image's (scripts/brand-images.mjs).
-export const headline = ['Tell your AI agent.', 'Your devices do it.'] as const;
+export const headline = ['Every device', 'needs a floor.'] as const;
 export const tagline = headline.join(' ');
 export const siteDescription =
-  'The IoT platform for AI agents. Connect devices, see their live data, update a whole fleet safely, and run the backend and database behind it in one place.';
+  'Floor is the open-source platform for IoT products. Connect your devices, watch them live, update them safely, and let AI tools help you run them.';
 
 // public/og.png, made by scripts/brand-images.mjs.
 export const shareImage = {
