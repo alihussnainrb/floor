@@ -86,7 +86,7 @@ export function EarlyAccess() {
           </h1>
           <p className="f-sub">
             {!accepting
-              ? 'Build your backend with Postgres, auth, realtime, and deployments in one place.'
+              ? 'Connect your devices, and run the backend and database behind them in one place.'
               : mode === 'open'
                 ? 'Tell us what you’re building and we’ll send a sign-up link to your inbox.'
                 : 'We’re inviting teams to hosted Floor in batches. Tell us about your project and we’ll email you a sign-up link when you’re approved.'}

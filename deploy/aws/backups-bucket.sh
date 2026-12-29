@@ -38,12 +38,21 @@ aws iam put-user-policy --user-name "$user" --policy-name backups --policy-docum
 read -r id secret < <(aws iam create-access-key --user-name "$user" \
     --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text)
 
-cat <<TEXT
-Made the bucket $bucket in $region, and a key for it.
+password=$(head -c 96 /dev/urandom | base64 -w0 | tr -d '/+=' | head -c 40)
 
-On the Floor server:
-  sudo floor-backups s3 --bucket $bucket --region $region
-and give it this key when it asks (AWS doesn't show the secret again):
+cat <<TEXT
+Made the bucket $bucket in $region, and a key for it. AWS doesn't show the secret again.
   Access key id:      $id
   Secret access key:  $secret
+
+A server you look after yourself: run this on it, and give it the key when it asks.
+  sudo floor-backups s3 --bucket $bucket --region $region
+
+A server that GitHub Actions deploys: add these secrets to the repository, and run Deploy.
+  FLOOR_BACKUPS_BUCKET             $bucket
+  FLOOR_BACKUPS_KEY_ID             $id
+  FLOOR_BACKUPS_KEY_SECRET         $secret
+  FLOOR_BACKUPS_RECOVERY_PASSWORD  $password
+Keep the bucket's name and the recovery password in a password manager too: without that password
+nobody can restore the backups.
 TEXT

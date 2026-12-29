@@ -6,6 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createElement as h } from 'react';
 import sharp from 'sharp';
 import { ImageResponse } from 'next/og.js';
+import { headline as words } from '../lib/seo.ts';
 
 const here = (p) => new URL(p, import.meta.url);
 const font = (file) => readFile(here(`../node_modules/geist/dist/fonts/${file}`));
@@ -36,7 +37,7 @@ const stack = await sharp(await readFile(here('../public/stack.webp')))
   .resize(610)
   .png()
   .toBuffer();
-const headline = { display: 'flex', fontSize: 84, lineHeight: 1.05, letterSpacing: '-0.065em' };
+const headline = { display: 'flex', fontSize: 62, lineHeight: 1.08, letterSpacing: '-0.065em' };
 const og = h(
   'div',
   {
@@ -70,8 +71,8 @@ const og = h(
       h('img', { src: mark, width: 42, height: 42 }),
       'floor',
     ),
-    h('div', { style: headline }, 'One backend.'),
-    h('div', { style: { ...headline, color: '#B1B6C0' } }, 'Every layer.'),
+    h('div', { style: headline }, words[0]),
+    h('div', { style: { ...headline, color: '#B1B6C0' } }, words[1]),
     h(
       'div',
       { style: { display: 'flex', marginTop: 64, color: '#ABB2C2', fontSize: 25, letterSpacing: '-0.02em' } },

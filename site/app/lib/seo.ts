@@ -4,9 +4,14 @@ import type { Metadata } from 'next';
 // share card and sitemap entry is built from it.
 export const siteUrl = 'https://usefloor.dev';
 export const siteName = 'Floor';
-export const tagline = 'One backend. Every layer.';
+// The home page's headline, in its two lines: also the share image's (scripts/brand-images.mjs).
+export const headline = ['Every device', 'needs a floor.'] as const;
+export const tagline = headline.join(' ');
+// What Floor is, in plain words: the home page's title in search results and shared links, where the
+// headline alone wouldn't say it.
+export const siteKind = 'The open-source IoT platform';
 export const siteDescription =
-  'Build apps, AI features and connected products with an open-source Rust backend. Floor brings Postgres, auth, realtime and deployments together in one project.';
+  'Connect your devices, watch them live, roll out updates in stages and fix problems remotely. Do it in the console, or ask Claude, Cursor or Codex to.';
 
 // public/og.png, made by scripts/brand-images.mjs.
 export const shareImage = {

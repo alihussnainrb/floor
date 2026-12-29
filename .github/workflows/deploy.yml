@@ -39,6 +39,8 @@ jobs:
       # What customers' own domains CNAME to. It's in their DNS, so it can't change: keep its
       # record leading straight to this server.
       DOMAINS_HOST: domains.usefloor.dev
+      # Where the backups' bucket is (the FLOOR_BACKUPS_ secrets below).
+      BACKUPS_REGION: ap-south-1
       REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v5
@@ -61,6 +63,11 @@ jobs:
           path: console/dist
           retention-days: 7
       - name: Pack the release
+        env:
+          BACKUPS_BUCKET: ${{ secrets.FLOOR_BACKUPS_BUCKET }}
+          BACKUPS_KEY_ID: ${{ secrets.FLOOR_BACKUPS_KEY_ID }}
+          BACKUPS_KEY_SECRET: ${{ secrets.FLOOR_BACKUPS_KEY_SECRET }}
+          BACKUPS_RECOVERY_PASSWORD: ${{ secrets.FLOOR_BACKUPS_RECOVERY_PASSWORD }}
         run: |
           mkdir -p out/deploy
           cp target/release/floord out/floord
@@ -74,6 +81,22 @@ jobs:
             echo "FLOOR_TRUSTED_PROJECTS=true"
             echo "FLOOR_DOMAINS_HOST=$DOMAINS_HOST"
           } > out/deploy/server/deploy.env
+          # The bucket its backups are kept in, and the key to it (docs/backups.md). install.sh
+          # deletes this file once it has read it, and moves the backups if they aren't there.
+          missing=
+          for name in BUCKET KEY_ID KEY_SECRET RECOVERY_PASSWORD; do
+            var="BACKUPS_$name"
+            [ -n "${!var}" ] || missing="$missing FLOOR_BACKUPS_$name"
+          done
+          if [ -z "$missing" ]; then
+            ( umask 077
+              for name in BUCKET REGION KEY_ID KEY_SECRET RECOVERY_PASSWORD; do
+                var="BACKUPS_$name"
+                printf '%s=%s\n' "$name" "${!var}"
+              done > out/deploy/server/backups.env )
+          else
+            echo "::warning::The server's backups stay where they are: no secret$missing (docs/backups.md)"
+          fi
           echo "$REVISION" > out/REVISION
           tar -czf floor-release.tgz -C out .
           ls -la floor-release.tgz
@@ -87,7 +110,8 @@ jobs:
           install -d -m 0700 ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+          # A first backup to the bucket can be quiet for minutes: keep the connection open.
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
             "floordeploy@$HOST" "$MODE" < floor-release.tgz
       - name: Check it answers
         run: |
