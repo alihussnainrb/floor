@@ -1,0 +1,6 @@
+# The same headers floord sends with the console (crates/floord/src/server.rs, whose tests compare
+# them with these).
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.paddle.com; style-src 'self' 'unsafe-inline' https://cdn.paddle.com https://sandbox-cdn.paddle.com; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https: wss:; media-src 'self' blob: https:; worker-src 'self' blob:; frame-src 'self' https://buy.paddle.com https://sandbox-buy.paddle.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer

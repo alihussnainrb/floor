@@ -1,0 +1,10 @@
+// www.usefloor.dev sends people to usefloor.dev (docs/cloudflare.md).
+{
+  "name": "floor-www",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  // Takes effect only while www.usefloor.dev's DNS record is proxied by Cloudflare.
+  "routes": [{ "pattern": "www.usefloor.dev/*", "zone_name": "usefloor.dev" }],
+  "workers_dev": false,
+  "preview_urls": false
+}
