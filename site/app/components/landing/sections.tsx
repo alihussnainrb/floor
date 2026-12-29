@@ -1,4 +1,5 @@
 import { ArrowRight, ArrowUpRight, BookOpen, Cloud, Plus, Server } from 'lucide-react';
+import { headline, siteDescription } from '@/lib/seo';
 import { REPO, START } from './data';
 
 import { WatchDemo } from './watch-demo';
@@ -27,14 +28,11 @@ export function Hero() {
             <WatchDemo />
           </div>
           <h1>
-            One backend.
+            {headline[0]}
             <br />
-            <em>Every layer.</em>
+            <em>{headline[1]}</em>
           </h1>
-          <p>
-            Build and deploy apps with Postgres, auth, realtime, and AI in one open-source platform. Run it in
-            our cloud or yours.
-          </p>
+          <p>Floor is the open-source IoT platform. {siteDescription}</p>
           <div className="f-buttons">
             <a className="f-btn f-btn-pri" href={START}>
               Start building <ArrowRight size={17} />
