@@ -131,7 +131,7 @@ Leave out `--name` for a super user you have already, and add `--forget-authenti
 
 Floor backs up Postgres, every project's database included: each change within a minute, and a full or differential backup every night, encrypted. A new server keeps them on its own disk, so losing the disk would lose the data and the backups together. Move them to an S3 bucket:
 
-1. In AWS, make a private bucket in a region near the server, and an access key that may do only this (`s3:ListBucket` on the bucket; `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on what's in it). `deploy/aws/backups-bucket.sh` in [Floor's repository](https://github.com/alihussnainrb/floor) makes both, from AWS CloudShell: `bash backups-bucket.sh my-floor-backups eu-central-1`.
+1. In AWS, make a private bucket in a region near the server, and an access key that may do only this (`s3:ListBucket` on the bucket; `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on what's in it). `deploy/aws/backups-bucket.sh` in [Floor's repository](https://github.com/alihussnainrb/floor) makes both, from AWS CloudShell: `bash backups-bucket.sh my-floor-backups eu-central-1`. The recovery password it also prints is only for a server that GitHub Actions deploys.
 2. On the server, give Floor the bucket. It asks for the key, tries the bucket before it changes anything, and takes the first full backup:
 
    ```bash

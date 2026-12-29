@@ -10,13 +10,19 @@
 #   floor-backups recovery            what to keep in a password manager, to restore elsewhere
 #   floor-backups restore --bucket NAME --region REGION [--time TIME]
 #                                     on a new server: put the backups' databases in place of its own
+#   floor-backups auto --bucket NAME --region REGION
+#                                     what a deploy runs (install.sh): all of it, asking nothing and
+#                                     naming no project, and only what isn't done yet
 #
 # For another S3-compatible store, s3 and restore also take --endpoint HOST, --path-style and
 # --ca-file FILE; --path /PREFIX keeps them somewhere other than /postgres in the bucket.
 # Without a terminal, the secrets come from the environment: BACKUP_S3_KEY_ID,
-# BACKUP_S3_KEY_SECRET and, for restore, BACKUP_PASSPHRASE and FLOOR_MASTER_KEY.
+# BACKUP_S3_KEY_SECRET and, for restore, BACKUP_RECOVERY_PASSWORD (or BACKUP_PASSPHRASE and
+# FLOOR_MASTER_KEY). auto needs the first two and BACKUP_RECOVERY_PASSWORD.
 set -euo pipefail
 umask 077
+# For this script, not for the programs it runs.
+export -n BACKUP_S3_KEY_ID BACKUP_S3_KEY_SECRET BACKUP_RECOVERY_PASSWORD BACKUP_PASSPHRASE FLOOR_MASTER_KEY
 
 conf_dir=/etc/pgbackrest
 main=$conf_dir/pgbackrest.conf
@@ -24,7 +30,7 @@ secrets=$conf_dir/conf.d/secrets.conf
 floord_toml=/etc/floor/floord.toml
 floord_env=/etc/floor/floord.env
 
-usage() { sed -n '5,18s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '5,22s/^# \{0,1\}//p' "$0"; }
 say() { printf '\n== %s\n' "$*"; }
 die() { printf 'floor-backups: %s\n' "$*" >&2; exit 1; }
 as_postgres() { (cd / && runuser -u postgres -- "$@"); }
@@ -49,8 +55,15 @@ ask() {
 # pgBackRest, quietly. When the store refuses, its error holds the whole request: keep the parts
 # that say why.
 pgbackrest() {
-    local out status=0
-    out=$(as_postgres pgbackrest --stanza=floor --log-level-console=warn "$@" 2>&1) || status=$?
+    local out status tries=0
+    while :; do
+        status=0
+        out=$(as_postgres pgbackrest --stanza=floor --log-level-console=warn "$@" 2>&1) || status=$?
+        # 50: another pgBackRest is at work (floord looks after the backups too). Its turn first.
+        if [ $status -ne 50 ] || [ $tries -ge 60 ]; then break; fi
+        tries=$((tries + 1))
+        sleep 10
+    done
     [ $status -eq 0 ] || printf '%s\n' "$out" |
         sed -n -E '/ERROR|WARN|HINT/p; s/.*<(Code|Message)>(<!\[CDATA\[)?([^]<]+).*/  \3/p' >&2
     return $status
@@ -160,9 +173,51 @@ label() {
 
 has_backup() { as_postgres pgbackrest --stanza=floor --output=json info 2>/dev/null | grep -q '"label":"'; }
 
+# ------------------------------------------------------------------- the recovery details, in the bucket
+# What a restore needs besides the bucket's key, encrypted with a password of its owner's, beside
+# the backups: the server that is lost can't be asked for them.
+# One request to the bucket: s3_file OUTPUT [curl's options]. Prints the HTTP status. The key goes
+# in on standard input, because a command line shows in ps.
+s3_file() {
+    local out=$1 url="https://$bucket.$endpoint" more=()
+    shift
+    [ "$style" != path ] || url="https://$endpoint/$bucket"
+    [ -z "$ca_file" ] || more=(--cacert "$ca_file")
+    printf 'user = "%s:%s"\n' "$BACKUP_S3_KEY_ID" "$BACKUP_S3_KEY_SECRET" |
+        curl -sS -K - -m 60 --retry 3 --aws-sigv4 "aws:amz:$region:s3" "${more[@]}" \
+            -o "$out" -w '%{http_code}' "$@" "$url/${path#/}.recovery" || true
+}
+
+recovery_cipher() { # -e or -d, then the files
+    BACKUP_RECOVERY_PASSWORD=$BACKUP_RECOVERY_PASSWORD openssl enc "$1" -aes-256-cbc -pbkdf2 -iter 600000 \
+        -salt -base64 -pass env:BACKUP_RECOVERY_PASSWORD -in "$2" -out "$3" 2>/dev/null
+}
+
+# Is what the bucket has the same as FILE, read with this password?
+recovery_saved() {
+    [ "$(s3_file "$work/saved")" = 200 ] && recovery_cipher -d "$work/saved" "$work/opened" &&
+        cmp -s "$1" "$work/opened"
+}
+
+save_recovery() {
+    local code
+    recovery_text > "$work/recovery"
+    if recovery_saved "$work/recovery"; then
+        echo "the recovery details are in the bucket already"
+        return 0
+    fi
+    recovery_cipher -e "$work/recovery" "$work/recovery.enc" || die "couldn't encrypt the recovery details"
+    code=$(s3_file "$work/answer" -T "$work/recovery.enc")
+    [ "$code" = 200 ] || die "couldn't put the recovery details in the bucket (HTTP $code)"
+    recovery_saved "$work/recovery" || die "the recovery details in the bucket don't read back"
+    echo "the recovery details are in the bucket, encrypted with the recovery password"
+}
+
 work=''
 drill_data=''
+undo=''
 cleanup() {
+    if [ -n "$undo" ]; then use "$undo" || true; fi
     if [ -n "$drill_data" ] && [ -f "$drill_data/postmaster.pid" ]; then
         as_postgres "$bin/pg_ctl" -D "$drill_data" -m immediate stop >/dev/null 2>&1 || true
     fi
@@ -175,7 +230,20 @@ trap 'exit 130' INT TERM
 cmd_s3() {
     options "$@"
     [ -z "$target" ] || die "--time is for restore"
-    local pass; pass=$(setting repo1-cipher-pass)
+    move_to_s3
+    echo "Next:"
+    echo "  sudo floor-backups recovery   shows what a restore needs: keep it in a password manager now"
+    echo "  sudo floor-backups drill      restores a copy from the bucket, to prove that it works"
+    if [ -d /var/lib/pgbackrest/backup ]; then
+        echo "The earlier backups are still in /var/lib/pgbackrest. They stop being useful after two"
+        echo "weeks: then empty that folder."
+    fi
+}
+
+# To the bucket that options() read.
+move_to_s3() {
+    local pass before; pass=$(setting repo1-cipher-pass)
+    before="$(setting repo1-s3-bucket):$(setting repo1-path)"
     [ -n "$pass" ] || die "no repo1-cipher-pass in $secrets: run install.sh first"
     work=$(mktemp -d /var/tmp/floor-backups.XXXXXX)
     chown postgres:postgres "$work"
@@ -189,18 +257,21 @@ cmd_s3() {
     mkdir -p "$work/old/conf.d"
     cp "$main" "$work/old/pgbackrest.conf"
     cp "$secrets" "$work/old/conf.d/secrets.conf"
+    # Until a segment has arrived, however this ends, the old settings go back.
+    undo=$work/old
     use "$work/new"
     # Has Postgres archive a segment, and waits for it to arrive.
     if ! pgbackrest check; then
-        use "$work/old"
         die "the change log didn't arrive in the bucket; the settings are back as they were"
     fi
+    undo=''
 
-    if has_backup; then
+    if [ "$before" = "$bucket:$path" ] && has_backup; then
         echo "the bucket has backups already"
     else
-        say "The first full backup"
-        pgbackrest --type=full backup ||
+        # Older ones may be there, from before the change log went elsewhere: then only what's new.
+        say "The first backup there"
+        pgbackrest --type=diff backup ||
             die "the backup failed. The change log goes to the bucket, and floord tries a backup again by itself: see floor-backups status"
     fi
 
@@ -209,13 +280,39 @@ cmd_s3() {
     systemctl try-restart floord || echo "couldn't restart floord: the console shows the old place until it restarts"
 
     say "Done: backups are in $bucket"
-    echo "Next:"
-    echo "  sudo floor-backups recovery   shows what a restore needs: keep it in a password manager now"
-    echo "  sudo floor-backups drill      restores a copy from the bucket, to prove that it works"
-    if [ -d /var/lib/pgbackrest/backup ]; then
-        echo "The earlier backups are still in /var/lib/pgbackrest. They stop being useful after two"
-        echo "weeks: then empty that folder."
+}
+
+# ---------------------------------------------------------------------------------------- auto
+# Its output can end up in a public log (GitHub Actions): no project's name, and no secret.
+cmd_auto() {
+    options "$@"
+    [ -z "$target" ] || die "--time is for restore"
+    ask BACKUP_RECOVERY_PASSWORD "The recovery password (not shown)" hidden
+    [ ${#BACKUP_RECOVERY_PASSWORD} -ge 20 ] || die "the recovery password needs 20 characters or more"
+    one_line "$BACKUP_RECOVERY_PASSWORD" "the recovery password"
+    if in_s3 && [ "$bucket" = "$(setting repo1-s3-bucket)" ] && [ "$region" = "$(setting repo1-s3-region)" ] &&
+        [ "$endpoint" = "$(setting repo1-s3-endpoint)" ] && [ "$path" = "$(setting repo1-path)" ] &&
+        [ "$BACKUP_S3_KEY_ID" = "$(setting repo1-s3-key)" ] &&
+        [ "$BACKUP_S3_KEY_SECRET" = "$(setting repo1-s3-key-secret)" ] && has_backup; then
+        echo "Postgres is backed up to S3 already: $bucket"
+    else
+        move_to_s3
+        rm -rf "$work"
     fi
+
+    work=$(mktemp -d /var/tmp/floor-backups.XXXXXX)
+    save_recovery
+
+    # A restore from this bucket that worked, once. After that it's up to people, every quarter.
+    local status=0
+    if [ "$(sql "SELECT count(*) FROM data.restore_drills WHERE ok AND notes LIKE 'from $(place): %'")" != 0 ]; then
+        echo "a test restore from this bucket has passed before"
+        return 0
+    fi
+    "$0" drill --brief || status=$?
+    # No room for a copy: the backups are fine, and the next deploy can't change it either.
+    [ $status -ne 3 ] || { echo "no test restore was done"; return 0; }
+    return $status
 }
 
 # -------------------------------------------------------------------------------------- status
@@ -230,7 +327,11 @@ cmd_status() {
 }
 
 # --------------------------------------------------------------------------------------- drill
+place() { if in_s3; then echo "S3 ($(setting repo1-s3-bucket))"; else echo "this server's disk"; fi; }
+
 cmd_drill() {
+    local brief=''
+    if [ "${1:-}" = --brief ]; then brief=1; shift; fi
     target=${1:-}
     local live version expected_projects expected_dbs need free started ok=false notes status=0
     live=$(setting pg1-path)
@@ -239,8 +340,10 @@ cmd_drill() {
     need=$(sql "SELECT sum(pg_database_size(oid))::bigint / 1048576 FROM pg_database")
     free=$(df -Pm /var/lib/postgresql | awk 'NR == 2 { print $4 }')
     # Twice the databases: the copy, and the change log it replays.
-    [ "$free" -gt $((need * 2 + 1024)) ] ||
-        die "a copy needs about $((need * 2 + 1024)) MB in /var/lib/postgresql, and $free MB is free"
+    if [ "$free" -le $((need * 2 + 1024)) ]; then
+        echo "floor-backups: a copy needs about $((need * 2 + 1024)) MB in /var/lib/postgresql, and $free MB is free" >&2
+        exit 3
+    fi
 
     # What the copy must have, then everything up to now into the repository.
     local projects_sql="SELECT string_agg(slug, ',' ORDER BY slug) FROM core.projects"
@@ -286,11 +389,10 @@ CONF
         ok=true
         notes="last change $(value last_change); $(value tables) tables; projects [$(value projects)], databases [$(value databases)]"
     fi
-    local seconds=$(( $(date +%s) - started )) place="this server's disk"
-    if in_s3; then place="S3"; fi
-    notes="from $place: $notes"
+    local seconds=$(( $(date +%s) - started ))
+    notes="from $(place): $notes"
     if [ $ok = true ]; then echo "PASSED in $seconds s"; else echo "FAILED after $seconds s"; fi
-    echo "  $notes"
+    if [ -n "$brief" ]; then echo "  the details are in the admin panel, under Backups"; else echo "  $notes"; fi
 
     # For the console and `floor backups status`.
     as_postgres psql -X -v ON_ERROR_STOP=1 -q -d floor -v ok=$ok -v secs="$seconds" \
@@ -340,6 +442,10 @@ drill_restore() {
 # ------------------------------------------------------------------------------------ recovery
 cmd_recovery() {
     in_s3 || die "backups are on this server only: move them first (floor-backups s3)"
+    recovery_text
+}
+
+recovery_text() {
     cat <<TEXT
 Keep this in a password manager, not on this server. Without the passphrase the backups can't be
 read, and without the master key the secrets in them can't. Anyone who has it, and a key to the
@@ -360,8 +466,21 @@ TEXT
 }
 
 # ------------------------------------------------------------------------------------- restore
+# The passphrase and the master key from the bucket, when a deploy put them there.
+open_recovery() {
+    work=$(mktemp -d /var/tmp/floor-backups.XXXXXX)
+    if [ "$(s3_file "$work/saved")" = 200 ]; then
+        ask BACKUP_RECOVERY_PASSWORD "The recovery password (not shown)" hidden
+        recovery_cipher -d "$work/saved" "$work/opened" || die "that isn't the recovery password; nothing was changed"
+        BACKUP_PASSPHRASE=$(sed -n 's/^Passphrase: *//p' "$work/opened")
+        FLOOR_MASTER_KEY=$(sed -n 's/^Master key: *//p' "$work/opened")
+    fi
+    rm -rf "$work"
+}
+
 cmd_restore() {
     options "$@"
+    [ -n "${BACKUP_PASSPHRASE:-}" ] || open_recovery
     ask BACKUP_PASSPHRASE "The backups' passphrase (not shown)" hidden
     ask FLOOR_MASTER_KEY "Floor's master key (not shown)" hidden
     one_line "$BACKUP_PASSPHRASE" "the passphrase"
@@ -416,6 +535,7 @@ what=${1:-help}
 [ $# -eq 0 ] || shift
 case "$what" in
     s3) cmd_s3 "$@" ;;
+    auto) cmd_auto "$@" ;;
     status) cmd_status ;;
     drill) cmd_drill "$@" ;;
     recovery) cmd_recovery ;;
