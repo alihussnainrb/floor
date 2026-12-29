@@ -36,6 +36,9 @@ The site also serves `/robots.txt`, `/sitemap.xml` (the landing page and every d
 `icon-512.png`) are committed PNGs made by `node scripts/brand-images.mjs`: run it again after
 changing the headline, the colours or the mark.
 
+The console's card is in `console/index.html`, with the same image from Floor's site. Every console
+page has that one card: link previews don't run scripts, and nothing about a project may show in one.
+
 Floor's addresses are in the code, not settings: no floord.toml key or environment variable
 changes them; only an install's own address (`server.public_url`) differs.
 
