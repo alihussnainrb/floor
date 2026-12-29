@@ -24,6 +24,7 @@ fn deploys(db: &PgPool, projects_domain: Option<ProjectsDomain>) -> DeploysState
             valkey_host: None,
             blob: None,
             backup_repository: None,
+            files_backup: None,
         },
     )
     .unwrap();

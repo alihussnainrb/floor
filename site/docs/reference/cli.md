@@ -182,7 +182,7 @@ console. Only an owner of the team can add or remove a domain; everyone in it ca
 | `floor cron set <project> <name> --schedule <cron> --queue <queue> [--payload <json>] [--timezone <tz>]` | Create or replace a schedule that enqueues a job each time it fires. |
 | `floor cron pause \| resume \| run \| delete <project> <name>` | Pause, resume, run now, or delete a schedule. |
 | `floor ingest list \| set \| test \| delete` | Rules that turn device messages into rows in a project's database. |
-| `floor backups status \| now` | Backups of the Postgres server, whether they are off the server, WAL archiving and restore drills. On the server itself, `sudo floor-backups` moves them to S3 and tries a restore: [Self-host Floor](/docs/ship/self-host#5-keep-backups-off-the-server). |
+| `floor backups status \| now` | Backups of the Postgres server, whether they are off the server, WAL archiving, the hourly copy of the projects' files and restore drills. On the server itself, `sudo floor-backups` moves them to S3, tries a restore and puts files back: [Self-host Floor](/docs/ship/self-host#5-keep-backups-off-the-server). |
 
 ## Realtime and devices
 

@@ -198,6 +198,7 @@ variables, with `__` between sections:
 | `alerts.*` | `FLOORD_ALERTS__PROJECT`, `…__WHATSAPP_TO`, `…__EMAIL_TO`, `…__EMAIL_CRITICAL_ONLY`, `…__EVERY` | console and webhooks only, critical-only email, `30s` |
 | `deploys.*` | `FLOORD_DEPLOYS__PREVIEW_DOMAIN`, `…__SCHEME`, `…__APPS`, `…__APPS_DIR`, `…__RELEASES_DIR`, `…__GITHUB_AUDIENCE`, `…__GITHUB_APP__APP_ID`, `…__GITHUB_APP__PRIVATE_KEY_FILE`, `…__GITHUB_APP__WEBHOOK_SECRET` | `https`, apps on 127.0.0.1, `server.public_url`; see [docs/deploys.md](docs/deploys.md) |
 | `data.backups.repository` | `FLOORD_DATA__BACKUPS__REPOSITORY` | none (backups off); shown in the console, see [docs/backups.md](docs/backups.md) |
+| `data.backups.files.*` | `FLOORD_DATA__BACKUPS__FILES__ENDPOINT`, `…__REGION`, `…__BUCKET`, `…__PREFIX`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__PATH_STYLE` | none (files aren't copied); the prefix is `files`; see [docs/backups.md](docs/backups.md#the-projects-files) |
 | `data.blob.*` | `FLOORD_DATA__BLOB__ENDPOINT`, `…__BUCKET`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__REGION`, `…__PUBLIC_ENDPOINT`, `…__PROVIDER` | none (blob storage off); see [docs/data.md](docs/data.md) |
 
 Set production secrets through the environment, never in a committed file.

@@ -223,6 +223,7 @@ async fn sites_environments_and_rollback(db: PgPool) {
                 provider: "test",
             }),
             backup_repository: None,
+            files_backup: None,
         },
     )
     .unwrap();

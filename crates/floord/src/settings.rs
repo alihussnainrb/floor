@@ -140,15 +140,24 @@ async fn services(s: &SettingsState) -> Vec<ServiceStatus> {
         Ok(b) => out.push(service(
             "Backups",
             b.repository.clone(),
-            if b.ok && b.off_server != Some(false) {
+            if b.ok && b.off_server != Some(false) && b.files.as_ref().is_none_or(|f| f.ok) {
                 "ok"
             } else {
                 "degraded"
             },
-            b.error.clone().or_else(|| {
-                (b.off_server == Some(false))
-                    .then(|| "kept on this server's own disk, with the data".to_owned())
-            }),
+            b.error
+                .clone()
+                .or_else(|| {
+                    (b.off_server == Some(false))
+                        .then(|| "kept on this server's own disk, with the data".to_owned())
+                })
+                .or_else(|| {
+                    let files = b.files.as_ref().filter(|f| !f.ok)?;
+                    Some(files.error.as_ref().map_or_else(
+                        || "the projects' files weren't copied for a day".to_owned(),
+                        |e| format!("the projects' files: {e}"),
+                    ))
+                }),
         )),
         Err(e) => out.push(service("Backups", "", "down", Some(e.to_string()))),
     }

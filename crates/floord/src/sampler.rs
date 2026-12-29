@@ -227,6 +227,19 @@ async fn sample(src: &Sources) -> String {
                     f64::from(u8::from(failing)),
                 );
             }
+            if let Some(f) = b.files {
+                help(
+                    &mut out,
+                    "floor_files_backup_failing",
+                    "1 while the projects' files aren't being copied off the server.",
+                );
+                line(
+                    &mut out,
+                    "floor_files_backup_failing",
+                    &[],
+                    f64::from(u8::from(!f.ok)),
+                );
+            }
         }
         Ok(_) => {}
         Err(e) => tracing::debug!(error = %e, "sampling backups failed"),

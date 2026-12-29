@@ -13,14 +13,17 @@ with [pgBackRest](https://pgbackrest.org/), which ships in the `timescaledb-ha` 
   to any point in the last 7-14 days.
 - **Encryption.** Backups and WAL are encrypted (AES-256) before they leave the server, with a
   passphrase that never goes to the repository.
+- **The projects' files.** Once backups are in S3, floord also copies everything in blob storage
+  there every hour, encrypted ([below](#the-projects-files)).
 - **Where.** An S3 bucket of their own in production, on AWS in Mumbai; a Docker volume in
   development. `install.sh` can't make a bucket, so **a new server keeps its backups on its own
   disk until `floor-backups s3` moves them**: until then, losing the disk loses the data and the
   backups. The console, `floor backups status` and `floor-backups status` say so.
 
-**Not in these backups:** the projects' files, firmware and app bundles in blob storage. On a
-server set up by `install.sh` that is Garage, one copy on the server's own disk, and nothing copies
-it elsewhere yet. Nor is `/etc/floor`: `floor-backups recovery` shows the parts a restore needs.
+**Not in these backups:** `/etc/floor` (`floor-backups recovery` shows the parts a restore needs),
+the builds of apps and functions in `/var/lib/floor` (deploy them again), and camera recordings on
+the server's disk. While backups are on the server's own disk, neither are the projects' files:
+Garage keeps one copy of them, on the same disk.
 
 ## How it fits together
 
@@ -30,6 +33,7 @@ it elsewhere yet. Nor is `/etc/floor`: `floor-backups recovery` shows the parts 
 | `/etc/pgbackrest/pgbackrest.conf`, `conf.d/secrets.conf` | a server | repository, retention, encryption, data directory; the passphrase and the bucket's key |
 | `/usr/local/sbin/floor-backups` (`deploy/server/`) | a server | moves the backups to S3, drills a restore, restores onto a new server |
 | `deploy/pgbackrest/pgbackrest.conf` | development, mounted into the Postgres container | the same settings, for the dev volume |
+| floord (`crates/data/src/files_backup.rs`) | Floor | copies the projects' files to the bucket every hour, and puts them back (`floord files-restore`) |
 | floord (`crates/data/src/backups.rs`) | Floor | runs `pgbackrest` through Postgres (`COPY … FROM PROGRAM`, which needs the superuser login Floor already uses), schedules backups, reports status |
 | `deploy/backup/restore-drill.sh` | development, with Docker | rebuilds the dev server from its repository in a throwaway container and checks it |
 
@@ -65,7 +69,9 @@ It asks for the key, then:
 - switches pgBackRest to it, and has Postgres send a WAL segment there. If that doesn't arrive, the
   old settings go back;
 - takes a full backup, which takes minutes for a small server;
-- changes `[data.backups] repository` in `floord.toml` and restarts floord (about a second).
+- changes `[data.backups] repository` in `floord.toml`, adds `[data.backups.files]` so that the
+  projects' files are copied there too (`--no-files` leaves them out), and restarts floord (about a
+  second).
 
 Postgres isn't restarted. The restore window starts again from that backup; the earlier ones stay
 in `/var/lib/pgbackrest` until you empty it, which is safe after two weeks.
@@ -95,6 +101,7 @@ script prints as four secrets of the repository (Settings › Secrets and variab
 The region is `BACKUPS_REGION` in `.github/workflows/deploy.yml`. The next deploy then runs
 `floor-backups auto`, which does what isn't done yet:
 - moves the backups to the bucket, as step 2 does, or changes the key;
+- has floord copy the projects' files there every hour;
 - puts what a restore needs (step 3) in the bucket as `postgres.recovery`, encrypted with the
   recovery password, and reads it back;
 - runs a restore drill, until one from this bucket has passed. Without room on the disk for a copy
@@ -114,20 +121,52 @@ To read the recovery details yourself, download `postgres.recovery` from the buc
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -base64 -in postgres.recovery
 ```
 
-What it costs: S3 charges for storage, and for about one or two requests a minute while the server
-is in use.
+What it costs: S3 charges for storage, for about one or two requests a minute while the server
+is in use, and for the files: one request for each new one, and one for every 1,000 files in every
+pass. 250,000 files of 24 GB together come to about $1.50 once and $2 a month in Mumbai.
+
+## The projects' files
+
+On a server set up by `install.sh`, blob storage (files, firmware, sites) is Garage, with one copy
+on the server's own disk. With `[data.backups.files]` in `floord.toml`, floord keeps a second one
+in the bucket, under `files/`. `floor-backups` writes that section when the backups move to S3.
+Blob storage that isn't on this server (R2, S3) is left to its provider.
+
+**Every hour**, starting two minutes after floord does, a pass lists both sides and:
+- copies what is new or changed. A file that was written less than 15 minutes before its copy is
+  copied once more by the next pass, so that a write during the copy isn't missed;
+- deletes the copies of files that are gone. The bucket keeps those for 14 more days;
+- reads back ten copies picked at random, and compares them with the files.
+
+So losing the server loses at most the files of about the last hour, or more while a pass has much
+to copy: the first one takes as long as everything takes to send.
+
+**It doesn't trust a sudden emptiness.** When blob storage is empty, or more than half of over 100
+files are gone at once, the copies stay for 7 days and the alert goes off. If it was meant, do
+nothing: after that they are deleted.
+
+**Encryption.** The contents are encrypted on the server (XChaCha20-Poly1305) with Floor's master
+key, which is in the recovery details, and each copy is bound to its name. The names, sizes and
+times aren't hidden from someone who can read the bucket.
+
+**Put files back** on a running server with `sudo floor-backups restore-files`. It writes only what
+is missing or has another size here, and leaves the rest alone. It also brings back a file that a
+project deleted since the last pass. One file from an earlier day has to come from the bucket's
+older versions, which the server's key can't read: use an AWS administrator's.
 
 ## Watching it
 
 ```bash
-floor backups status        # backups, last WAL shipped, restore window, next run, recent drills
+floor backups status        # backups, last WAL shipped, restore window, files, next run, recent drills
 floor backups now           # a differential backup now (--full for a full one)
 floor cron list             # the "backup" platform task: last run and what it did
 sudo floor-backups status   # on the server: where they are, and pgBackRest's own list
 ```
 
-Two built-in alerts watch it: **Backups not shipping** (Postgres can't send its WAL for 10
-minutes) and **Backup missed** (no finished backup in 26 hours). While WAL can't be sent, Postgres
+Three built-in alerts watch it: **Backups not shipping** (Postgres can't send its WAL for 10
+minutes), **Backup missed** (no finished backup in 26 hours) and **Files not backed up** (the copy
+of the projects' files has failed for more than 2 hours; the console and `floor backups status` say
+why). While WAL can't be sent, Postgres
 keeps it on its own disk, 16 MB a segment and up to one a minute, so act on the first one the same
 day: a key that was deleted in AWS is the usual cause.
 
@@ -169,20 +208,24 @@ gone).
 
    It asks for the key, then for the recovery password (or for the passphrase and the master key,
    when the bucket has no recovery details), looks in the bucket, stops Floor, sets
-   the new server's empty databases aside, restores, replays the WAL and starts Floor. Add
-   `--time "2026-11-12 09:30:00+05"` to stop at an earlier moment (before a bad migration, say).
+   the new server's empty databases aside, restores, replays the WAL, starts Floor and puts the
+   projects' files back from their copies. Floor works in the meantime; files show up as they
+   arrive. If that part stops, `sudo floor-backups restore-files` goes on where it was: until all
+   of them are back, nothing is copied to the bucket or deleted there. Add `--time "2026-11-12 09:30:00+05"` to stop at an earlier moment (before a bad migration, say).
    It refuses a server that has projects.
 3. **Move traffic:** point the DNS records for Floor and the product hostnames at the new server.
    Devices reconnect on their own; their tokens are signed by keys in the restored database.
 4. **Turn the old server off** if it still runs: two servers must not write to one bucket.
-5. **Take a full backup** (`floor backups now --full`), and put back what isn't in the backups: the
-   projects' files, and the rest of `/etc/floor` (SMTP, AI keys and other settings). Apps need a
-   deploy, because their bundles were files.
+5. **Take a full backup** (`floor backups now --full`), and put back what isn't in the backups:
+   the rest of `/etc/floor` (SMTP, AI keys and other settings). Apps and functions need a deploy.
+
+With `--time`, the databases go back to that moment and the files don't: those are as they were in
+the last pass.
 
 ## Tested
 
 On 2026-12-25, against a stand-in for S3 that checks signatures and the key's policy (moto), with
-the bucket and key `backups-bucket.sh` made; not yet against AWS itself. On Ubuntu 24.04 with
+the bucket and key `backups-bucket.sh` made. On Ubuntu 24.04 with
 Postgres 16: the move, a wrong key, a changed key, a key that stopped working (the alert's metric),
 drills to the latest point and to a point in time, and a restore onto an emptied server with other
 passwords. The drill also passed on Postgres 17 with a TimescaleDB database.
@@ -192,3 +235,14 @@ On 2026-12-29, the same way, what a deploy does: `floor-deploy` with a release p
 again, a wrong key, a missing secret, a change log that doesn't arrive, a deploy stopped halfway,
 another pgBackRest at work, a changed recovery password, no room for the drill, a drill that fails,
 and a restore with the recovery password.
+
+Later that day it ran against AWS itself: the deploy that moved the live server's backups to S3 in
+Mumbai, whose drill from there passed in 149 seconds. A restore onto a new server hasn't been done
+from AWS yet.
+
+On 2026-12-29, the files, with a Garage as blob storage and the same stand-in as the bucket: a
+deploy that turns the copying on (on a server whose databases were in S3 already, and on one whose
+weren't), the same deploy again, a restore onto an emptied server, blob storage that doesn't answer
+in the middle of a restore, and turning it off. With 250,000 small files, from one Garage bucket to
+another, the first pass took about 6 minutes and floord stayed at 68 MB of memory. Copying the
+files to AWS itself: not yet.

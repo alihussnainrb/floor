@@ -257,6 +257,15 @@ export function ProjectFiles() {
           </dl>
         </RailSection>
 
+        {s?.backed_up_at ? (
+          <RailSection title="Backup">
+            <p className="m-0 text-muted-foreground">
+              Every hour, new files are also copied off this server, encrypted. Everything from before{' '}
+              {formatWhen(s.backed_up_at)} is there.
+            </p>
+          </RailSection>
+        ) : null}
+
         <RailSection title="Counting">
           <p className="m-0 text-muted-foreground">
             Floor counts usage every 15 minutes.{' '}

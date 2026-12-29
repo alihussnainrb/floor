@@ -60,6 +60,7 @@ fn app(db: PgPool) -> Router {
                 provider: "test",
             }),
             backup_repository: None,
+            files_backup: None,
         },
     )
     .unwrap();
@@ -155,6 +156,7 @@ fn test_state(db: &PgPool) -> DataState {
                 provider: "test",
             }),
             backup_repository: None,
+            files_backup: None,
         },
     )
     .unwrap()

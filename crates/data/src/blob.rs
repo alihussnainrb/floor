@@ -74,9 +74,9 @@ struct Usage {
 }
 
 pub struct Store {
-    bucket: Bucket,
+    pub(crate) bucket: Bucket,
     public: Bucket,
-    creds: Credentials,
+    pub(crate) creds: Credentials,
     http: reqwest::Client,
     provider: String,
     usage: RwLock<Usage>,
@@ -85,6 +85,17 @@ pub struct Store {
     /// Held from a quota check until its upload is counted, so two uploads can't both fit
     /// in the same room.
     reserving: tokio::sync::Mutex<()>,
+}
+
+/// A request that got no answer. Without its URL: that is a signed one.
+pub(crate) fn unanswered(e: reqwest::Error) -> Error {
+    let from = e.url().map(host).unwrap_or_default();
+    Error::Internal(anyhow::Error::from(e.without_url()).context(format!("no answer from {from}")))
+}
+
+/// Which store a message is about.
+pub(crate) fn host(url: &reqwest::Url) -> String {
+    url.host_str().unwrap_or("blob storage").into()
 }
 
 impl Store {
@@ -119,11 +130,10 @@ impl Store {
         self.quota.store(bytes, Ordering::Relaxed);
     }
 
-    async fn send(&self, req: reqwest::RequestBuilder) -> Result<String> {
-        let res = req.send().await.map_err(|e| {
-            Error::Internal(anyhow::Error::from(e).context("talking to blob storage"))
-        })?;
+    pub(crate) async fn send(&self, req: reqwest::RequestBuilder) -> Result<String> {
+        let res = req.send().await.map_err(unanswered)?;
         let status = res.status();
+        let from = host(res.url());
         let body = res.text().await.unwrap_or_default();
         if status == reqwest::StatusCode::NOT_FOUND {
             return Err(Error::not_found("no such object or upload"));
@@ -134,14 +144,12 @@ impl Store {
                 .nth(1)
                 .and_then(|r| r.split("</Code>").next())
                 .unwrap_or("");
-            return Err(Error::Internal(anyhow!(
-                "blob storage answered {status} {code}"
-            )));
+            return Err(anyhow!("{from} answered {status} {code}").into());
         }
         Ok(body)
     }
 
-    async fn list(
+    pub(crate) async fn list(
         &self,
         prefix: &str,
         token: Option<&str>,
@@ -158,7 +166,7 @@ impl Store {
             .map_err(|e| Error::Internal(anyhow!("unreadable list response: {e}")))
     }
 
-    async fn delete_keys(&self, keys: Vec<String>) -> Result<()> {
+    pub(crate) async fn delete_keys(&self, keys: Vec<String>) -> Result<()> {
         for chunk in keys.chunks(1000) {
             let ids: Vec<ObjectIdentifier> = chunk
                 .iter()
@@ -862,6 +870,7 @@ pub async fn store_info(s: &DataState) -> Result<BlobStore> {
             total_bytes: None,
             total_objects: None,
             scanned_at: None,
+            backed_up_at: None,
             prefixes: vec![],
         });
     };
@@ -910,6 +919,7 @@ pub async fn store_info(s: &DataState) -> Result<BlobStore> {
         total_bytes: scanned.then(|| usage.by_prefix.values().map(|u| u.0).sum()),
         total_objects: scanned.then(|| usage.by_prefix.values().map(|u| u.1).sum()),
         scanned_at: usage.scanned_at,
+        backed_up_at: crate::files_backup::complete_at(s).await?,
         prefixes,
     })
 }

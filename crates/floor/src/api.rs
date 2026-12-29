@@ -2207,6 +2207,9 @@ pub struct BlobStore {
     /// When usage was last counted (every 15 minutes, or on request).
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub scanned_at: Option<OffsetDateTime>,
+    /// Every file from before then also has a copy off the server. Unset when files aren't copied.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub backed_up_at: Option<OffsetDateTime>,
     pub prefixes: Vec<BlobPrefix>,
 }
 
@@ -3025,6 +3028,27 @@ pub struct BackupStatus {
     pub next_run_at: Option<OffsetDateTime>,
     /// Newest first.
     pub drills: Vec<RestoreDrill>,
+    /// The copy of the projects' files off the server; unset when they aren't copied anywhere.
+    #[serde(default)]
+    pub files: Option<FilesBackup>,
+}
+
+/// How the copy of the projects' files stands. It is brought up to date every hour.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FilesBackup {
+    pub ok: bool,
+    /// Every file from before then has a copy. Unset until the first pass is through.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub complete_at: Option<OffsetDateTime>,
+    /// How many files that was, and how big.
+    pub files: Option<i64>,
+    pub bytes: Option<i64>,
+    /// While a pass runs: since when, and how many files it copied so far.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub running_since: Option<OffsetDateTime>,
+    pub copied: Option<u64>,
+    /// Why the last pass didn't finish.
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

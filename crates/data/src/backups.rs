@@ -289,6 +289,7 @@ async fn drills(s: &DataState) -> Result<Vec<RestoreDrill>> {
 
 pub async fn status(s: &DataState) -> Result<BackupStatus> {
     let drills = drills(s).await?;
+    let files = crate::files_backup::status(s).await?;
     let Some(b) = s.backups.as_ref() else {
         return Ok(BackupStatus {
             configured: false,
@@ -303,6 +304,7 @@ pub async fn status(s: &DataState) -> Result<BackupStatus> {
             last_run: None,
             next_run_at: None,
             drills,
+            files,
         });
     };
     let (running, last_run, off_server) = {
@@ -346,6 +348,7 @@ pub async fn status(s: &DataState) -> Result<BackupStatus> {
         running,
         last_run,
         drills,
+        files,
     })
 }
 

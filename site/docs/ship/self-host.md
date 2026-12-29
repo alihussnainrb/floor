@@ -132,7 +132,7 @@ Leave out `--name` for a super user you have already, and add `--forget-authenti
 Floor backs up Postgres, every project's database included: each change within a minute, and a full or differential backup every night, encrypted. A new server keeps them on its own disk, so losing the disk would lose the data and the backups together. Move them to an S3 bucket:
 
 1. In AWS, make a private bucket in a region near the server, and an access key that may do only this (`s3:ListBucket` on the bucket; `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on what's in it). `deploy/aws/backups-bucket.sh` in [Floor's repository](https://github.com/alihussnainrb/floor) makes both, from AWS CloudShell: `bash backups-bucket.sh my-floor-backups eu-central-1`. The recovery password it also prints is only for a server that GitHub Actions deploys.
-2. On the server, give Floor the bucket. It asks for the key, tries the bucket before it changes anything, and takes the first full backup:
+2. On the server, give Floor the bucket. It asks for the key, tries the bucket before it changes anything, and takes the first full backup. From then on Floor also copies the projects' files there, once an hour; `--no-files` leaves them out:
 
    ```bash
    sudo floor-backups s3 --bucket my-floor-backups --region eu-central-1
@@ -150,7 +150,7 @@ Floor backs up Postgres, every project's database included: each change within a
    sudo floor-backups drill
    ```
 
-Another S3-compatible store works too: add `--endpoint s3.example.com`. `floor-backups status` says where backups are, and the admin panel shows it under **Backups**, with the last drill. Floor alerts you when changes stop arriving there.
+Another S3-compatible store works too: add `--endpoint s3.example.com`. `floor-backups status` says where backups are, and the admin panel shows it under **Backups**, with the last drill. Floor alerts you when changes or files stop arriving there.
 
 **If you lose the server**, install Floor on a new one with the same hostname and run this with what you saved; it can also stop at a moment you choose, with `--time "2026-11-12 09:30:00+05"`:
 
@@ -158,9 +158,11 @@ Another S3-compatible store works too: add `--endpoint s3.example.com`. `floor-b
 sudo floor-backups restore --bucket my-floor-backups --region eu-central-1
 ```
 
-The backups hold the databases. They don't hold the projects' files and app bundles (Garage, on the server's disk) or your other settings in `/etc/floor`, so copy those yourself, and deploy your apps again after a restore.
+It puts back the databases, then the projects' files, sites included. If the files stop halfway, `sudo floor-backups restore-files` goes on. Files are at most about an hour older than what you lost. Their contents are encrypted in the bucket; their names aren't.
 
-`floor-backups` comes with the next Floor release after 25 December 2026. `floor server upgrade` puts it on a server you already have.
+The backups don't hold your other settings in `/etc/floor` or your apps' and functions' builds, so copy the settings yourself, and deploy again after a restore.
+
+`floor-backups` comes with the next Floor release after 25 December 2026. `floor server upgrade` puts it on a server you already have. The projects' files need a release after 29 December 2026; when backups are in S3 already, run `sudo floor-backups s3` once more after that upgrade to start copying them.
 
 ## 6. Upgrade
 

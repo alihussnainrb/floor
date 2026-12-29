@@ -77,6 +77,7 @@ far as the metrics are kept. Floor's own series:
 | `floor_cameras` | project, status | Cameras by status |
 | `floor_backup_last_success_timestamp_seconds` | | The newest finished backup |
 | `floor_backup_wal_failing` | | 1 while Postgres can't send its change log (WAL) to the backups |
+| `floor_files_backup_failing` | | 1 while the copy of the projects' files off the server fails or is overdue; absent when they aren't copied |
 | `floor_service_memory_bytes`, `floor_service_cpu_seconds_total` | service | Each systemd service (`floord`, `postgresql@17-main`, `mediamtx`, …) |
 | `node_cpu_seconds_total` | cpu, mode | The machine's CPU, as the node exporter names it |
 | `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_memory_Swap*_bytes` | | Memory |
@@ -126,6 +127,7 @@ fires, no false resolves. Rules that ship with Floor (turn them off; they can't 
 | Disk filling | the fullest ext4/xfs/btrfs disk > 80% | | critical |
 | Backup missed | no finished backup in 26 hours | | critical |
 | Backups not shipping | Postgres can't send its change log to the backups | 10 min | critical |
+| Files not backed up | `floor_files_backup_failing == 1`: the hourly copy of the projects' files keeps failing | 130 min | critical |
 | Certificate failing | `floor_certificate_failing == 1`: a hostname that points here can't get or renew its certificate | 30 min | critical |
 | Domain not pointing at Floor | `floor_domain_away == 1`: a [customer's own domain](gateway.md#customers-own-domains) points elsewhere | 60 min | warning |
 

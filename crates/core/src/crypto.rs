@@ -90,6 +90,98 @@ impl SecretBox {
     }
 }
 
+/// How much of a file one sealed piece holds.
+pub const FILE_PIECE: usize = 1024 * 1024;
+const TAG_LEN: usize = 16;
+const FILE_MAGIC: &[u8; 8] = b"FLOORBK1";
+const FILE_PREFIX_LEN: usize = 19;
+/// What a sealed file starts with: what it is, and its nonces' random part.
+pub const FILE_HEADER_LEN: usize = FILE_MAGIC.len() + FILE_PREFIX_LEN;
+
+/// How many bytes a file of `plain` bytes takes once sealed: it can be told without reading it.
+pub fn sealed_file_len(plain: u64) -> u64 {
+    let pieces = plain.div_ceil(FILE_PIECE as u64).max(1);
+    FILE_HEADER_LEN as u64 + plain + pieces * TAG_LEN as u64
+}
+
+/// A file sealed or opened piece by piece, so one of any size needs little memory. Each piece has
+/// its number and whether it is the last in its nonce (the STREAM construction): pieces that are
+/// swapped, left out or cut off don't open. The file's name is bound to it as well.
+pub struct FileCipher {
+    cipher: XChaCha20Poly1305,
+    prefix: [u8; FILE_PREFIX_LEN],
+    aad: Vec<u8>,
+    piece: u32,
+}
+
+impl SecretBox {
+    /// Seal a file: write the header first, then every piece, each [`FILE_PIECE`] bytes but the
+    /// last. An empty file is one empty piece.
+    pub fn seal_file(&self, name: &str) -> anyhow::Result<([u8; FILE_HEADER_LEN], FileCipher)> {
+        let mut prefix = [0u8; FILE_PREFIX_LEN];
+        getrandom_fill(&mut prefix)?;
+        let mut header = [0u8; FILE_HEADER_LEN];
+        header[..FILE_MAGIC.len()].copy_from_slice(FILE_MAGIC);
+        header[FILE_MAGIC.len()..].copy_from_slice(&prefix);
+        Ok((header, self.file(name, prefix)))
+    }
+
+    /// Open a sealed file, given its header. Its pieces are [`FILE_PIECE`] and 16 bytes long.
+    pub fn open_file(&self, name: &str, header: &[u8]) -> anyhow::Result<FileCipher> {
+        let prefix = header
+            .strip_prefix(FILE_MAGIC)
+            .and_then(|p| p.try_into().ok())
+            .context("not a file Floor sealed")?;
+        Ok(self.file(name, prefix))
+    }
+
+    fn file(&self, name: &str, prefix: [u8; FILE_PREFIX_LEN]) -> FileCipher {
+        FileCipher {
+            cipher: self.cipher.clone(),
+            prefix,
+            aad: format!("floor:file:{name}").into_bytes(),
+            piece: 0,
+        }
+    }
+}
+
+impl FileCipher {
+    fn next_nonce(&mut self, last: bool) -> anyhow::Result<XNonce> {
+        let mut nonce = [0u8; NONCE_LEN];
+        nonce[..FILE_PREFIX_LEN].copy_from_slice(&self.prefix);
+        nonce[FILE_PREFIX_LEN..NONCE_LEN - 1].copy_from_slice(&self.piece.to_be_bytes());
+        nonce[NONCE_LEN - 1] = u8::from(last);
+        self.piece = self.piece.checked_add(1).context("the file is too big")?;
+        Ok(XNonce::from(nonce))
+    }
+
+    pub fn seal(&mut self, piece: &[u8], last: bool) -> anyhow::Result<Vec<u8>> {
+        let nonce = self.next_nonce(last)?;
+        self.cipher
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg: piece,
+                    aad: &self.aad,
+                },
+            )
+            .map_err(|_| anyhow!("encryption failed"))
+    }
+
+    pub fn open(&mut self, piece: &[u8], last: bool) -> anyhow::Result<Vec<u8>> {
+        let nonce = self.next_nonce(last)?;
+        self.cipher
+            .decrypt(
+                &nonce,
+                Payload {
+                    msg: piece,
+                    aad: &self.aad,
+                },
+            )
+            .map_err(|_| anyhow!("it doesn't open: another master key, or not the file it was"))
+    }
+}
+
 fn associated_data(project_id: Uuid, name: &str) -> Vec<u8> {
     format!("floor:secret:{project_id}:{name}").into_bytes()
 }
@@ -112,6 +204,62 @@ mod tests {
         let id = Uuid::now_v7();
         let sealed = sb.seal(id, "SMTP_PASSWORD", b"hunter2").unwrap();
         assert_eq!(sb.open(id, "SMTP_PASSWORD", &sealed).unwrap(), b"hunter2");
+    }
+
+    #[test]
+    fn files_in_pieces() {
+        let sb = test_box();
+        let sealed = |pieces: &[&[u8]]| {
+            let (header, mut c) = sb.seal_file("p/a.jpg").unwrap();
+            let n = pieces.len();
+            let out: Vec<Vec<u8>> = pieces
+                .iter()
+                .enumerate()
+                .map(|(i, p)| c.seal(p, i + 1 == n).unwrap())
+                .collect();
+            (header, out)
+        };
+        let full = vec![1u8; FILE_PIECE];
+        let (h, p) = sealed(&[&full, b"end"]);
+        let bytes = h.len() + p.iter().map(Vec::len).sum::<usize>();
+        assert_eq!(bytes as u64, sealed_file_len(FILE_PIECE as u64 + 3));
+        let mut o = sb.open_file("p/a.jpg", &h).unwrap();
+        assert_eq!(o.open(&p[0], false).unwrap(), full);
+        assert_eq!(o.open(&p[1], true).unwrap(), b"end");
+        // Cut off, out of order, or under another name.
+        assert!(
+            sb.open_file("p/a.jpg", &h)
+                .unwrap()
+                .open(&p[0], true)
+                .is_err()
+        );
+        assert!(
+            sb.open_file("p/a.jpg", &h)
+                .unwrap()
+                .open(&p[1], true)
+                .is_err()
+        );
+        assert!(
+            sb.open_file("p/b.jpg", &h)
+                .unwrap()
+                .open(&p[0], false)
+                .is_err()
+        );
+        assert!(sb.open_file("p/a.jpg", b"something else").is_err());
+
+        let (h, p) = sealed(&[b""]);
+        assert_eq!((h.len() + p[0].len()) as u64, sealed_file_len(0));
+        assert_eq!(
+            sb.open_file("p/a.jpg", &h)
+                .unwrap()
+                .open(&p[0], true)
+                .unwrap(),
+            b""
+        );
+        assert_eq!(
+            sealed_file_len(FILE_PIECE as u64),
+            27 + FILE_PIECE as u64 + 16
+        );
     }
 
     #[test]

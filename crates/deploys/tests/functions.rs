@@ -140,6 +140,7 @@ fn data(db: PgPool) -> DataState {
             valkey_host: None,
             blob: None,
             backup_repository: None,
+            files_backup: None,
         },
     )
     .unwrap()

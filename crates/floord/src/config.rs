@@ -744,6 +744,28 @@ pub struct DataConfig {
 pub struct BackupsConfig {
     /// Where the repository is, as shown in the console, e.g. `Amazon S3 · floor-backups`.
     pub repository: String,
+    /// Where the projects' files are copied to, for blob storage on the server's own disk
+    /// (`floor-backups` sets it); unset leaves them with one copy.
+    pub files: Option<FilesBackupConfig>,
+}
+
+/// An S3 bucket, and a key that may list, read, write and delete in it.
+#[derive(Debug, Deserialize)]
+pub struct FilesBackupConfig {
+    pub endpoint: String,
+    pub region: String,
+    pub bucket: String,
+    /// The folder in it.
+    #[serde(default = "default_files_prefix")]
+    pub prefix: String,
+    pub access_key_id: String,
+    pub secret_access_key: Redacted,
+    #[serde(default)]
+    pub path_style: bool,
+}
+
+fn default_files_prefix() -> String {
+    "files".into()
 }
 
 /// One bucket on R2, Garage or any S3-compatible store; projects get `<project>/` in it.

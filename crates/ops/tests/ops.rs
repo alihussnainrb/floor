@@ -81,7 +81,7 @@ async fn audit_and_alerts(db: PgPool) {
     let (status, o) = call(&app, Method::GET, "/v1/admin/alerts", None).await;
     assert_eq!(status, StatusCode::OK, "{o}");
     let rules = o["rules"].as_array().unwrap();
-    assert_eq!(rules.len(), 10);
+    assert_eq!(rules.len(), 11);
     assert!(
         rules
             .iter()

@@ -90,6 +90,25 @@ pub async fn backups(client: &Client, cmd: BackupsCmd, json: bool) -> anyhow::Re
             if let Some(from) = s.restore_from {
                 println!("Restore to   any point since {}", when(from));
             }
+            println!(
+                "Files        {}",
+                match &s.files {
+                    None => "not copied off the server".to_owned(),
+                    Some(f) => [
+                        f.complete_at.map(|t| format!(
+                            "{} copied as of {}",
+                            f.files.unwrap_or(0),
+                            when(t)
+                        )),
+                        f.copied.map(|n| format!("being copied now, {n} so far")),
+                        f.error.clone(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .reduce(|a, b| format!("{a} · {b}"))
+                    .unwrap_or_else(|| "the first copy starts soon".to_owned()),
+                }
+            );
             if let Some(r) = &s.running {
                 println!(
                     "Running      {} backup since {}",
