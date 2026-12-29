@@ -85,7 +85,7 @@ the project's own address: copy the whole call from Auth › Keys and URLs.
 ```ts
 import { createAuth } from '@usefloor/floor'
 
-const auth = createAuth({ url: 'https://sac.floor.example', project: 'sac', key: 'pk_sac_…' })
+const auth = createAuth({ url: 'https://oak.floor.example', project: 'oak', key: 'pk_oak_…' })
 const { methods } = await auth.settings()
 
 await auth.signInWithPassword({ email, password })        // or { username, password }

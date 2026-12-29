@@ -55,14 +55,14 @@ pub struct PlateEvent {
 #[mqtt("+/events")]
 pub async fn events(cx: Cx, msg: Mqtt<PlateEvent>) -> Result<()> {
     let e = msg.body;
-    // msg.device is "dev-1" for sac/dev-1/events
+    // msg.device is "dev-1" for oak/dev-1/events
     // …
     Ok(())
 }
 ```
 
-- **The filter is inside the project's prefix.** In project `sac`, `+/events` hears `sac/+/events`, and `#` hears `sac/#`. A filter that starts with `/` or `$` doesn't compile. `+` is one level; `#` is the rest.
-- **`Mqtt<T>`** parses a JSON payload into `T`. It has `topic` (the full topic, `sac/dev-1/events`), `device` (the level after the project, by Floor's topic layout), `body` and `retain`. A payload that doesn't parse is an error ack that says why.
+- **The filter is inside the project's prefix.** In project `oak`, `+/events` hears `oak/+/events`, and `#` hears `oak/#`. A filter that starts with `/` or `$` doesn't compile. `+` is one level; `#` is the rest.
+- **`Mqtt<T>`** parses a JSON payload into `T`. It has `topic` (the full topic, `oak/dev-1/events`), `device` (the level after the project, by Floor's topic layout), `body` and `retain`. A payload that doesn't parse is an error ack that says why.
 - **`MqttRaw`** gives the payload as bytes, in `payload`, with the same `topic`, `device` and `retain`.
 - **One handler per message:** the first filter that matches the topic gets it. Keep filters from overlapping.
 
@@ -217,7 +217,7 @@ pub async fn prune(cx: Cx) -> Result<()> {
 ```
 
 - **The schedule** has five fields (minute, hour, day, month, weekday), or is `@hourly`, `@daily`, `@weekly`, `@monthly` or `@yearly`.
-- **The time zone** is the project's (**Settings › Time zone** in the console, or `floor projects update sac --timezone Europe/Berlin`). Give one schedule another with `tz`: `#[cron("@daily", tz = "UTC")]`.
+- **The time zone** is the project's (**Settings › Time zone** in the console, or `floor projects update oak --timezone Europe/Berlin`). Give one schedule another with `tz`: `#[cron("@daily", tz = "UTC")]`.
 - **Runs are jobs.** When a version goes live, Floor sets the project's cron entries to exactly its schedules, named `floor.<name>`, and removes the ones it dropped. Each run is a job on the queue `floor.cron.<name>`, delivered one at a time. A run that falls during a deploy or a restart waits and runs on the new version.
 - **The name** is the tick name (`prune.prune`), lowercased; it must be 53 characters or fewer.
 

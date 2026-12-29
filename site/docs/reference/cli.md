@@ -83,7 +83,7 @@ elsewhere doesn't send it.
 | `floor prepare [--database-url <url>]` | Check the backend's `query!` SQL against its migrated dev database and keep what builds need in `.sqlx/`. Commit it: deploys and CI then check offline. |
 
 `floor dev` runs against the project in `floor.toml` unless `--project` names another; use a
-dev environment (`--project sac-dev`), not production, because Floor sends that project's
+dev environment (`--project oak-dev`), not production, because Floor sends that project's
 triggers to your backend. Its database defaults to `<name>_dev` on the local Postgres
 (`FLOOR_DEV_POSTGRES`). `floor new route`, `job` and `mqtt` write TypeScript in a project of
 TypeScript functions; functions have no `--every`. `--floor-path <dir>` on `floor new` uses the
@@ -156,7 +156,7 @@ console. Only an owner of the team can add or remove a domain; everyone in it ca
 | `floor db list \| show <project>` | Project databases, with size and connections. |
 | `floor db create <project>` | Create the project's database and its `<project>_app` role. |
 | `floor db update <project>` | Install more extensions or change the connection limit. |
-| `floor db url <project>` | Print the connection URL, password included: `psql "$(floor db url sac)"`. |
+| `floor db url <project>` | Print the connection URL, password included: `psql "$(floor db url oak)"`. |
 | `floor db migrate <project> --source <dir>` | Apply a directory of sqlx migrations to the project's database. |
 | `floor db rotate-password <project>` | Give the role a new password and print the new URL. The project's functions start again with it; other backends get it when they restart. |
 | `floor db delete <project> --yes` | Drop the database and its role, for good. |

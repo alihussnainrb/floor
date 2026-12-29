@@ -74,7 +74,7 @@ The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
   Everything) or Custom; from the CLI, `--area`:
   ```bash
   floor tokens create "cargo publish on my laptop" --area packages:write --days 90
-  floor tokens create "Codex, looking at sac" --area watch --area deploys --project sac
+  floor tokens create "Codex, looking at oak" --area watch --area deploys --project oak
   ```
   | Area | Routes (after `/v1`, or after `/v1/projects/{slug}`) |
   |---|---|
@@ -88,7 +88,7 @@ The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
 
   Outside its areas a token gets 403 with the areas it has. The MCP server takes any token; each
   tool call is checked against the token's areas like any other request.
-- **Projects** (`--project sac`, repeatable): a token limited to projects reaches only routes
+- **Projects** (`--project oak`, repeatable): a token limited to projects reaches only routes
   under those projects' `/v1/projects/{slug}`, plus the package registries, which belong to no
   project. Routes across projects (the device list, logs) are then out of its reach.
 - **A token stops working** when:

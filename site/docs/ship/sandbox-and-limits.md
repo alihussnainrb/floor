@@ -29,7 +29,7 @@ The engine's socket (`/run/floor/link.sock`) is mounted in, which is how `Cx` re
 | Variable | |
 |---|---|
 | `PORT` | the port to serve HTTP on, on 127.0.0.1; the gateway sends requests here. It's between 20000 and 29999, and the only one of those an app may listen on |
-| `FLOOR_PROJECT` | the project, e.g. `sac` or `sac-staging` |
+| `FLOOR_PROJECT` | the project, e.g. `oak` or `oak-staging` |
 | `FLOOR_ENVIRONMENT` | `production`, or the environment's name (`staging`) |
 | `FLOOR_DEPLOYMENT` | this deployment's id |
 | `DATABASE_URL` | the project's database, when it has one (unless a variable sets it) |
@@ -107,10 +107,10 @@ The backend's standard output and error go to the server's system journal, tagge
 floor::tracing::info!(lane = e.lane_id, plate = %e.plate, "gate opened");
 ```
 
-- **Where to read them.** `floor logs sac` (add `--follow` to keep reading, `--level error`, or a term such as `route:/api/gates`), or the console's **Watch › Logs**. The journal keeps at most 1 GB and 14 days.
+- **Where to read them.** `floor logs oak` (add `--follow` to keep reading, `--level error`, or a term such as `route:/api/gates`), or the console's **Watch › Logs**. The journal keeps at most 1 GB and 14 days.
 - **What's in a line.** On a server the framework writes JSON, so each field can be searched. A line your handler writes carries its request's `request_id`, `method` and `route`, or its `trigger`. A backend of your own should print one JSON object per line, with `level` and `message`.
-- **The level.** `FLOOR_LOG` sets the filter; the default is `info,sqlx=warn`. Set it as a variable: `floor deployments set-var sac FLOOR_LOG debug`. It applies from the next deploy.
-- **During a deploy.** The deployment's own log (its console page, or `floor deployments show sac <id>`) has every step, the migration output, and the last lines of a backend that didn't start.
+- **The level.** `FLOOR_LOG` sets the filter; the default is `info,sqlx=warn`. Set it as a variable: `floor deployments set-var oak FLOOR_LOG debug`. It applies from the next deploy.
+- **During a deploy.** The deployment's own log (its console page, or `floor deployments show oak <id>`) has every step, the migration output, and the last lines of a backend that didn't start.
 - **While you develop.** `floor dev` streams the log with a line per request and trigger ([Dev loop](/docs/build/dev-loop)).
 
 ## Functions

@@ -20,7 +20,7 @@ A camera is a stream one of the project's devices pushes to `<project>/<device>/
 ```bash
 floor media add sl gate-1 --device SL-CAM-01 --stream cam1 --label "Gate 1 entry"
 floor media add stc parc-n1 --device STC-EDGE-03 --stream n1 --always-on
-floor media add sac gate-2-exit --device SAC-GW-2 --stream exit --record --record-days 7
+floor media add oak gate-2-exit --device OAK-GW-2 --stream exit --record --record-days 7
 floor media cameras
 ```
 
@@ -117,7 +117,7 @@ fMP4) under its recordings folder.
   `media/recordings/<camera>/<date>/<start>.mp4`, deletes the local file, and lists it with a
   signed link:
   ```bash
-  floor media recordings sac gate-2-exit
+  floor media recordings oak gate-2-exit
   ```
 - **Retention.** Uploads older than the camera's `record_days` are deleted. Without blob
   storage, segments stay on MediaMTX's disk and MediaMTX deletes them after `record_days`.

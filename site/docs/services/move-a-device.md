@@ -67,7 +67,7 @@ These belong to Floor. Use them for what they're for, through the SDK's own call
 Everything else goes under `app/`. A topic such as `gates/7/display` becomes `app/display`:
 
 ```rust
-let config = Config::new("https://sac.floor.example", "sac", "GATE-07")
+let config = Config::new("https://oak.floor.example", "oak", "GATE-07")
     .subscribe("app/display");                       // arrives as Event::Message
 
 conn.publish("app/lane", b"closed".to_vec(), QoS::AtLeastOnce, false).await?;
@@ -99,7 +99,7 @@ tracing_subscriber::fmt().init();
 ```
 
 ```text
-WARN floor_device::connection: dropped a message that isn't in Floor's format; see https://usefloor.dev/docs/services/move-a-device topic=sac/GATE-07/cmd bytes=37 error=invalid type: integer `831`, expected a string at line 1 column 11
+WARN floor_device::connection: dropped a message that isn't in Floor's format; see https://usefloor.dev/docs/services/move-a-device topic=oak/GATE-07/cmd bytes=37 error=invalid type: integer `831`, expected a string at line 1 column 11
 ```
 
 In C, `floor_handle_message` returns `FLOOR_ERR_PROTOCOL` for it. The ESP-IDF port logs that for you.

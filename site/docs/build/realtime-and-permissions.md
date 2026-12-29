@@ -10,8 +10,8 @@ Two small files at the crate's root describe a backend to the outside: `permissi
 A user's roles are their roles in the project, set in Floor: the project defines them, and each user holds one. Floor puts them in the user's access token, and the backend reads them from there.
 
 ```bash
-floor roles set sac admin guard "resident=Lives on site"
-floor invite --email guard@example.com --name "Gate 3 guard" --role sac:guard
+floor roles set oak admin guard "resident=Lives on site"
+floor invite --email guard@example.com --name "Gate 3 guard" --role oak:guard
 ```
 
 See [Sign-in](/docs/services/sign-in) for users, organizations and service clients.

@@ -30,7 +30,7 @@ let org = cx.org()?;              // 403 when the caller isn't in an organizatio
 if cx.can("gates:open") { /* … */ }
 cx.require("vehicles:write")?;    // 403 unless the caller's roles allow it
 let hw = cx.device()?;            // on a #[post(device)] route: the device's hardware id
-let slug = cx.project();          // "sac", or "sac-staging" in an environment
+let slug = cx.project();          // "oak", or "oak-staging" in an environment
 ```
 
 `user()` has `sub`, `kind` (`user`, `service` or `device`), `org`, `roles`, `email` and `name`. Trigger handlers have no caller, so `user()` and `org()` are errors there. See [Realtime and permissions](/docs/build/realtime-and-permissions).
@@ -47,7 +47,7 @@ cx.publish(Lanes, &LaneCard { lane: 1, plate: "LEB-4821".into(), action: "open".
 
 ## MQTT
 
-Publish to a device, inside the project's prefix (`dev-1/config` is `sac/dev-1/config`):
+Publish to a device, inside the project's prefix (`dev-1/config` is `oak/dev-1/config`):
 
 ```rust
 cx.mqtt_publish("dev-1/display", r#"{"text":"Welcome"}"#, false).await?;
@@ -226,9 +226,9 @@ floor::tracing::info!(lane, plate = %e.plate, "opened");
 Logs go to `floor dev`'s output while you edit. Deployed, read them with `floor logs` or in the console under **Watch › Logs**, where every field can be searched:
 
 ```bash
-floor logs sac plate:KBX-4471                # your own field
-floor logs sac --level error --since 6h
-floor logs sac request_id:01a29b97… --follow
+floor logs oak plate:KBX-4471                # your own field
+floor logs oak --level error --since 6h
+floor logs oak request_id:01a29b97… --follow
 ```
 
 A line you write in a route's handler also carries its `request_id`, `method` and `route`, and one in a trigger's handler its `trigger` (`trigger:mqtt*`). `FLOOR_LOG` sets the filter (default `info,sqlx=warn`).

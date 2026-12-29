@@ -12,7 +12,7 @@ Floor gives every device its identity. The device keeps its own private key; Flo
 A claim code is printed on the device's label. With `--auto-approve`, a device that presents it is approved at once (each code works once):
 
 ```bash
-floor claim-codes create sac --count 20 --label "Gate controllers, batch 3" --auto-approve
+floor claim-codes create oak --count 20 --label "Gate controllers, batch 3" --auto-approve
 ```
 
 The codes are printed once. Without `--auto-approve`, or without a code, a claiming device waits in quarantine for an operator. In the console, codes are under **Fleet › Devices › Pre-register claim codes**.
@@ -24,7 +24,7 @@ Devices with a certificate from your factory's CA can join without codes: in **F
 `floor devices simulate` runs the whole device protocol from your machine: it makes a key, claims, waits for approval, gets a token and connects to MQTT. It speaks plain MQTT, so run it against a Floor on your machine ([Dev loop](/docs/build/dev-loop)):
 
 ```bash
-floor devices simulate sac --hardware-id GATE-07 --stay 60 --health-every 5
+floor devices simulate oak --hardware-id GATE-07 --stay 60 --health-every 5
 ```
 
 `--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware. For firmware there are SDKs that speak the whole protocol: [ESP32](/docs/services/device-sdk-esp32) with ESP-IDF or Arduino, the [C SDK](/docs/services/device-sdk-c) on other microcontrollers, and the [Rust SDK](/docs/services/device-sdk-rust) on Linux devices and gateways. For a device that already has MQTT code of its own, see [Move an existing device to the SDK](/docs/services/move-a-device). A Linux device that needs no program of its own can run [floor-agent](/docs/services/floor-connect#1-put-a-device-on-floor), which also lets you open a shell on it.
@@ -34,35 +34,35 @@ floor devices simulate sac --hardware-id GATE-07 --stay 60 --health-every 5
 Without an auto-approve code the device shows as waiting. Compare the key fingerprint with the one the device prints (serial console or display), then approve it:
 
 ```bash
-floor devices list sac --status pending
-floor devices approve sac/GATE-07
+floor devices list oak --status pending
+floor devices approve oak/GATE-07
 ```
 
 In the console: **Fleet › Devices**, under **Waiting to join**. To shut a device out later:
 
 ```bash
-floor devices revoke sac/GATE-07      # no new tokens; it's disconnected from MQTT at once
+floor devices revoke oak/GATE-07      # no new tokens; it's disconnected from MQTT at once
 ```
 
 ## 4. What the firmware does
 
 **First boot.** Make a P-256 key pair and keep the private key (NVS on an ESP32, a root-only file on Linux). Make a new one only on factory reset. The device also needs its **hardware id** (1 to 64 letters, digits, `.`, `_` or `-`; it becomes part of its topics), the **project** slug, and optionally its **claim code**.
 
-The firmware talks to your **project's address**. Copy yours from the project's settings in the console; the examples here use `sac.floor.example`. The address starts answering devices once the project has a claim code, a device type or an enrollment group, so make one of those before the first device calls; its certificate takes a minute or two. On a Floor you run yourself without project addresses, use its public URL.
+The firmware talks to your **project's address**. Copy yours from the project's settings in the console; the examples here use `oak.floor.example`. The address starts answering devices once the project has a claim code, a device type or an enrollment group, so make one of those before the first device calls; its certificate takes a minute or two. On a Floor you run yourself without project addresses, use its public URL.
 
 **Claim** once, and again after a factory reset:
 
 ```http
-POST https://sac.floor.example/v1/devices/claim
+POST https://oak.floor.example/v1/devices/claim
 Content-Type: application/json
 
 {
-  "project": "sac",
+  "project": "oak",
   "hardware_id": "GATE-07",
   "public_key": { "kty": "EC", "crv": "P-256", "x": "<base64url>", "y": "<base64url>" },
   "claim_code": "K4M7-77Q2-X9AB",
   "certificate_chain": null,
-  "kind": "SAC gate controller",
+  "kind": "Oak gate controller",
   "firmware_version": "3.0.11"
 }
 ```
@@ -77,12 +77,12 @@ Content-Type: application/json
 
 ```json
 header:  { "alg": "ES256", "typ": "JWT" }
-payload: { "iss": "sac/GATE-07", "aud": "https://sac.floor.example/v1/devices/token",
+payload: { "iss": "oak/GATE-07", "aud": "https://oak.floor.example/v1/devices/token",
            "iat": <now>, "exp": <now + 120> }
 ```
 
 ```http
-POST https://sac.floor.example/v1/devices/token
+POST https://oak.floor.example/v1/devices/token
 Content-Type: application/json
 
 { "assertion": "<jwt>", "firmware_version": "3.0.11" }
@@ -93,9 +93,9 @@ Content-Type: application/json
   "access_token": "<device token>",
   "token_type": "Bearer",
   "expires_in": 3600,
-  "mqtt_username": "sac:GATE-07",
-  "mqtt_topics": "sac/GATE-07/#",
-  "media_path": "sac/GATE-07"
+  "mqtt_username": "oak:GATE-07",
+  "mqtt_topics": "oak/GATE-07/#",
+  "media_path": "oak/GATE-07"
 }
 ```
 
@@ -103,8 +103,8 @@ A `403` means the device is still waiting for approval or was revoked: retry eve
 
 **Connect to MQTT** with username `mqtt_username` and password `access_token`:
 
-- MQTT over TLS at `mqtts://sac.floor.example:8883`;
-- or MQTT over WebSocket at `wss://sac.floor.example/mqtt` (subprotocol `mqtt`), for devices that can only reach HTTPS.
+- MQTT over TLS at `mqtts://oak.floor.example:8883`;
+- or MQTT over WebSocket at `wss://oak.floor.example/mqtt` (subprotocol `mqtt`), for devices that can only reach HTTPS.
 
 The broker closes the connection when the token expires, so fetch a new token a few minutes before `expires_in` runs out and reconnect with it. Pick that moment once for each token: a device that picks again after every connect can go round in circles. When the broker answers "not authorized", get a new token before the next try.
 
@@ -116,14 +116,14 @@ A device may publish and subscribe only under `<project>/<hardware id>/`. Everyt
 
 | Topic | Direction | What |
 |---|---|---|
-| `sac/GATE-07/health` | device → Floor | JSON: `rssi_dbm`, `uptime_s`, `free_heap_kb`, `temp_c`, any other short fields; once a minute is plenty |
-| `sac/GATE-07/events`, `telemetry`, `logs` | device → Floor | product data |
-| `sac/GATE-07/telemetry/batch` | device → Floor | a JSON array of up to 500 readings, each with its own `ts` |
-| `sac/GATE-07/config` | Floor → device | desired config, retained |
-| `sac/GATE-07/state` | device → Floor | the config it runs now, retained |
-| `sac/GATE-07/cmd` | Floor → device | commands, in [Floor's format](/docs/services/move-a-device#4-send-messages-in-floors-format) |
-| `sac/GATE-07/cmd/ack` | device → Floor | answers to commands |
-| `sac/GATE-07/app/…` | either | anything product-specific |
+| `oak/GATE-07/health` | device → Floor | JSON: `rssi_dbm`, `uptime_s`, `free_heap_kb`, `temp_c`, any other short fields; once a minute is plenty |
+| `oak/GATE-07/events`, `telemetry`, `logs` | device → Floor | product data |
+| `oak/GATE-07/telemetry/batch` | device → Floor | a JSON array of up to 500 readings, each with its own `ts` |
+| `oak/GATE-07/config` | Floor → device | desired config, retained |
+| `oak/GATE-07/state` | device → Floor | the config it runs now, retained |
+| `oak/GATE-07/cmd` | Floor → device | commands, in [Floor's format](/docs/services/move-a-device#4-send-messages-in-floors-format) |
+| `oak/GATE-07/cmd/ack` | device → Floor | answers to commands |
+| `oak/GATE-07/app/…` | either | anything product-specific |
 
 **Readings that must arrive** go at QoS 1. Floor acknowledges a reading or a batch once it has stored it, so a device can keep its copy until then and send it again on the next connection. Floor stores a reading once however often it comes, by device, field and `ts`. It files a reading at its `ts` when that's within the last 7 days. The SDKs do all of this.
 
@@ -142,7 +142,7 @@ The device's page in the console says so for a day after, and `slowed_at`, `drop
 
 ## 6. Hear the device in the backend
 
-A file in `on/` handles MQTT messages. The filter is inside the project's prefix, so `+/events` means `sac/+/events`:
+A file in `on/` handles MQTT messages. The filter is inside the project's prefix, so `+/events` means `oak/+/events`:
 
 ```rust
 // on/mqtt/events.rs
@@ -157,7 +157,7 @@ pub struct PlateEvent {
 
 #[mqtt("+/events")]
 pub async fn events(cx: Cx, msg: Mqtt<PlateEvent>) -> Result<()> {
-    // msg.device is "GATE-07", msg.topic is "sac/GATE-07/events", msg.body the parsed JSON.
+    // msg.device is "GATE-07", msg.topic is "oak/GATE-07/events", msg.body the parsed JSON.
     let e = msg.body;
     floor::tracing::info!(device = %msg.device, plate = %e.plate, lane = e.lane_id, "plate read");
     Ok(())
@@ -165,7 +165,7 @@ pub async fn events(cx: Cx, msg: Mqtt<PlateEvent>) -> Result<()> {
 ```
 
 - **`Mqtt<T>`** parses a JSON payload; **`MqttRaw`** gives the bytes (`payload`).
-- **Delivery is at least once.** A handler that changes data should notice an event it has seen; SAC's gate keeps each `event_id`.
+- **Delivery is at least once.** A handler that changes data should notice an event it has seen; Oak's gate keeps each `event_id`.
 - **`Ok` acks the message.** An `Err` is logged, counted and acked with its message.
 
 Device events (presence, health, config, commands) come to a `#[device(…)]` handler:
@@ -228,7 +228,7 @@ pub async fn answered(cx: Cx, ev: DeviceEvent) -> Result<()> {
 }
 ```
 
-From a terminal: `floor devices command sac/GATE-07 open_gate --args '{"lane":2}'` sends one and waits for the answer, and `floor devices commands sac/GATE-07` lists recent ones.
+From a terminal: `floor devices command oak/GATE-07 open_gate --args '{"lane":2}'` sends one and waits for the answer, and `floor devices commands oak/GATE-07` lists recent ones.
 
 ## 8. Change a device's desired config
 
@@ -248,7 +248,7 @@ The settings in `set` change, the names in the last argument are removed, and th
 { "version": 14, "config": { "plate_min_confidence": 0.8, "health_interval_s": 60 } }
 ```
 
-It applies what it can and publishes what it now runs on `<device>/state`, retained: the settings object, or the same `{"version", "config"}` shape. The console compares the two setting by setting ("In sync" or "Pending"). From a terminal: `floor devices config sac/GATE-07 --set plate_min_confidence=0.8`.
+It applies what it can and publishes what it now runs on `<device>/state`, retained: the settings object, or the same `{"version", "config"}` shape. The console compares the two setting by setting ("In sync" or "Pending"). From a terminal: `floor devices config oak/GATE-07 --set plate_min_confidence=0.8`.
 
 Use `cx.set_device_config` rather than publishing on `config` yourself, so Floor keeps the desired config and its version.
 
@@ -276,8 +276,8 @@ if !gate.online {
 With the CLI:
 
 ```bash
-floor devices list sac --offline --search "gate 7"
-floor devices list sac --org acme --firmware 1.4.2 --limit 20
+floor devices list oak --offline --search "gate 7"
+floor devices list oak --org acme --firmware 1.4.2 --limit 20
 ```
 
 **Not released yet.** These filters need version 0.7.1 of the CLI. Until it's out, only `--status` works.
@@ -285,10 +285,10 @@ floor devices list sac --org acme --firmware 1.4.2 --limit 20
 Over HTTP, with an access token that reaches the project, ask for a page with `limit` (at most 500):
 
 ```http
-GET /v1/projects/sac/devices?online=false&limit=100
+GET /v1/projects/oak/devices?online=false&limit=100
 → { "devices": [ … ], "next": "eyJzb3J0…" }
 
-GET /v1/projects/sac/devices?online=false&limit=100&cursor=eyJzb3J0…
+GET /v1/projects/oak/devices?online=false&limit=100&cursor=eyJzb3J0…
 → { "devices": [ … ], "next": null }
 ```
 
@@ -304,7 +304,7 @@ Pass `next` back as `cursor`, with the same filters, until it's `null`. Without 
 | `ids` | up to 100 devices by hardware ID, with commas between them |
 | `sort` | the order: `id` (hardware ID, the default), `attention` (what needs someone first) or `recent` (the last heard from first) |
 
-For the numbers alone, `GET /v1/projects/sac/fleet/counts` takes the same filters and answers how many match, by state, type, firmware version and organization.
+For the numbers alone, `GET /v1/projects/oak/fleet/counts` takes the same filters and answers how many match, by state, type, firmware version and organization.
 
 ## Let devices call the backend over HTTP
 
@@ -335,7 +335,7 @@ Use this for what MQTT does badly, such as asking for an upload URL ([Files](/do
 
 ## Publish to a device's topics yourself
 
-`cx.mqtt_publish(topic, payload, retain)` publishes inside the project's prefix: `cx.mqtt_publish("GATE-07/app/display", "Welcome", false)` goes to `sac/GATE-07/app/display`. Prefer commands when you need to know the device got it, and don't publish on `cmd` or `config` yourself: the SDKs drop what isn't in Floor's format. A project keeps up to 40,000 retained messages (24 MiB); past that, a retained publish is refused until you clear some by publishing an empty one to their topics.
+`cx.mqtt_publish(topic, payload, retain)` publishes inside the project's prefix: `cx.mqtt_publish("GATE-07/app/display", "Welcome", false)` goes to `oak/GATE-07/app/display`. Prefer commands when you need to know the device got it, and don't publish on `cmd` or `config` yourself: the SDKs drop what isn't in Floor's format. A project keeps up to 40,000 retained messages (24 MiB); past that, a retained publish is refused until you clear some by publishing an empty one to their topics.
 
 ## Testing
 
