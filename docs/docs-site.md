@@ -1,7 +1,8 @@
 # The public site: the landing page and the docs (usefloor.dev)
 
 Floor's guides and reference for product developers and their AI agents, public, on Floor's own
-site (`floor_docs::FLOOR_SITE`, today https://usefloor.dev, on Vercel). floord serves no
+site (`floor_docs::FLOOR_SITE`, today https://usefloor.dev, on Vercel until it switches to
+Cloudflare: [cloudflare.md](cloudflare.md)). floord serves no
 docs and no landing page: `/` on any Floor is the console, which sends anyone not signed in to
 its sign-in page, and the console's Docs links lead to Floor's site. Its parts:
 
@@ -35,7 +36,8 @@ The site also serves `/robots.txt`, `/sitemap.xml` (the landing page and every d
 (`public/og.png`, 1200x630) and the app icons (`apple-touch-icon.png`, `icon-192.png`,
 `icon-512.png`) are committed PNGs made by `node scripts/brand-images.mjs`: run it again after
 changing the headline (`headline` in `lib/seo.ts`, which the home page shows too), the colours or
-the mark. A new headline also goes in the image's description in `console/index.html`.
+the mark. A new headline also goes in the image's description in `console/index.html`, and in the demo
+video (`public/demo/floor-fleet.mp4`), which shows it at the start and end, with its captions (`.vtt`).
 
 The console's card is in `console/index.html`, with the same image from Floor's site. Every console
 page has that one card: link previews don't run scripts, and nothing about a project may show in one.

@@ -247,8 +247,9 @@ jobs:
           sudo journalctl -u 'floor-fn@*' -n 200 --no-pager -o short-precise
           sudo journalctl -k -n 100 --no-pager | grep -iE 'apparmor|oom|seccomp' || true
 
-  # Floor's site: the landing page and the docs (Fumadocs, static export on Vercel), with the
-  # docs for agents (.md pages, llms.txt, pages.json for floord's docs search).
+  # Floor's site: the landing page and the docs (Fumadocs, static export), with the docs for
+  # agents (.md pages, llms.txt, pages.json for floord's docs search). And what deploy.yml puts on
+  # Cloudflare, without putting it there.
   docs-site:
     runs-on: ubuntu-latest
     defaults:
@@ -263,6 +264,8 @@ jobs:
       - run: bun run types:check
       - run: bun run build
       - run: test -f out/docs.html && test -f out/docs/search.json && test -d out/_next/static && test -f out/docs/llms.txt && test -f out/docs/pages.json && test -f out/docs/start/install.md
+      - run: cd ../../console && bun install --frozen-lockfile && bun run build
+      - run: ../../deploy/cloudflare/build.sh && ../../deploy/cloudflare/deploy.sh --dry-run
 
   image:
     runs-on: ubuntu-latest

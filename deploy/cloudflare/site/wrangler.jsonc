@@ -1,0 +1,14 @@
+// The landing page and the docs: static files only, no code (docs/cloudflare.md).
+{
+  "name": "floor-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "../dist/site",
+    "not_found_handling": "404-page"
+  },
+  // Takes effect only while usefloor.dev's DNS record is proxied by Cloudflare.
+  "routes": [{ "pattern": "usefloor.dev/*", "zone_name": "usefloor.dev" }],
+  // floor-site.<account>.workers.dev, to look at it without that.
+  "workers_dev": true,
+  "preview_urls": false
+}
