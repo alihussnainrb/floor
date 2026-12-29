@@ -27,10 +27,10 @@ can't change DNS records; a person does it in Cloudflare's dashboard.
 
 1. Look at the site on `floor-site.<account>.workers.dev`: a docs page, search, a `.md` page,
    `/install.sh`, the landing page's video (in Safari too).
-2. In the `usefloor.dev` zone, turn the proxy on for `usefloor.dev` (both of its A records) first, and for `www` once that
-   answers. Vercel sends `usefloor.dev` to `www`, and Cloudflare does the opposite: with only `www`
-   switched, the two send people round in circles.
-3. Check that `https://usefloor.dev/docs/pages.json` answers: every floord's docs search reads it.
+2. In the `usefloor.dev` zone, turn the proxy on for `usefloor.dev` (both of its A records), and for
+   `www` once that answers.
+3. Check that `https://usefloor.dev/docs/pages.json` answers (every floord's docs search reads it),
+   and `https://usefloor.dev/og.png` without a redirect (link previews on X need that).
 4. After a week without trouble, remove the Vercel project, `site/app/vercel.json` and what
    `site/app/README.md` says about it.
 
