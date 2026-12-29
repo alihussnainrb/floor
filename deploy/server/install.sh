@@ -42,6 +42,21 @@ if [ -f "$here/deploy.env" ]; then
     . "$here/deploy.env"
 fi
 
+# And the bucket its backups go to, with the key to it: read once, and never left on the disk.
+backups_bucket='' backups_region='' backups_key_id='' backups_key_secret='' backups_password=''
+if [ -f "$here/backups.env" ]; then
+    while IFS= read -r line; do
+        case "$line" in
+            BUCKET=*) backups_bucket="${line#*=}" ;;
+            REGION=*) backups_region="${line#*=}" ;;
+            KEY_ID=*) backups_key_id="${line#*=}" ;;
+            KEY_SECRET=*) backups_key_secret="${line#*=}" ;;
+            RECOVERY_PASSWORD=*) backups_password="${line#*=}" ;;
+        esac
+    done < "$here/backups.env"
+    rm -f "$here/backups.env"
+fi
+
 # Pinned releases and their SHA-256 (from each project's release checksums).
 MEDIAMTX_VERSION=v1.21.2
 MEDIAMTX_SHA256=121be6e00397e473a95d83c75f4fcd3819a6af3b0e1a50889cba43ab4fab6a27
@@ -585,11 +600,19 @@ else
 fi
 
 say "Backups"
+backups_failed=
+if [ -n "$backups_bucket" ] && [ -x /usr/local/bin/floord ]; then
+    # Last, so whatever happens here, Floor is installed and running.
+    BACKUP_S3_KEY_ID="$backups_key_id" BACKUP_S3_KEY_SECRET="$backups_key_secret" \
+        BACKUP_RECOVERY_PASSWORD="$backups_password" \
+        /usr/local/sbin/floor-backups auto --bucket "$backups_bucket" --region "$backups_region" </dev/null ||
+        backups_failed=1
+fi
 if grep -qs '^repo1-type=s3' /etc/pgbackrest/pgbackrest.conf; then
     echo "Postgres is backed up to S3 (sudo floor-backups status)"
 else
     echo "Postgres is backed up to THIS server's disk only: losing it would lose the data and the backups."
-    echo "Keep them in S3: sudo floor-backups s3 --bucket NAME --region REGION (docs/backups.md)"
+    echo "Keep them in S3: sudo floor-backups s3 --bucket NAME --region REGION, or the FLOOR_BACKUPS_ secrets in GitHub (docs/backups.md)"
 fi
 
 say "Done"
@@ -603,3 +626,6 @@ Everything else listens on 127.0.0.1 only.
 
 Check:   systemctl status floord   ·   journalctl -u floord -f   ·   floor status
 EOF
+
+# Failing makes it seen, and has the next deploy try again.
+[ -z "$backups_failed" ] || die "Floor is installed and running, but its backups aren't as they should be: see Backups above"
