@@ -3,7 +3,7 @@ title: "What Floor is"
 description: "What Floor gives a product, what you write, and what Floor runs for you."
 ---
 
-Floor is an open-source backend platform for apps, AI features, and connected products. Each **project** can have its own Postgres database, user accounts, file storage, key-value store, and job queues. Use realtime channels to update your app, send notifications by email, SMS, or push, and connect hardware over MQTT. Floor also manages access to AI models.
+Floor is the open-source IoT platform. Connect devices over MQTT, watch them live, roll out updates in stages and get alerts. The backend behind them is included: each **project** can have its own Postgres database, user accounts, file storage, key-value store, and job queues. Use realtime channels to update your app, and send notifications by email, SMS, or push. Floor also manages access to AI models.
 
 You write your backend in Rust, or in TypeScript or Rust as [functions](/docs/build/functions) that run only when there's something to do. You choose how to build your frontend. Floor runs the code and the services your project uses.
 

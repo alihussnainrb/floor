@@ -1,5 +1,6 @@
 import { ArrowUp, ArrowUpRight, GitPullRequest } from 'lucide-react';
 import { FloorLogo } from '@/components/logo';
+import { siteKind } from '@/lib/seo';
 import { REPO, SIGN_IN, START, services } from './data';
 
 const links = {
@@ -33,7 +34,7 @@ export function Footer() {
               <FloorLogo className="f-logo" />
             </a>
             <p>
-              An open-source backend
+              {siteKind},
               <br />
               built with Rust and Postgres.
             </p>

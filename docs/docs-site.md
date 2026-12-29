@@ -36,7 +36,8 @@ The site also serves `/robots.txt`, `/sitemap.xml` (the landing page and every d
 (`public/og.png`, 1200x630) and the app icons (`apple-touch-icon.png`, `icon-192.png`,
 `icon-512.png`) are committed PNGs made by `node scripts/brand-images.mjs`: run it again after
 changing the headline (`headline` in `lib/seo.ts`, which the home page shows too), the colours or
-the mark. A new headline also goes in the image's description in `console/index.html`.
+the mark. A new headline also goes in the image's description in `console/index.html`, and in the demo
+video (`public/demo/floor-fleet.mp4`), which shows it at the start and end, with its captions (`.vtt`).
 
 The console's card is in `console/index.html`, with the same image from Floor's site. Every console
 page has that one card: link previews don't run scripts, and nothing about a project may show in one.
